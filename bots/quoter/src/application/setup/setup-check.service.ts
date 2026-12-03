@@ -100,6 +100,8 @@ export type SetupCheckConfig = {
   acceptedLossFactor?: ReadonlyMap<Hex, bigint>
   /** Ladder markets whose sells may borrow, keyed by market; see {@link LadderDebtConfig}. */
   debt?: ReadonlyMap<Hex, LadderDebtConfig>
+  /** Ladder markets' `sellOnlyFrom`, keyed by market; each must come 300 s before maturity. */
+  sellOnlyFrom?: ReadonlyMap<Hex, bigint>
 }
 
 /** API and onchain facts used to validate one configured Midnight Market. */
@@ -114,6 +116,8 @@ export type BookSetup = {
   loanAsset: Address
   /** Onchain tick spacing; must be positive. */
   tickSpacing: number
+  /** Onchain maturity timestamp, which the API agrees on. */
+  maturity: bigint
 }
 
 /** The maker's loan-asset collateral slot in one market, as setup qualifies it for borrowing. */

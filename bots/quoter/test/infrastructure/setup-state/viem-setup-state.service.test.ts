@@ -625,7 +625,8 @@ describe('ViemSetupStateService', () => {
       allowlisted: true,
       active: true,
       loanAsset,
-      tickSpacing: 4
+      tickSpacing: 4,
+      maturity: 2_000n
     })
     expect(calls).toContain(
       `https://api.example/v0/midnight/markets?chain_ids=8453&market_ids=${marketId}&limit=100`
@@ -658,7 +659,8 @@ describe('ViemSetupStateService', () => {
       allowlisted: true,
       active: true,
       loanAsset,
-      tickSpacing: 4
+      tickSpacing: 4,
+      maturity: 2_000n
     })
   })
 

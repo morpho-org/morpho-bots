@@ -110,6 +110,21 @@ describe('buildLadderTree', () => {
     )
   })
 
+  test('refuses to sign a buy in a market sell-only at its block', () => {
+    expect(() =>
+      buildLadderTree({
+        quote: quote('shared-rung'),
+        market,
+        maker,
+        ratifier,
+        now,
+        minimumRateBps: 1n,
+        maximumRateBps: 10_000n,
+        sellOnlyFrom: now + 300n
+      })
+    ).toThrow(expect.objectContaining({ operation: 'sell-only' }))
+  })
+
   describe('with a debt config', () => {
     const maturity = BigInt(market.params.maturity)
     const build = (

@@ -121,7 +121,9 @@ const replacement: Hex = `0x${'ee'.repeat(32)}`
 
 /**
  * An engine start whose startup withdrawal ends with `notice`, including `txHash`, and leaves
- * `held` exposed or live; it stops with `outcome`. With `stopsBeforeInclusion`, the start fails
+ * `held` exposed or live; it stops with `outcome`. With `kernel`, the kernel withdraws the last
+ * group itself, with `kernel.hash` when it still records one, and the startup withdrawal cancels
+ * the rest. With `stopsBeforeInclusion`, the start fails
  * after sending `txHash` and `replacement`, before any inclusion. With `batches`, it cancels one
  * group per hash instead, each including its own, and a `failing` batch ends compensated, or with
  * `unended` never ends, and fails the start, as the run does, before any later batch is sent.
@@ -131,6 +133,7 @@ const fakeWriter = (
     outcome?: 'clean' | 'unsafe'
     notice?: Notice
     held?: readonly Hex[]
+    kernel?: Readonly<{ hash?: Hex }>
     stopsBeforeInclusion?: true
     batches?: readonly Hex[]
     failing?: number
@@ -160,27 +163,33 @@ const fakeWriter = (
         batches.push({ groups, notice, included: [{ step: 0, hash, block: n, success: true }] })
         if (notice !== 'settled') break
       }
-      startup.onStartup?.({ settled: options.failing === undefined, batches })
+      startup.onStartup?.({ settled: options.failing === undefined, batches, kernel: [] })
       if (options.failing !== undefined)
         throw new QuoterStartError(new KernelRefusedError('adopted'), {
           outcome: 'clean',
           reason: 'stop requested'
         })
     } else {
-      startup.onStartupSent?.(txHash, cancel)
+      const kernel = options.kernel ? cancel.slice(-1) : []
+      const batched = cancel.filter(group => !kernel.includes(group))
+      startup.onStartupSent?.(txHash, batched)
       if (options.stopsBeforeInclusion) {
-        startup.onStartupSent?.(replacement, cancel)
+        startup.onStartupSent?.(replacement, batched)
         throw new Error('stopped')
       }
       startup.onStartup?.({
         settled: (options.notice ?? 'settled') === 'settled',
         batches: [
           {
-            groups: cancel,
+            groups: batched,
             notice: options.notice ?? 'settled',
             included: [{ step: 0, hash: txHash, block: 1, success: true }]
           }
-        ]
+        ],
+        kernel: kernel.map(group => ({
+          group,
+          ...(options.kernel?.hash && { hash: options.kernel.hash })
+        }))
       })
     }
     return {
@@ -436,6 +445,28 @@ describe('createOfferInvalidation', () => {
       expect(calls).toEqual([])
     }
   })
+
+  test.each<[string, { hash?: Hex }]>([
+    ['with its transaction', { hash: `0x${'cc'.repeat(32)}` }],
+    ['without a transaction once the kernel no longer records it', {}]
+  ])(
+    'reports a group the kernel withdrew itself as invalidated %s, beside the batch that cancelled the rest',
+    async (_, kernel) => {
+      const { writer, cancels } = fakeWriter({ kernel })
+      const events: unknown[] = []
+
+      const report = await command({ writer }).run({ onTransactionSubmitted: submittedBy(events) })
+      const [first, last] = cancels[0]!
+      expect(report).toMatchObject({ status: 'applied', matchedGroups: 2 })
+      expect(report.invalidatedGroups).toEqual([
+        { groupId: first, txHash },
+        { groupId: last, ...(kernel.hash && { txHash: kernel.hash }) }
+      ])
+      expect(events).toEqual([
+        { event: 'offer-invalidation.transaction-submitted', groupId: first, txHash }
+      ])
+    }
+  )
 
   test('reports each group with the hash of the batch that cancelled it', async () => {
     const hashes = [`0x${'b1'.repeat(32)}`, `0x${'b2'.repeat(32)}`] as const

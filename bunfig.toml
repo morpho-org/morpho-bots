@@ -13,6 +13,7 @@ minimumReleaseAge = 259200
 minimumReleaseAgeExcludes = [
   "@morpho-org/blue-sdk",
   "@morpho-org/blue-sdk-viem",
+  "@morpho-org/lint-config",
   "@morpho-org/midnight-sdk",
   "@morpho-org/morpho-sdk",
   "@morpho-org/morpho-ts",
@@ -37,8 +38,9 @@ bun = false
 #   copy keeps the global tracer/meter provider registration coherent across packages.
 # - @morpho-org/blue-sdk: matches what @morpho-org/morpho-sdk (quoter-bot) resolves, so one blue-sdk
 #   instance.
-# - oxlint: newer minors change rule behavior, and each needs a matching oxlint-tsgolint (1.93.0
-#   needs >= 7.0.2005); bump both together, deliberately, in a separate change.
+# - oxfmt, oxlint, oxlint-tsgolint: pinned to the exact peer versions @morpho-org/lint-config
+#   declares. Newer oxlint minors change rule behavior and need a matching oxlint-tsgolint; bump all
+#   three with the baseline, deliberately, in a separate change.
 # - solc: pinned exactly. solc determines the compiled bytecode of the soltag `sol` lens templates
 #   and the Executor; a silent compiler bump would invalidate the recorded explorer-verification
 #   settings (0.8.35, optimizer runs=200).

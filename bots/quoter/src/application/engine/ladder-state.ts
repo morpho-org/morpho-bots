@@ -6,6 +6,7 @@ import type { ExposureSnapshot } from './exposure'
 import type { LadderReading, Read } from './readings'
 import type { WorldAccounting, WorldReading } from './world'
 
+import { isSellOnly } from '../../domain/ladder'
 import { acceptedLossFactorOf, lendHalt, MAX_LOSS_FACTOR } from '../../domain/loss-factor'
 import { LadderAdapterError } from '../../errors'
 import {
@@ -109,7 +110,11 @@ const activeState = (world: WorldReading, marketId: Hex, deskId: string) => {
   }
 }
 
-/** Capacities, own-bootstrap ceiling, book crossing, maturity, and rate window, all at one block. */
+/**
+ * Capacities, own-bootstrap ceiling, book crossing, maturity, and rate window, all at one block.
+ * @remarks While {@link isSellOnly}, the market's exposure target counts as zero, so it has no lend
+ * room while its sells keep the credit it holds.
+ */
 const marketState = (input: {
   world: WorldReading
   exposure: Read<ExposureSnapshot>
@@ -144,6 +149,7 @@ const marketState = (input: {
     }),
     marketId
   )
+  const sellOnly = isSellOnly(config.sellOnlyFrom, now)
   const timeToMaturity = market.maturity - now
   const crossing =
     wholeBook === null || timeToMaturity <= 0n
@@ -178,10 +184,11 @@ const marketState = (input: {
       marketId,
       adapterError: LadderAdapterError,
       excludedGroupIds: replacedGroupIds,
-      targetMarketExposureAssets: config.targetMarketExposureAssets,
+      targetMarketExposureAssets: sellOnly ? 0n : config.targetMarketExposureAssets,
       maximumTotalExposureAssets: config.maximumTotalExposureAssets,
       ...(config.debt === undefined ? {} : { debt: config.debt, maturity: market.maturity })
     }),
+    ...(sellOnly ? { sellOnly: true as const } : {}),
     ...(bootstrapBuyRateBps === undefined ? {} : { bootstrapBuyRateBps }),
     ...(crossing === undefined ? {} : { bookCrossing: crossing }),
     maturityTimestamp: market.maturity,

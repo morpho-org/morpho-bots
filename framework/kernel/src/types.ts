@@ -238,6 +238,8 @@ export type Entry = {
   /** The head it retired at; never durable. */
   retiredAt?: number
   recoveryAttempts: number
+  /** When this process first owed it a withdrawal that has not executed; see the kernel's `owesWithdrawal`. */
+  owedSince?: number
   stuck: boolean
   compensate: boolean
   affirmedAt: number
@@ -497,6 +499,8 @@ export type KernelEvent =
       bid?: SignedBid
       signature?: string
     }
+  /** The signing guard refused for `reason`, so nothing was signed. */
+  | { type: 'SignRefused'; request: number; reason: string }
   /** A step's bid cannot outbid its nonce's recorded fees under the step cap; nothing was signed. */
   | { type: 'StepCapReached'; request: number }
   /** A fill's or neutralizer's bid cannot outbid its nonce's recorded fees under the fee ceiling. */
@@ -626,6 +630,12 @@ type Ended = 'abandoned' | 'compensated'
 export type EndCode = 'cancelled' | 'reverted'
 
 /**
+ * Input the kernel ignored or distrusted, why it entered recovery, or a recovery plan that failed
+ * or was refused.
+ */
+export type Alarm = { reason: string; intentId?: Id }
+
+/**
  * What one kernel transition did, in order, its own neutralizers included; `dropped` is an entry
  * removed before it was ever exposed. History, not state: no event retracts an inclusion a reorg
  * undoes, so current inclusion and exposure are read from {@link KernelState}.
@@ -656,7 +666,7 @@ export type KernelActivity =
       reason?: string
     }
   | ({ type: 'notice' } & NoticeBody)
-  | { type: 'alarm'; reason: string }
+  | ({ type: 'alarm' } & Alarm)
   /** A nonce record dropped once its resolution is final: nothing of its candidates changes again. */
   | { type: 'final'; nonce: number; hashes: Hash[] }
   /** The kernel left `starting` with the account's ledger on disk. */

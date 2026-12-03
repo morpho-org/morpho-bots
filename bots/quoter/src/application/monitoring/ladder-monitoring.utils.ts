@@ -157,7 +157,8 @@ export const ladderFactEvents = (marketId: Hex, facts: LadderFacts): readonly Mo
       ...defined('lowerRateCapacityAssets', market.lowerRateCapacityAssets),
       ...defined('higherRateCapacityAssets', market.higherRateCapacityAssets),
       ...defined('targetMarketCapacityAssets', market.targetMarketCapacityAssets),
-      ...defined('maximumTotalCapacityAssets', market.maximumTotalCapacityAssets)
+      ...defined('maximumTotalCapacityAssets', market.maximumTotalCapacityAssets),
+      ...(market.sellOnly ? { sellOnly: true as const } : {})
     })
     events.push(...SIDES.map(side => sideBook(marketId, side, facts.activeQuote)))
   }

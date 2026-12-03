@@ -13,6 +13,7 @@ import { LIVE_PART_BYTES } from '@repo/kit'
 import { journaledSteps, liveGraph, liveSteps } from '@repo/kit/testing'
 import {
   midnightCancellation,
+  midnightCommitmentGroup,
   midnightCommitmentId,
   midnightRedemption,
   midnightTreeWitness
@@ -34,7 +35,7 @@ import type {
   BlueReferenceReader,
   ReferenceRates
 } from '../../src/infrastructure/reference/reference-rates'
-import type { QuoterEngine } from '../../src/run'
+import type { QuoterEngine, StartupWithdrawal } from '../../src/run'
 
 import { exposureSnapshot } from '../../src/application/engine/exposure'
 import { SETUP_CHECK_MONITOR_INTERVAL_MS } from '../../src/application/setup/setup-check.service'
@@ -142,7 +143,7 @@ const environment = {
 }
 
 /** A Setter tree of one buy, a distinct group per `start`. */
-const setterTree = (start: bigint, desired?: LadderQuoteSet) =>
+const setterTree = (start: bigint, desired?: LadderQuoteSet, continuousFeeCap = 0n) =>
   Tree.create([
     Offer.create({
       market,
@@ -153,7 +154,7 @@ const setterTree = (start: bigint, desired?: LadderQuoteSet) =>
       ratifier: setter,
       tick: 6_000n,
       maxUnits: 10n,
-      continuousFeeCap: 0n
+      continuousFeeCap
     }),
     ...(desired?.debtCapable && desired.lower.length > 0
       ? [
@@ -336,7 +337,7 @@ const heldHosting = (
   {
     store,
     simulate = () => true
-  }: { store: MemoryStore; simulate?: (payload: TxPayload) => boolean }
+  }: { store: MemoryStore; simulate?: (payload: TxPayload) => boolean | Promise<boolean> }
 ): NonNullable<Parameters<typeof startQuoterEngine>[0]['kernel']> => ({
   config: quoterKernelConfig(config, maker),
   store,
@@ -373,11 +374,16 @@ let prepared = 0
 const setterPreparation =
   (
     borrowing: boolean,
-    preparing?: (marketId: Hex) => Promise<void>
+    preparing?: (marketId: Hex) => Promise<void>,
+    continuousFeeCap?: (marketId: Hex) => bigint
   ): LadderAdapters['prepareReplacement'] =>
   async ({ desired, marketId: id }) => {
     await preparing?.(id)
-    const tree = setterTree(BigInt(++prepared), borrowing ? desired : undefined)
+    const tree = setterTree(
+      BigInt(++prepared),
+      borrowing ? desired : undefined,
+      continuousFeeCap?.(id)
+    )
     return {
       reconciliation: {
         preparedAtTimestamp: NOW,
@@ -422,10 +428,11 @@ const quoter = async (
     /** Environment beside the scenario's own. */
     environment?: Readonly<Record<string, string>>
     /** Whether a transaction simulates successfully; every one does by default. */
-    simulate?: (payload: TxPayload) => boolean
+    simulate?: (payload: TxPayload) => boolean | Promise<boolean>
     borrowing?: boolean
     onEvent?: (event: ActEvent) => void
     onStartupSent?: (hash: Hex) => void
+    onStartup?: (withdrawal: StartupWithdrawal) => void
     setup?: Parameters<typeof startQuoterEngine>[0]['setup']
     /** How often the world is polled, in seconds; one by default. */
     pollSeconds?: number
@@ -444,6 +451,8 @@ const quoter = async (
     shared?: true
     /** Ladder fields replacing the defaults. */
     ladderFields?: Readonly<Record<string, string>>
+    /** The continuous fee cap each market's buy accepts; none by default. */
+    continuousFeeCap?: (marketId: Hex) => bigint
   }> = {}
 ) => {
   const ladder = environment.LADDER_MARKETS.replace(
@@ -494,7 +503,7 @@ const quoter = async (
   }
   const references = overrides.references ?? fixedReferences
   const prepare = vi.fn<LadderAdapters['prepareReplacement']>(
-    setterPreparation(overrides.borrowing === true, overrides.preparing)
+    setterPreparation(overrides.borrowing === true, overrides.preparing, overrides.continuousFeeCap)
   )
   const sharedPrepare = vi.fn<LadderAdapters['prepareSharedReplacement']>(async request => {
     await overrides.preparing?.(request.marketIds[0]!)
@@ -592,6 +601,7 @@ const quoter = async (
     },
     ...(overrides.onEvent && { onEvent: overrides.onEvent }),
     ...(overrides.onStartupSent && { onStartupSent: overrides.onStartupSent }),
+    ...(overrides.onStartup && { onStartup: overrides.onStartup }),
     ...(overrides.setup && { setup: overrides.setup }),
     ...(overrides.liveLogger && { liveLogger: overrides.liveLogger }),
     ...(overrides.until && { until: overrides.until }),
@@ -2223,8 +2233,8 @@ describe('the startup withdrawal of several adopted groups', () => {
   const midnight = getChainAddress(CHAIN_ID, 'midnight')
 
   /** Three markets, each with one live group, left behind by a run that stopped without withdrawing. */
-  const leftBehind = async () => {
-    const run = await quoter({ others: OTHERS, totalExposure: 30n })
+  const leftBehind = async (overrides: Parameters<typeof quoter>[0] = {}) => {
+    const run = await quoter({ others: OTHERS, totalExposure: 30n, ...overrides })
     running.push(run.engine)
     const mining = setInterval(() => run.chain.mine(), 300)
     await until(
@@ -2238,9 +2248,10 @@ describe('the startup withdrawal of several adopted groups', () => {
     )
     const groups = run.engine.held()
     expect(groups).toHaveLength(3)
+    const entries = Object.values(run.engine.kernelState()!.entries)
     await run.engine.abandon()
     running = []
-    return { ...run, groups }
+    return { ...run, groups, entries }
   }
 
   /** The batch cancellation limit that fits exactly two groups. */
@@ -2285,6 +2296,327 @@ describe('the startup withdrawal of several adopted groups', () => {
       restarted.notices.filter(n => n.intentId.startsWith('startup#')).map(n => n.notice)
     ).toEqual(['admitted', 'settled', 'admitted', 'settled'])
   }, 20_000)
+
+  test('waits for the withdrawals an earlier run left in flight, and signs none of its own', async () => {
+    const earlier = await quoter({ others: OTHERS, totalExposure: 30n })
+    running.push(earlier.engine)
+    const mining = setInterval(() => earlier.chain.mine(), 300)
+    await until(
+      () => earlier.notices.filter(notice => notice.notice === 'settled').length === 3,
+      'every market settled'
+    ).finally(() => clearInterval(mining))
+    earlier.chain.finalize()
+    await until(
+      () =>
+        Object.values(earlier.engine.kernelState()!.nonces).every(n => n.resolution !== undefined),
+      'publication finality'
+    )
+    const before = earlier.chain.sentTo(midnight).length
+    earlier.engine.stop()
+    await until(() => earlier.engine.held().length === 0, 'the withdrawals in flight')
+    const signed = new Set(
+      Object.values(earlier.engine.kernelState()!.nonces).flatMap(record =>
+        record.candidates.map(candidate => candidate.hash)
+      )
+    )
+    await earlier.engine.abandon()
+    running = []
+
+    let started = false
+    const restarting = quoter({
+      store: earlier.store,
+      chain: earlier.chain,
+      clock: earlier.clock,
+      others: OTHERS,
+      totalExposure: 30n
+    })
+    void restarting.then(() => (started = true))
+    await sleep(300)
+    expect(started).toBe(false)
+    earlier.chain.mine()
+    const restarted = await restarting
+    running.push(restarted.engine)
+
+    expect(
+      earlier.chain
+        .sentTo(midnight)
+        .slice(before)
+        .every(hash => signed.has(hash))
+    ).toBe(true)
+    expect(restarted.notices.filter(n => n.intentId.startsWith('startup#'))).toEqual([])
+    const adopted = Object.values(restarted.engine.kernelState()!.entries).filter(e => e.adopted)
+    expect(adopted).toHaveLength(3)
+    expect(adopted.every(e => e.state === 'retired' || e.retireEvidence !== undefined)).toBe(true)
+  }, 20_000)
+
+  /** The groups a cancellation's calldata cancels, sorted, or none for any other call. */
+  const cancelledIn = (data: string) => {
+    try {
+      const call = decodeFunctionData({ abi: midnightAbi, data: data as Hex })
+      const calls = call.functionName === 'multicall' ? call.args[0] : [data]
+      return calls
+        .map(inner => {
+          const { args } = decodeFunctionData({ abi: midnightAbi, data: inner as Hex })
+          return (args as readonly Hex[])[0]!.toLowerCase()
+        })
+        .toSorted()
+    } catch {
+      return []
+    }
+  }
+
+  describe('after a restart that lowers the continuous fee cap', () => {
+    const [refusedMarket] = OTHERS
+    const ABOVE_LOWERED_CAP = 5n
+    /** Past the kernel's recovery bound, so a recovery holding a stuck entry stops unsafe. */
+    const PAST_RECOVERY_BOUND = 16 * 60_000
+    /**
+     * A receipt timeout well inside the kernel's recovery bound, so only startup's deadline ends a
+     * wait. Both runs take it: the ledger rounds affirmations down by a quarter of the earlier run's
+     * staleness bound, which a shorter one at restart would read as stale.
+     */
+    const RECEIPT_TIMEOUT = 60_000
+    const SHORT_RECEIPTS = { TRANSACTION_RECEIPT_TIMEOUT_MS: String(RECEIPT_TIMEOUT) }
+
+    /**
+     * What an earlier run left when one market signed above the cap the restart lowers back to
+     * zero: adoption refuses that market's group alone, and the kernel withdraws it itself.
+     */
+    const leftAboveCap = async (environment: Readonly<Record<string, string>> = {}) => {
+      const run = await leftBehind({
+        environment: { MAX_CONTINUOUS_FEE_CAP: '10', ...environment },
+        continuousFeeCap: id => (id === refusedMarket ? ABOVE_LOWERED_CAP : 0n)
+      })
+      const refused = run.entries.find(entry =>
+        entry.intentId.startsWith(`ladder:${refusedMarket}#`)
+      )!
+      const group = midnightCommitmentGroup(refused.spec.id)
+      return {
+        ...run,
+        refused: group,
+        kept: run.groups.filter(id => id !== group).toSorted(),
+        isKernelWithdrawal: (data: string) => cancelledIn(data).join() === group
+      }
+    }
+
+    const restart = (
+      run: Awaited<ReturnType<typeof leftAboveCap>>,
+      overrides: Parameters<typeof quoter>[0] = {}
+    ) =>
+      quoter({
+        store: run.store,
+        chain: run.chain,
+        clock: run.clock,
+        others: OTHERS,
+        totalExposure: 30n,
+        ...overrides
+      })
+
+    const startupNotices = (run: Awaited<ReturnType<typeof quoter>>) =>
+      run.notices.filter(n => n.intentId.startsWith('startup#')).map(n => n.notice)
+
+    test('leaves the refused group to the kernel, so a batch sent once the kernel withdrew it is not refused', async () => {
+      const run = await leftAboveCap()
+      const before = run.chain.sentTo(midnight).length
+      const batchSimulated = Promise.withResolvers<void>()
+      const kernelWithdrew = Promise.withResolvers<void>()
+      let startup: StartupWithdrawal | undefined
+      const restarting = restart(run, {
+        simulate: async payload => {
+          if (run.isKernelWithdrawal(payload.data)) await batchSimulated.promise
+          else {
+            batchSimulated.resolve()
+            await kernelWithdrew.promise
+          }
+          return true
+        },
+        onStartup: withdrawal => (startup = withdrawal)
+      })
+
+      await until(() => run.chain.sentTo(midnight).length === before + 1, "the kernel's withdrawal")
+      run.chain.mine()
+      run.chain.finalize()
+      await sleep(100)
+      kernelWithdrew.resolve()
+      await until(
+        () => run.chain.sentTo(midnight).length === before + 2 || startup !== undefined,
+        'the startup batch'
+      )
+      expect(startup).toBeUndefined()
+      run.chain.mine()
+      const restarted = await restarting
+      running.push(restarted.engine)
+
+      const [withdrawal, batch] = run.chain.sentTo(midnight).slice(before)
+      expect(cancelledIn(run.chain.payloads.get(withdrawal!)!.data)).toEqual([run.refused])
+      expect(cancelledIn(run.chain.payloads.get(batch!)!.data)).toEqual(run.kept)
+      expect(restarted.notices.filter(n => n.notice === 'refused')).toEqual([])
+      expect(startupNotices(restarted)).toEqual(['admitted', 'settled'])
+      expect(startup).toMatchObject({
+        settled: true,
+        batches: [{ notice: 'settled', included: [{ hash: batch }] }]
+      })
+      expect(startup?.batches[0]?.groups.toSorted()).toEqual(run.kept)
+      expect(startup?.kernel.map(withdrawn => withdrawn.group)).toEqual([run.refused])
+    }, 20_000)
+
+    test("holds the gate until the kernel's withdrawal lands after the batch", async () => {
+      const run = await leftAboveCap()
+      const before = run.chain.sentTo(midnight).length
+      const batchIncluded = Promise.withResolvers<void>()
+      let started = false
+      let startup: StartupWithdrawal | undefined
+      const restarting = restart(run, {
+        simulate: async payload => {
+          if (run.isKernelWithdrawal(payload.data)) await batchIncluded.promise
+          return true
+        },
+        onStartup: withdrawal => (startup = withdrawal)
+      })
+      void restarting.then(() => (started = true))
+
+      await until(() => run.chain.sentTo(midnight).length === before + 1, 'the startup batch')
+      run.chain.mine()
+      batchIncluded.resolve()
+      await until(() => run.chain.sentTo(midnight).length === before + 2, "the kernel's withdrawal")
+      await sleep(300)
+      expect(started).toBe(false)
+      run.chain.mine()
+      const restarted = await restarting
+      running.push(restarted.engine)
+
+      const [batch, withdrawal] = run.chain.sentTo(midnight).slice(before)
+      expect(cancelledIn(run.chain.payloads.get(batch!)!.data)).toEqual(run.kept)
+      expect(cancelledIn(run.chain.payloads.get(withdrawal!)!.data)).toEqual([run.refused])
+      expect(restarted.notices.filter(n => n.notice === 'refused')).toEqual([])
+      expect(startupNotices(restarted)).toEqual(['admitted', 'settled'])
+      expect(startup?.settled).toBe(true)
+      expect(startup?.batches[0]?.groups.toSorted()).toEqual(run.kept)
+      expect(startup?.kernel).toEqual([{ group: run.refused, hash: withdrawal }])
+    }, 20_000)
+
+    test('fails startup when the kernel cannot withdraw the refused group', async () => {
+      const run = await leftAboveCap()
+      const before = run.chain.sentTo(midnight).length
+      const batchIncluded = Promise.withResolvers<void>()
+      let startup: StartupWithdrawal | undefined
+      const restarting = restart(run, {
+        simulate: async payload => {
+          if (!run.isKernelWithdrawal(payload.data)) return true
+          await batchIncluded.promise
+          return false
+        },
+        onStartup: withdrawal => (startup = withdrawal)
+      })
+      void restarting.catch(() => undefined)
+
+      await until(() => run.chain.sentTo(midnight).length === before + 1, 'the startup batch')
+      run.chain.mine()
+      batchIncluded.resolve()
+      await until(() => startup !== undefined, 'the startup report')
+      run.clock.at += PAST_RECOVERY_BOUND
+      await expect(restarting).rejects.toMatchObject({
+        name: 'QuoterStartError',
+        cause: { name: 'KernelRefusedError', reason: 'adopted' },
+        report: { outcome: 'unsafe' }
+      })
+      expect(startup).toMatchObject({
+        settled: false,
+        batches: [{ notice: 'settled' }],
+        kernel: []
+      })
+      expect(run.chain.sentTo(midnight)).toHaveLength(before + 1)
+    }, 20_000)
+
+    test("fails startup once the kernel's withdrawal stays unmined for a receipt timeout", async () => {
+      const run = await leftAboveCap(SHORT_RECEIPTS)
+      const before = run.chain.sentTo(midnight).length
+      const batchIncluded = Promise.withResolvers<void>()
+      let startup: StartupWithdrawal | undefined
+      const restarting = restart(run, {
+        environment: SHORT_RECEIPTS,
+        simulate: async payload => {
+          if (run.isKernelWithdrawal(payload.data)) await batchIncluded.promise
+          return true
+        },
+        onStartup: withdrawal => (startup = withdrawal)
+      })
+      void restarting.catch(() => undefined)
+
+      await until(() => run.chain.sentTo(midnight).length === before + 1, 'the startup batch')
+      run.chain.mine()
+      batchIncluded.resolve()
+      await until(() => run.chain.sentTo(midnight).length === before + 2, "the kernel's withdrawal")
+      await sleep(300)
+      expect(startup).toBeUndefined()
+      run.clock.at += RECEIPT_TIMEOUT
+      await until(() => startup !== undefined, 'the startup report')
+      expect(startup).toMatchObject({
+        settled: false,
+        batches: [{ notice: 'settled' }],
+        kernel: []
+      })
+      const mining = setInterval(() => {
+        run.chain.mine()
+        run.chain.finalize()
+      }, 300)
+      await expect(restarting)
+        .rejects.toMatchObject({
+          name: 'QuoterStartError',
+          cause: { name: 'KernelRefusedError', reason: 'adopted' },
+          report: { outcome: 'clean' }
+        })
+        .finally(() => clearInterval(mining))
+    }, 20_000)
+
+    test("holds the gate while a reorg orphans the kernel's withdrawal during the readiness check", async () => {
+      const run = await leftAboveCap()
+      const before = run.chain.sentTo(midnight).length
+      const batchIncluded = Promise.withResolvers<void>()
+      const ready = Promise.withResolvers<void>()
+      let checking = false
+      let started = false
+      const restarting = restart(run, {
+        simulate: async payload => {
+          if (run.isKernelWithdrawal(payload.data)) await batchIncluded.promise
+          return true
+        },
+        setup: {
+          monitor: false,
+          create: () =>
+            ({
+              assertReady: async () => {
+                checking = true
+                await ready.promise
+                return { ready: true, checks: [] }
+              }
+            }) as never
+        }
+      })
+      void restarting.then(() => (started = true))
+
+      await until(() => run.chain.sentTo(midnight).length === before + 1, 'the startup batch')
+      run.chain.mine()
+      batchIncluded.resolve()
+      await until(() => run.chain.sentTo(midnight).length === before + 2, "the kernel's withdrawal")
+      run.chain.mine()
+      await until(() => checking, 'the readiness check')
+      run.chain.mined.delete(run.chain.sentTo(midnight).at(-1)!)
+      run.chain.reorgHead()
+      await sleep(300)
+      ready.resolve()
+      await sleep(300)
+      expect(started).toBe(false)
+      run.chain.mine()
+      const restarted = await restarting
+      running.push(restarted.engine)
+
+      const refused = Object.values(restarted.engine.kernelState()!.entries).find(
+        entry => midnightCommitmentGroup(entry.spec.id) === run.refused
+      )
+      expect(refused).toMatchObject({ state: 'revoking', retireEvidence: expect.anything() })
+    }, 20_000)
+  })
 
   test('refuses to start, sending no withdrawal, when one group alone exceeds the cancellation limit', async () => {
     const run = await leftBehind()

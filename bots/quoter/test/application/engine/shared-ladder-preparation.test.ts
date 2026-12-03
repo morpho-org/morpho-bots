@@ -132,6 +132,26 @@ describe('prepareSharedLadder', () => {
     }
   })
 
+  test('signs a member’s buys to expire the second before its sell-only date', () => {
+    const sellOnlyFrom = NOW + 3_600n
+    const configs = { [a]: config(a), [b]: validateLadderConfig({ ...config(b), sellOnlyFrom }) }
+    const components = { buys: [quote(a, 'higher', buys), quote(b, 'higher', buys)] }
+    const prepared = prepare(components, { configs })
+    expect(
+      new Set(
+        prepared.publication!.tree.offers.map(
+          offer => `${MarketUtils.toId(offer.market).toLowerCase()}@${offer.expiry}`
+        )
+      )
+    ).toEqual(new Set([`${a}@${maturity}`, `${b}@${sellOnlyFrom - 1n}`]))
+    expect(
+      prepare(components, {
+        configs,
+        reading: { ...reading(), block: { number: 100n, timestamp: sellOnlyFrom - 300n } }
+      })
+    ).toEqual({ preparedAtTimestamp: sellOnlyFrom - 300n, withdrawnSides: { [b]: ['higher'] } })
+  })
+
   test('publishes each member’s sells reduce-only, one group per rung, in that market', () => {
     const prepared = prepare({
       [`sells:${a}`]: [

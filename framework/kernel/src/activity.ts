@@ -1,4 +1,12 @@
-import type { Command, KernelActivity, KernelEvent, KernelState, NonceRecord, Plan } from './types'
+import type {
+  Alarm,
+  Command,
+  KernelActivity,
+  KernelEvent,
+  KernelState,
+  NonceRecord,
+  Plan
+} from './types'
 
 /** What one transition deleted from the state, as it stood just before. */
 export type Pruned = { nonces: NonceRecord[]; plans: Plan[] }
@@ -95,7 +103,7 @@ export const activityOf = (
     after: KernelState
     commands: readonly Command[]
     pruned: Pruned
-    alarms?: readonly string[]
+    alarms?: readonly Alarm[]
   }
 ): KernelActivity[] => {
   const restored = event.type === 'Start'
@@ -114,7 +122,7 @@ export const activityOf = (
     ...commands
       .filter(command => command.type === 'notify')
       .map(({ type: _type, ...notice }): KernelActivity => ({ type: 'notice', ...notice })),
-    ...alarms.map((reason): KernelActivity => ({ type: 'alarm', reason })),
+    ...alarms.map((alarm): KernelActivity => ({ type: 'alarm', ...alarm })),
     ...(before.lifecycle.kind === 'starting' && after.lifecycle.kind === 'running'
       ? [{ type: 'running' } as const]
       : [])

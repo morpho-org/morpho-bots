@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { startBotTelemetry } from '../src/bot-telemetry.utils'
 import { withActiveSpan } from '../src/with-active-span.utils'
 
+// oxlint-disable-next-line typescript/no-explicit-any -- walks OTLP export JSON, whose shape the assertions name field by field
 type JsonRecord = Record<string, any>
 
 const listen = async (handler: Parameters<typeof createServer>[1]) => {

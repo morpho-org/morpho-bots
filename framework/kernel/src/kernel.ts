@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 
 import type { Pruned } from './activity'
 import type {
+  Alarm,
   Candidate,
   CandidateKind,
   CommitmentSpec,
@@ -76,6 +77,7 @@ const REQUEST_CEILING = 2 ** 52
 const MAX_EVIDENCE_AGE_BLOCKS = 2 ** 32
 const NO_PRUNE: Pruned = { nonces: [], plans: [] }
 const NOTHING_TO_RESEND = 'a nonce at the fee ceiling has no recovery bid to re-send'
+const WITHDRAWAL_OVERDUE = 'a commitment stayed owed its withdrawal past the recovery bound'
 
 const larger = (a: bigint, b: bigint) => (a > b ? a : b)
 
@@ -363,8 +365,9 @@ export const createKernel = (config: KernelConfig) => {
     )
 
   const prunedFrom = new WeakMap<KernelState, Pruned>()
-  const alarmsFrom = new WeakMap<KernelState, string[]>()
-  const alarm = (s: KernelState, reason: string) => void alarmsFrom.get(s)?.push(reason)
+  const alarmsFrom = new WeakMap<KernelState, Alarm[]>()
+  const alarm = (s: KernelState, reason: string, intentId?: Id) =>
+    void alarmsFrom.get(s)?.push({ reason, ...(intentId !== undefined && { intentId }) })
 
   const reduce = (previous: KernelState, event: KernelEvent): ReduceResult => {
     const s = structuredClone(previous)
@@ -381,7 +384,7 @@ export const createKernel = (config: KernelConfig) => {
     }
     const pruned: Pruned = { nonces: [], plans: [] }
     prunedFrom.set(s, pruned)
-    const alarms: string[] = []
+    const alarms: Alarm[] = []
     alarmsFrom.set(s, alarms)
     let cloned: KernelEvent | undefined
     try {
@@ -947,7 +950,7 @@ export const createKernel = (config: KernelConfig) => {
   const adopt = (s: KernelState, trial: KernelState) => {
     if (trial === s) return
     Object.assign(s, trial)
-    for (const reason of alarmsFrom.get(trial) ?? []) alarm(s, reason)
+    for (const { reason, intentId } of alarmsFrom.get(trial) ?? []) alarm(s, reason, intentId)
   }
 
   const submit = (
@@ -1581,6 +1584,8 @@ export const createKernel = (config: KernelConfig) => {
     plan.reason = reason
     if (plan.recovery) {
       plan.status = 'failed'
+      if (plan.recovery.kind === 'neutralizer')
+        alarm(s, `recovery attempt failed: ${reason}`, plan.intentId)
       if (plan.recovery.kind === 'fill' && plan.terms) {
         const record = s.nonces[plan.terms.nonce]
         if (record) record.failedFillHead = s.head?.number ?? 0
@@ -1596,7 +1601,7 @@ export const createKernel = (config: KernelConfig) => {
     }
     plan.status = 'compensating'
     for (const entry of Object.values(s.entries)) {
-      if (entry.intentId === plan.intentId && OPEN_ENTRY.has(entry.state)) entry.compensate = true
+      if (entry.intentId === plan.intentId && isHeld(entry.state)) entry.compensate = true
     }
     if (plan.submissionId)
       s.submissions[plan.submissionId] = {
@@ -1704,6 +1709,43 @@ export const createKernel = (config: KernelConfig) => {
     if (!(recovering || entry.compensate || stale)) return false
     if (!recovering && !stale && retiredNextBy(s, entry)) return false
     return !activeRecovery(s, p => p.recovery?.entry === entry.spec.id)
+  }
+
+  /**
+   * A withdrawal of `entry` that executed: the canonical winner of a resolved nonce, successful and
+   * confirmed, that retires it. Nothing still in flight counts, however the network answered it.
+   */
+  const withdrawalExecuted = (s: KernelState, entry: Entry) =>
+    Object.values(s.nonces).some(record =>
+      record.candidates.some(
+        c =>
+          c.retires.includes(entry.spec.id) &&
+          record.resolution !== undefined &&
+          executedBy(record.resolution, c)
+      )
+    )
+
+  /**
+   * Whether the kernel must still withdraw `entry` and no withdrawal of it has executed. Every route
+   * short of an executed withdrawal leaves this true (§4.4).
+   */
+  const owesWithdrawal = (s: KernelState, entry: Entry) => {
+    const stale = s.now - entry.affirmedAt > config.revokeAfterStaleMs
+    const mustWithdraw =
+      entry.state === 'revoking' || (OPEN_ENTRY.has(entry.state) && (entry.compensate || stale))
+    return mustWithdraw && !withdrawalExecuted(s, entry)
+  }
+
+  /** While running, an entry {@link owesWithdrawal} for `recoveryBoundMs` puts the kernel in bounded recovery. */
+  const withdrawalBound = (s: KernelState, out: Command[]) => {
+    for (const entry of Object.values(s.entries)) {
+      if (owesWithdrawal(s, entry)) entry.owedSince ??= s.now
+      else delete entry.owedSince
+    }
+    const overdue = Object.values(s.entries).some(
+      e => e.owedSince !== undefined && s.now - e.owedSince >= config.recoveryBoundMs
+    )
+    if (overdue && s.lifecycle.kind === 'running') enterRecovering(s, out, WITHDRAWAL_OVERDUE)
   }
 
   const recover = (s: KernelState, out: Command[]) => {
@@ -2270,7 +2312,41 @@ export const createKernel = (config: KernelConfig) => {
     return { hash, raw, bid: { gas, maxFeePerGas, maxPriorityFeePerGas }, terms }
   }
 
-  /** The last check before the commit point: only a condition no event reports is new here. */
+  /**
+   * The last check before the commit point, which the signing guard also asks before the key signs:
+   * only a condition no event reports is new here. Undefined lets the signature stand.
+   */
+  const finalCheck = (s: KernelState, plan: Plan, generation: number | undefined) => {
+    const isTx = plan.steps[plan.cursor]?.kind === 'tx'
+    const resolved = isTx ? targetRefusal(s, plan, generation) : undefined
+    if (resolved) return { verdict: 'resolved', reason: resolved } as const
+    const wait = isTx ? waitingPhase(s, plan) : undefined
+    if (wait) return { verdict: 'wait', phase: wait, reason: 'it may not bid yet' } as const
+    const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)
+    if (refusal) return { verdict: 'fail', reason: refusal } as const
+    if (isTx && !simFresh(s, plan))
+      return { verdict: 'resimulate', reason: 'simulation is no longer fresh' } as const
+    return undefined
+  }
+
+  const applyFinalCheck = (
+    s: KernelState,
+    out: Command[],
+    { plan, check }: { plan: Plan; check: NonNullable<ReturnType<typeof finalCheck>> }
+  ) => {
+    if (check.verdict === 'resolved') return resolvedMeanwhile(s, out, plan)
+    if (check.verdict === 'fail')
+      return failPlan(s, out, { plan, reason: `final check: ${check.reason}` })
+    if (check.verdict === 'wait') {
+      plan.phase = check.phase
+      return
+    }
+    if (plan.recovery?.kind === 'neutralizer')
+      alarm(s, `recovery bid re-simulated: ${check.reason}`, plan.intentId)
+    plan.phase = 'ready'
+    advance(s, out, plan)
+  }
+
   const signed: Handler<'Signed'> = (s, out, event) => {
     const taken = take(s, event.request, ['sign'])
     if (!taken) return
@@ -2278,11 +2354,11 @@ export const createKernel = (config: KernelConfig) => {
     const step = plan.steps[plan.cursor]
     if (!step?.reading)
       return failPlan(s, out, { plan, reason: 'no validated step for the signature' })
+    const check = finalCheck(s, plan, taken.outstanding.generation)
     if (step.kind === 'sign') {
       if (typeof event.signature !== 'string')
         return failPlan(s, out, { plan, reason: 'malformed typed signature' })
-      const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)
-      if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })
+      if (check) return applyFinalCheck(s, out, { plan, check })
       plan.signatures.push(event.signature)
       for (const c of step.reading.creates) {
         const entry = s.entries[c.id]
@@ -2299,20 +2375,23 @@ export const createKernel = (config: KernelConfig) => {
     const transaction = signedTransaction(event, taken.outstanding.terms)
     if (!transaction || step.kind !== 'tx')
       return failPlan(s, out, { plan, reason: 'malformed signed transaction' })
-    if (targetRefusal(s, plan, taken.outstanding.generation)) return resolvedMeanwhile(s, out, plan)
-    const wait = waitingPhase(s, plan)
-    if (wait) {
-      plan.phase = wait
-      return
-    }
-    const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)
-    if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })
-    if (!simFresh(s, plan)) {
-      plan.phase = 'ready'
-      return advance(s, out, plan)
-    }
+    if (check) return applyFinalCheck(s, out, { plan, check })
     s.slot = event.request
     commit(s, out, { plan, signed: transaction })
+  }
+
+  /**
+   * The signing guard refused, so nothing was signed: the plan moves as `Signed` would have moved
+   * it, and a refusal the kernel no longer reproduces fails it as any signing failure does.
+   */
+  const signRefused: Handler<'SignRefused'> = (s, out, event) => {
+    const taken = take(s, event.request, ['sign'])
+    if (!taken) return
+    const { plan } = taken
+    const check = finalCheck(s, plan, taken.outstanding.generation)
+    const reason = typeof event.reason === 'string' ? event.reason : 'no reason given'
+    if (!check) return failPlan(s, out, { plan, reason: `sign refused: ${reason}` })
+    applyFinalCheck(s, out, { plan, check })
   }
 
   /** Nothing is signed at a nonce that resolved since it was asked for; a step's candidate settles it. */
@@ -2714,6 +2793,7 @@ export const createKernel = (config: KernelConfig) => {
     },
     Simulated: simulated,
     Signed: signed,
+    SignRefused: signRefused,
     StepCapReached: (s, out, event) => capReached(s, out, event),
     FeeCeilingReached: (s, out, event) => capReached(s, out, event),
     EffectFailed: (s, out, event) => effectFailed(s, out, event),
@@ -2771,6 +2851,7 @@ export const createKernel = (config: KernelConfig) => {
     unstick(s, out)
     recover(s, out)
     dispatchSlot(s, out)
+    withdrawalBound(s, out)
     pruneConflictMarks(s)
     flushIfChanged(s, out)
     if (s.lifecycle.kind === 'recovering') checkStopped(s, out)
@@ -3047,16 +3128,7 @@ export const createKernel = (config: KernelConfig) => {
     if (state.lifecycle.kind === 'stopped') return 'kernel stopped'
     const plan = state.plans[outstanding.plan]
     if (plan?.status !== 'executing') return `plan ${plan?.status ?? 'gone'}`
-    const s = { ...state, now }
-    const step = plan.steps[plan.cursor]
-    const unbound = step?.kind === 'tx' ? targetRefusal(s, plan, outstanding.generation) : undefined
-    if (unbound) return unbound
-    if (step?.kind === 'tx' && waitingPhase(s, plan)) return 'it may not bid yet'
-    return (
-      stillAuthorized(s, plan) ??
-      reauthorized(s, plan) ??
-      (step?.kind === 'tx' && !simFresh(s, plan) ? 'simulation is no longer fresh' : undefined)
-    )
+    return finalCheck({ ...state, now }, plan, outstanding.generation)?.reason
   }
 
   return { initialState, reduce, withholds, signRefusal }

@@ -172,7 +172,8 @@ export const prepareSharedLadder = (parameters: {
         book,
         depthFloor: { maker, minimumOpposingAssets: config.minimumOfferAssets }
       }),
-      ...(ceiling === undefined ? {} : { ownBootstrapBuyTickCeiling: ceiling })
+      ...(ceiling === undefined ? {} : { ownBootstrapBuyTickCeiling: ceiling }),
+      ...(config.sellOnlyFrom === undefined ? {} : { sellOnlyFrom: config.sellOnlyFrom })
     }
   }
 

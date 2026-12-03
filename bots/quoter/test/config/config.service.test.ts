@@ -83,7 +83,8 @@ describe('ConfigService', () => {
       referenceMarketId,
       requiredAllowance: 0n,
       acceptedLossFactor: new Map(),
-      debt: new Map()
+      debt: new Map(),
+      sellOnlyFrom: new Map()
     })
     expect(config.v0OfferGroupIds).toEqual([groupId])
     expect(config.requestTimeoutMs).toBe(10_000)

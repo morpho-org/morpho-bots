@@ -76,6 +76,11 @@ export type LadderConfig = {
    * {@link SHARED_LEND_BUDGET_FIELDS} for what members agree on.
    */
   sharedLendBudget?: true
+  /**
+   * Block timestamp, in seconds, before which every buy expires; the market buys nothing and only
+   * resells the credit it holds while {@link isSellOnly}.
+   */
+  sellOnlyFrom?: bigint
 }
 
 /** Fields every {@link LadderConfig.sharedLendBudget} member must set to the same value. */
@@ -123,6 +128,9 @@ export type LadderBookSideCrossing = { crossed: boolean; clearable: boolean }
  *
  * On a market with a {@link LadderDebtConfig}, `debtAssets` and `debtCeilingAssets` report the
  * position; while {@link borrowingOpen}, lower-rate capacity is the debt the maker may still take on.
+ *
+ * `sellOnly` is present while {@link isSellOnly} at the block timestamp; the market's lend room is
+ * then zero, so it quotes no higher side and no shared buy.
  */
 export type LadderMarketState = {
   lowerRateCapacityAssets?: bigint
@@ -142,11 +150,12 @@ export type LadderMarketState = {
   withdrawnSides?: readonly LadderWithdrawnSide[]
   debtAssets?: bigint
   debtCeilingAssets?: bigint
+  sellOnly?: true
 }
 
 /**
  * A ladder side withdrawn because no aligned tick encoded its rates, at the snapshot or the
- * publication block.
+ * publication block, or the buy side of a market that turned sell-only by the publication block.
  * @remarks Tick rounding moves with time to maturity, so a range that holds a tick at one block can
  * hold none at the next; the other side still publishes.
  */
@@ -182,7 +191,7 @@ type LadderOfferCapInput = Pick<LadderQuoteSet, 'groupMode' | 'lower' | 'higher'
  * Resolves the protocol `maxUnits` written onto every ladder offer.
  * @param quote - Group mode and per-rung allocations for both rate sides.
  * @returns One cap per rung, preserving side and rung order.
- * @remarks Pure and browser-safe. In `shared-rung`, an offer cap equals that rung's allocation. In
+ * @remarks Pure. In `shared-rung`, an offer cap equals that rung's allocation. In
  * `per-book`, every offer on a side carries the side-wide allocation sum because consumption is
  * shared by the side's protocol group.
  */
@@ -276,6 +285,29 @@ const clearedSellRateBps = (rate: bigint, bootstrapBuyRateBps: bigint | undefine
 export const isLendOnlyLadder = (config: Pick<LadderConfig, 'lowerRateBudgetAssets'>) =>
   config.lowerRateBudgetAssets === 0n
 
+/** The Midnight API's `min_duration` on every chain: it refuses an offer that lives less. */
+const MINIMUM_OFFER_LIFE_SECONDS = 300n
+
+/**
+ * Whether a ladder market posts no buy at one block timestamp.
+ * @param sellOnlyFrom - The market's configured `sellOnlyFrom`; absent never closes buys.
+ * @param timestamp - The block timestamp of the reading or the preparation.
+ * @returns `true` from {@link MINIMUM_OFFER_LIFE_SECONDS} before `sellOnlyFrom` on, so every buy
+ * the ladder posts lives at least that long before it expires, the second before `sellOnlyFrom`.
+ */
+export const isSellOnly = (sellOnlyFrom: bigint | undefined, timestamp: bigint) =>
+  sellOnlyFrom !== undefined && timestamp + MINIMUM_OFFER_LIFE_SECONDS >= sellOnlyFrom
+
+/**
+ * Whether a `sellOnlyFrom` comes at least {@link MINIMUM_OFFER_LIFE_SECONDS} before maturity.
+ * @param sellOnlyFrom - The market's configured `sellOnlyFrom`.
+ * @param maturity - The market's maturity timestamp.
+ * @returns `true` when the switch, that long again before the date, can land up to that late and
+ * still repost sells, which expire at maturity, that the API accepts.
+ */
+export const sellOnlyFromLeavesOfferLife = (sellOnlyFrom: bigint, maturity: bigint) =>
+  sellOnlyFrom + MINIMUM_OFFER_LIFE_SECONDS <= maturity
+
 const assertSideBudgetsCoverOfferFloor = (config: LadderConfig) => {
   if (!isLendOnlyLadder(config) && config.lowerRateBudgetAssets < config.minimumOfferAssets) {
     throw new LadderConfigurationError(
@@ -303,6 +335,9 @@ const assertDebtLimit = (config: LadderConfig) => {
   }
   if (isLendOnlyLadder(config)) {
     throw new LadderConfigurationError('debt', 'requires a nonzero lowerRateBudgetAssets')
+  }
+  if (config.sellOnlyFrom !== undefined) {
+    throw new LadderConfigurationError('debt', 'cannot be set with sellOnlyFrom')
   }
 }
 
@@ -359,6 +394,7 @@ export const validateLadderConfig = <Config extends LadderConfig>(input: Config)
     throw new LadderConfigurationError('groupMode', 'must be shared-rung or per-book')
   }
   assertSharedLendBudgetMember(config)
+  if (config.sellOnlyFrom !== undefined) positive(config.sellOnlyFrom, 'sellOnlyFrom')
   safePositive(config.loopIntervalSeconds, 'loopIntervalSeconds')
   if (config.loopIntervalSeconds > MAX_MONITOR_INTERVAL_SECONDS) {
     throw new LadderConfigurationError(

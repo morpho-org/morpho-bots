@@ -60,7 +60,7 @@ describe('ensureError', () => {
   })
 
   it('should handle objects that cannot be stringified', () => {
-    const circular: any = { a: 1 }
+    const circular: Record<string, unknown> = { a: 1 }
     circular.self = circular
 
     const result = ensureError(circular)

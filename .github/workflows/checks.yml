@@ -68,12 +68,7 @@ jobs:
         # The fork and e2e suites fork Base at a pinned block and fail loud without an archive
         # RPC_URL_8453; this repository holds no such secret, so they are excluded here and run only
         # in the source repository's CI. Patterns are matched relative to each vitest project root.
-        run: |
-          bunx vitest run --exclude '**/test/fork/**' --exclude '**/test/e2e/**'
-          bun run --cwd bots/quoter playground:test
-
-      - name: Run browser smoke tests
-        run: bun run --cwd bots/quoter playground:smoke:test
+        run: bunx vitest run --exclude '**/test/fork/**' --exclude '**/test/e2e/**'
 
   Dead-Code:
     runs-on: ubuntu-latest

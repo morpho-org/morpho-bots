@@ -568,7 +568,11 @@ const plan = (input: SharedInput): Planned => {
   }
   let target: SharedTarget
   try {
-    target = sharedTarget(members, new Set(pricing), quotedRetained(holdings.retained))
+    target = sharedTarget(
+      members,
+      new Set(members.filter(member => !member.market.sellOnly).map(member => member.marketId)),
+      quotedRetained(holdings.retained)
+    )
   } catch (error) {
     return halted('decision', 'ladder-decision-failed', { errorName: operatorErrorName(error) })
   }

@@ -199,6 +199,51 @@ const start = async (
 const running = (driver: Awaited<ReturnType<typeof start>>) =>
   until(() => driver.state().lifecycle.kind === 'running', 'running')
 
+/**
+ * A signer whose first `times` neutralizer signatures take two blocks, past the one-block simulation
+ * lag, so the signing guard finds the simulation stale; it publishes the offer and sends as asked.
+ */
+const slowNeutralizer = (times: number) => {
+  const chain = new FakeChain()
+  const sent: string[] = []
+  let left = times
+  let driver: Awaited<ReturnType<typeof start>> | undefined
+  return {
+    chain,
+    sent,
+    remaining: () => left,
+    watch: (started: Awaited<ReturnType<typeof start>>) => void (driver = started),
+    effects: effects({
+      signTyped: () => Promise.resolve('sig'),
+      materialize: command =>
+        Promise.resolve({ payload: publish(T, command.signatures[0]), witness: T }),
+      signTx: async (payload, _bid, guard) => {
+        const name = fnOf(payload) ?? 'fill'
+        if (name === 'setConsumed' && left > 0) {
+          left--
+          chain.height += 2
+          await until(() => driver?.state().head?.number === chain.height, 'a later head')
+        }
+        if (!guard.mayAct()) throw new Error('withdrawn before signing')
+        return { hash: `0x${name}`, raw: `raw:${name}`, bid: BID }
+      },
+      broadcast: raw => {
+        sent.push(raw)
+        return Promise.resolve('accepted')
+      }
+    })
+  }
+}
+
+const exposeOffer = async (driver: Awaited<ReturnType<typeof start>>) => {
+  await running(driver)
+  driver.send({ type: 'Submit', plan: ecrecoverPlan('q', T) })
+  await until(
+    () => driver.state().entries[midnightId('g1')]?.state === 'exposed',
+    'an exposed offer'
+  )
+}
+
 describe('the kernel hosted on the engine', () => {
   it('hands the signer the nonce, the kind, the spend ceilings, and the fee level of the candidate', async () => {
     const signed: Parameters<KernelEffects['signTx']>[1][] = []
@@ -1478,6 +1523,59 @@ describe('the kernel on the engine', () => {
     await expect(driver.abandon()).rejects.toBeInstanceOf(JournalOverflowError)
   })
 
+  it('re-simulates a neutralizer whose simulation ages while it signs, spending no recovery attempt', async () => {
+    const { maxRecoveryAttempts } = makeConfig()
+    const slow = slowNeutralizer(maxRecoveryAttempts - 1)
+    const driver = await start({ chain: slow.chain, effects: slow.effects })
+    slow.watch(driver)
+    await exposeOffer(driver)
+    driver.send({ type: 'Stop' })
+    await until(() => slow.sent.includes('raw:setConsumed'), 'the withdrawal')
+    expect(slow.remaining()).toBe(0)
+    expect(driver.state().entries[midnightId('g1')]).toMatchObject({
+      recoveryAttempts: 1,
+      stuck: false
+    })
+    expect(
+      driver.alarms().filter(r => r === 'recovery bid re-simulated: simulation is no longer fresh')
+    ).toHaveLength(maxRecoveryAttempts - 1)
+    await driver.abandon()
+  })
+
+  it('enters bounded recovery when a slow signer keeps a neutralizer re-simulating while running', async () => {
+    const config = makeConfig({ maxDispatchLagMs: 5_000, revokeAfterStaleMs: 1_000 })
+    const slow = slowNeutralizer(Infinity)
+    let clock = 0
+    const driver = await start({
+      config,
+      now: () => clock,
+      chain: slow.chain,
+      effects: slow.effects
+    })
+    slow.watch(driver)
+    await exposeOffer(driver)
+    clock = 2_000
+    await until(() => driver.alarms().length > 0, 'a refused withdrawal')
+    expect(driver.state().lifecycle.kind).toBe('running')
+    clock += config.recoveryBoundMs
+    await until(() => driver.state().lifecycle.kind === 'recovering', 'recovery')
+    expect(driver.state().lifecycle).toMatchObject({
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+    expect(driver.state().entries[midnightId('g1')]).toMatchObject({
+      recoveryAttempts: 1,
+      stuck: false
+    })
+    clock += config.recoveryBoundMs
+    await until(() => driver.state().lifecycle.kind === 'stopped', 'the stop')
+    expect(driver.state().lifecycle).toMatchObject({
+      outcome: 'unsafe',
+      reason: 'recovery bound exceeded'
+    })
+    expect(slow.sent).not.toContain('raw:setConsumed')
+    await driver.abandon()
+  })
+
   it('makes no chain read once abandoned, even in a poll that was waiting', async () => {
     const chain = new FakeChain()
     const driver = await start({ chain, config: makeConfig({ observedResources: [W.loan] }) })
@@ -1586,18 +1684,17 @@ describe('the kernel on the engine', () => {
   it('refuses a handoff when journaling its own verdict halts the kernel', async () => {
     let holding = false
     const writing = Promise.withResolvers<void>()
-    let driver: Awaited<ReturnType<typeof start>> | undefined
     const verdicts: boolean[] = []
-    driver = await start({
+    const driver: Awaited<ReturnType<typeof start>> = await start({
       pollMs: 60_000,
       journal: journal(() => (holding ? writing.promise : Promise.resolve()), 8_000),
       effects: effects({
         broadcast: async (_raw, guard) => {
           if (verdicts.length > 0) return 'accepted'
           holding = true
-          driver?.send({ type: 'Affirm', ids: [] })
+          driver.send({ type: 'Affirm', ids: [] })
           await sleep(0)
-          for (let i = 0; i < 100 && driver?.state().lifecycle.kind === 'running'; i++)
+          for (let i = 0; i < 100 && driver.state().lifecycle.kind === 'running'; i++)
             driver.send({ type: 'Affirm', ids: [] })
           verdicts.push(guard.mayAct())
           throw new Error('withdrawn before sending')

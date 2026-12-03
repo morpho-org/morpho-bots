@@ -72,7 +72,7 @@ bun run lint        # oxlint, repo-wide
 bun run format      # oxfmt, repo-wide
 bun run --filter '*' typecheck  # tsc --noEmit in every workspace package
 bun run knip        # dead-code detection
-bun run test        # vitest projects plus Node playground suites
+bun run test        # vitest projects
 ```
 
 The fork and e2e suites under `bots/*/test/fork/` and `bots/quoter/test/e2e/` fork Base at a

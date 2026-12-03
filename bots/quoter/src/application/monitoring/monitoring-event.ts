@@ -151,7 +151,8 @@ type MonitoringRecord =
     }
   | {
       /**
-       * A desired side left unpublished because its tick window was empty. The bootstrap buy is side
+       * A desired side left unpublished because its tick window was empty, or a ladder's buys
+       * because the market was sell-only at the publication block. The bootstrap buy is side
        * `higher` and reports only its snapshot here; its publication block reports
        * `guardrail.publication-withheld` with `rate-out-of-range`.
        */
@@ -215,6 +216,7 @@ type MonitoringRecord =
       maximumTotalCapacityAssets?: bigint
       debtAssets?: bigint
       debtCeilingAssets?: bigint
+      sellOnly?: true
     }
   | {
       event: 'bootstrap.progress'
@@ -301,9 +303,10 @@ type MonitoringRecord =
     }
   | { event: 'kernel.error'; source: string; errorName: string }
   | {
-      /** Input the kernel ignored or distrusted, or the reason it entered recovery. */
+      /** A kernel alarm; `intentId` names the recovery plan it is about. */
       event: 'kernel.alarm'
       reason: string
+      intentId?: string
     }
   | {
       /** Groups the Morpho API index lists that the kernel holds retired, over the last minute. */

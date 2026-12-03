@@ -63,7 +63,8 @@ const readyState = (): SetupStateService => {
       allowlisted: true,
       active: true,
       loanAsset,
-      tickSpacing: 1
+      tickSpacing: 1,
+      maturity: 2_000_000_000n
     }),
     checkReference: async () => ({
       marketId: referenceMarketId,
@@ -824,7 +825,8 @@ describe('SetupCheckService', () => {
         allowlisted: true,
         active: true,
         loanAsset,
-        tickSpacing: 1
+        tickSpacing: 1,
+        maturity: 2_000_000_000n
       })
     state.checkReference = async () => {
       started.push('reference')
@@ -906,7 +908,8 @@ describe('SetupCheckService', () => {
       allowlisted: true,
       active: true,
       loanAsset,
-      tickSpacing: 1
+      tickSpacing: 1,
+      maturity: 2_000_000_000n
     })
 
     const report = await new SetupCheckService(state, config).check()
@@ -1118,7 +1121,8 @@ describe('SetupCheckService', () => {
       allowlisted: false,
       active: false,
       loanAsset: ratifier,
-      tickSpacing: 0
+      tickSpacing: 0,
+      maturity: 2_000_000_000n
     })
 
     const report = await new SetupCheckService(state, config).check()
@@ -1136,6 +1140,26 @@ describe('SetupCheckService', () => {
             'tick spacing is inaccessible'
           ]
         }
+      ],
+      required: 'all configured books valid'
+    })
+  })
+
+  test('fails a book whose sellOnlyFrom leaves less than the minimum offer life before maturity', async () => {
+    const booksAt = async (sellOnlyFrom: bigint) =>
+      (
+        await new SetupCheckService(readyState(), {
+          ...config,
+          sellOnlyFrom: new Map([[marketId, sellOnlyFrom]])
+        }).check()
+      ).checks.find(check => check.name === 'books')
+
+    expect((await booksAt(2_000_000_000n - 300n))?.status).toBe('passed')
+    expect(await booksAt(2_000_000_000n - 299n)).toEqual({
+      name: 'books',
+      status: 'failed',
+      observed: [
+        { id: marketId, reasons: ['sellOnlyFrom is less than 300 seconds before maturity'] }
       ],
       required: 'all configured books valid'
     })
@@ -1181,7 +1205,8 @@ describe('SetupCheckService', () => {
       allowlisted: false,
       active: false,
       loanAsset: ratifier,
-      tickSpacing: 0
+      tickSpacing: 0,
+      maturity: 2_000_000_000n
     })
     state.checkReference = async () => ({
       marketId: referenceMarketId,

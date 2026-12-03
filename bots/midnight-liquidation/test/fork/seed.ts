@@ -2,7 +2,7 @@
 // curator-trusted market with the operator script's offer cryptography and fork-local funding.
 // The suite warps past maturity before liquidating.
 
-import type { Address, Hex, WalletClient } from 'viem'
+import type { Account, Address, Hex, Transport, WalletClient, WriteContractParameters } from 'viem'
 
 import { MidnightAbi } from '@repo/contracts'
 import {
@@ -60,7 +60,11 @@ const RCF_THRESHOLD = 10n ** 30n
 const MAKER_WETH_IN = parseEther('0.5')
 
 /** Sends a wallet tx and asserts it mined successfully (surfaces the reverting seed step by name). */
-async function send(wallet: WalletClient, test: TestClient, call: any): Promise<void> {
+async function send(
+  wallet: WalletClient<Transport, typeof base, Account>,
+  test: TestClient,
+  call: Pick<WriteContractParameters, 'address' | 'abi' | 'functionName' | 'args' | 'value'>
+): Promise<void> {
   const hash = await wallet.writeContract({ chain: base, ...call })
   const receipt = await test.waitForTransactionReceipt({ hash })
   if (receipt.status !== 'success') throw new Error(`seed step reverted: ${call.functionName}`)

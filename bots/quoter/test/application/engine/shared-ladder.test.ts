@@ -231,6 +231,15 @@ describe('a shared lend budget', () => {
     }
   })
 
+  test('leaves a sell-only member out of the buys, still selling its credit', () => {
+    const components = fresh({
+      reading: reading({ [b]: member(b, { ...capacities(0n), sellOnly: true }) })
+    })
+    expect(components.buys!.map(quote => quote.marketId)).toEqual([a])
+    expect(components.buys![0]!.higher.reduce((sum, rung) => sum + rung.assets, 0n)).toBe(40n)
+    expect(components[sellsB]![0]!.lower.reduce((sum, rung) => sum + rung.assets, 0n)).toBe(5n)
+  })
+
   test('withdraws the buys on a failed member read, and reports the failure', () => {
     const decided = decide({
       reading: reading(

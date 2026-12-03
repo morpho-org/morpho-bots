@@ -95,6 +95,7 @@ const ADAPTER_OPERATIONS = [
   'reference-rate',
   'reference-stale',
   'reference-uninitialized',
+  'sell-only',
   'shared-group-reconciliation',
   'signer-identity-mismatch',
   'simulation-reverted',

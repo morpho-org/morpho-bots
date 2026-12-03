@@ -5,7 +5,7 @@
   "ignore": ["deploy/betterstack/**", "deploy/*/betterstack/**"],
   "workspaces": {
     ".": {
-      "ignoreDependencies": ["tsx"]
+      "ignoreDependencies": ["tsx", "@morpho-org/lint-config"]
     },
     "packages/typescript-config": {},
     "packages/utils": {},
@@ -65,7 +65,7 @@
       "ignore": ["src/infrastructure/*/generated/**"]
     },
     "bots/quoter": {
-      "entry": ["src/index.ts", "playground/app.tsx", "test/**/*.bench.ts"],
+      "entry": ["src/index.ts", "test/**/*.bench.ts"],
       "ignoreDependencies": ["@repo/contracts"]
     }
   }

@@ -237,6 +237,11 @@ export class ConfigService {
         acceptedLossFactor: acceptedLossFactorValue(source.acceptedLossFactor, marketIds),
         debt: new Map(
           ladder.flatMap(item => (item.debt === undefined ? [] : [[item.marketId, item.debt]]))
+        ),
+        sellOnlyFrom: new Map(
+          ladder.flatMap(item =>
+            item.sellOnlyFrom === undefined ? [] : [[item.marketId, item.sellOnlyFrom]]
+          )
         )
       },
       rpcUrl: urlValue(environment, 'RPC_URL'),

@@ -174,3 +174,7 @@ ladder:
       # debt:
       #   maximumDebtUnits: '5000000000'
       #   stopBorrowingBeforeMaturitySeconds: '86400'
+      # Optional: from 300 seconds before this UTC time the market buys nothing and only
+      # resells the credit it holds, as when it hands over to the next maturity. It must
+      # come at least 300 seconds before maturity.
+      # sellOnlyFrom: '2026-12-11T00:00:00Z'

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { KernelConfig, OkValidatorReading, PlanInput, TxPayload, Validator } from '../src'
 
+import { waitsAtCeiling } from '../src'
 import { argsOf, encodeCall, fnOf } from './codec'
 import {
   bidOf,
@@ -544,6 +545,30 @@ describe('checks before every irreversible act', () => {
     h.flush()
     expect(h.lastReason('liq')).toBe('withheld: no materialized action to authorize')
     expect(h.commands('broadcast')).toHaveLength(0)
+  })
+
+  it('a signing guard refused for a simulation that aged is redone, as at Signed', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    h.head()
+    h.head()
+    const [sign] = h.pending('sign')
+    h.send({ type: 'SignRefused', request: sign!.request, reason: 'simulation is no longer fresh' })
+    expect(h.state.slot).toBeUndefined()
+    expect(h.pending('simulate')).toHaveLength(1)
+    expect(h.notices('liq')).toEqual(['admitted'])
+  })
+
+  it('a signing guard refusal the kernel no longer reproduces fails the plan', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    const [sign] = h.pending('sign')
+    h.send({ type: 'SignRefused', request: sign!.request, reason: 'simulation is no longer fresh' })
+    expect(h.state.slot).toBeUndefined()
+    expect(h.notices('liq')).toEqual(['admitted', 'abandoned'])
+    expect(h.lastReason('liq')).toBe('sign refused: simulation is no longer fresh')
   })
 
   it('the acknowledgement of an earlier flush does not release a later exposure', () => {
@@ -1251,6 +1276,18 @@ describe('what a plan read and what its own effect changed', () => {
   })
 })
 
+/** A ratified offer whose plan then failed, so the kernel owes its withdrawal while running. */
+const compensatingOffer = () => {
+  const h = new Harness().start()
+  h.send({ type: 'Submit', plan: setterPlan('q', tree(offer('g1', 300n, { ratifier: W.setter }))) })
+  h.drive()
+  h.head()
+  h.mine(h.candidate('0xsetIsRootRatified').hash)
+  h.advance('q')
+  h.simulate(false)
+  return h
+}
+
 describe('compensation', () => {
   it('a later step failing after an earlier one exposed compensates the exposure', () => {
     const h = new Harness().start()
@@ -1306,6 +1343,292 @@ describe('compensation', () => {
     expect(h.state.lifecycle).toMatchObject({ kind: 'stopped', outcome: 'unsafe' })
     expect(h.commands('report').at(-1)?.open.entries).toEqual([G1])
     expect(h.disk).toContain(G1)
+  })
+
+  it('alarms on each failed recovery attempt with its intent id and why it failed', () => {
+    const h = new Harness().start()
+    const t = tree(offer('g1', 300n, { ratifier: W.setter }))
+    h.send({ type: 'Submit', plan: setterPlan('q', t) })
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xsetIsRootRatified').hash)
+    h.advance('q')
+    for (let i = 0; i < 4; i++) h.simulate(false)
+    const failed = h.activity.flatMap(a => (a.type === 'alarm' && a.intentId ? [a] : []))
+    expect(failed.map(a => a.reason)).toEqual(
+      Array(3).fill('recovery attempt failed: simulation failed')
+    )
+    expect(new Set(failed.map(a => a.intentId)).size).toBe(3)
+    expect(failed.every(a => a.intentId!.startsWith(`recovery:neutralizer:${G1}:`))).toBe(true)
+  })
+
+  it('enters bounded recovery once a neutralizer that keeps simulating stale is owed past the bound', () => {
+    const h = new Harness().start()
+    const t = tree(offer('g1', 300n, { ratifier: W.setter }))
+    h.send({ type: 'Submit', plan: setterPlan('q', t) })
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xsetIsRootRatified').hash)
+    h.advance('q')
+    h.simulate(false)
+    const staleBy = h.config.maxSimLagBlocks + 1
+    for (let i = 0; i < staleBy; i++) h.head()
+    const simulateStale = () => {
+      const sim = h.pending('simulate').at(-1)!
+      h.send({
+        type: 'Simulated',
+        request: sim.request,
+        ok: true,
+        block: h.block - staleBy,
+        blockHash: h.hash(h.block - staleBy)
+      })
+    }
+    for (let i = 0; i < 10; i++) simulateStale()
+    h.tick(h.config.recoveryBoundMs - 1)
+    simulateStale()
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+    expect(h.entry(G1)).toMatchObject({ recoveryAttempts: 1, stuck: false })
+  })
+
+  it('enters bounded recovery once a neutralizer the node rejected stays refused for a stale simulation past the bound', () => {
+    const h = new Harness().start()
+    const t = tree(offer('g1', 300n, { ratifier: W.setter }))
+    h.send({ type: 'Submit', plan: setterPlan('q', t) })
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xsetIsRootRatified').hash)
+    h.advance('q')
+    h.simulate(false)
+    h.drive('rejected')
+    expect(h.entry(G1)?.state).toBe('revoking')
+    const refuseSlowly = () => {
+      h.stall()
+      h.simulate()
+      for (let i = 0; i <= h.config.maxSimLagBlocks; i++) h.head()
+      for (const sign of h.pending('sign'))
+        h.send({
+          type: 'SignRefused',
+          request: sign.request,
+          reason: 'simulation is no longer fresh'
+        })
+    }
+    refuseSlowly()
+    expect(h.alarms()).toContain('recovery bid re-simulated: simulation is no longer fresh')
+    h.tick(h.config.recoveryBoundMs - 1)
+    refuseSlowly()
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+    expect(h.entry(G1)).toMatchObject({ state: 'revoking', stuck: false })
+  })
+
+  it('never stops the withdrawal clock for a neutralizer that won its nonce but reverted', () => {
+    const h = compensatingOffer()
+    h.finalizedLag = 1_000
+    const half = h.config.recoveryBoundMs / 2
+    h.tick(half)
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xsetConsumed').hash, { status: 'reverted' })
+    expect(h.entry(G1)?.state).toBe('live')
+    h.tick(half - 1)
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('enters bounded recovery once an accepted neutralizer is stuck and every replacement is refused for a stale simulation', () => {
+    const h = compensatingOffer()
+    h.drive()
+    expect(h.entry(G1)?.state).toBe('revoking')
+    const refuseReplacement = () => {
+      h.stall()
+      h.simulate()
+      for (let i = 0; i <= h.config.maxSimLagBlocks; i++) h.head()
+      for (const sign of h.pending('sign'))
+        h.send({
+          type: 'SignRefused',
+          request: sign.request,
+          reason: 'simulation is no longer fresh'
+        })
+    }
+    refuseReplacement()
+    expect(h.alarms()).toContain('recovery bid re-simulated: simulation is no longer fresh')
+    h.tick(h.config.recoveryBoundMs - 1)
+    refuseReplacement()
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('enters bounded recovery when an accepted neutralizer never executes', () => {
+    const h = compensatingOffer()
+    h.drive()
+    expect(
+      h
+        .candidates()
+        .filter(c => c.kind === 'neutralizer')
+        .map(c => c.sent)
+    ).toEqual(['accepted'])
+    h.tick(h.config.recoveryBoundMs - 1)
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('stops the withdrawal clock once a neutralizer executes, before its nonce is final', () => {
+    const h = compensatingOffer()
+    h.finalizedLag = 1_000
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xsetConsumed').hash)
+    expect(h.entry(G1)?.state).toBe('revoking')
+    h.tick(2 * h.config.recoveryBoundMs)
+    expect(h.state.lifecycle.kind).toBe('running')
+  })
+
+  it('restarts the withdrawal clock when a reorg removes the neutralizer that executed', () => {
+    const h = compensatingOffer()
+    h.finalizedLag = 1_000
+    h.drive()
+    h.head()
+    const minedAt = h.block
+    h.mine(h.candidate('0xsetConsumed').hash)
+    h.tick(2 * h.config.recoveryBoundMs)
+    h.reorg(minedAt - 1)
+    h.head()
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(h.config.recoveryBoundMs - 1)
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('keeps the withdrawal clock running through a neutralizer the node rejects', () => {
+    const h = compensatingOffer()
+    const half = h.config.recoveryBoundMs / 2
+    h.tick(half)
+    h.drive('rejected')
+    expect(h.entry(G1)?.state).toBe('revoking')
+    h.tick(half - 1)
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('enters bounded recovery when an accepted neutralizer waits at the fee ceiling past the bound', () => {
+    const h = compensatingOffer()
+    h.drive()
+    h.stall()
+    h.simulate()
+    for (const sign of h.pending('sign'))
+      h.send({ type: 'FeeCeilingReached', request: sign.request })
+    h.stall()
+    expect(Object.values(h.state.nonces).some(r => waitsAtCeiling(h.state, r))).toBe(true)
+    h.tick(h.config.recoveryBoundMs - 1)
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('enters bounded recovery when a fill displaces an accepted cancellation and waits at the fee ceiling', () => {
+    const h = withLiveOffer()
+    const quarter = h.config.recoveryBoundMs / 4
+    h.send({ type: 'Submit', plan: { ...cancelPlan(h), notAfter: h.now + quarter } })
+    h.drive()
+    h.tick(quarter)
+    h.stall()
+    h.drive()
+    const fill = h.candidates().find(c => c.kind === 'fill')
+    expect(fill?.sent).toBe('accepted')
+    expect(h.entry(G1)?.state).toBe('revoking')
+    h.stall()
+    h.simulate()
+    for (const sign of h.pending('sign'))
+      h.send({ type: 'FeeCeilingReached', request: sign.request })
+    h.stall()
+    expect(Object.values(h.state.nonces).some(r => waitsAtCeiling(h.state, r))).toBe(true)
+    h.tick(3 * quarter - 1)
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('enters bounded recovery once a neutralizer waiting at the fee ceiling has every resend rejected past the bound', () => {
+    const h = compensatingOffer()
+    h.drive('rejected')
+    const waitAtCeilingRejected = () => {
+      h.stall()
+      h.broadcast('rejected')
+      h.simulate()
+      for (const sign of h.pending('sign'))
+        h.send({ type: 'FeeCeilingReached', request: sign.request })
+    }
+    waitAtCeilingRejected()
+    expect(h.state.lifecycle.kind).toBe('running')
+    expect(Object.values(h.state.nonces).some(r => waitsAtCeiling(h.state, r))).toBe(true)
+    h.tick(h.config.recoveryBoundMs - 1)
+    waitAtCeilingRejected()
+    expect(h.state.lifecycle.kind).toBe('running')
+    h.tick(1)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
+  })
+
+  it('still owes the withdrawal of a commitment whose plan failed while a neutralizer of it was out', () => {
+    const h = new Harness(makeConfig({ revokeAfterStaleMs: 1_000 })).start()
+    h.finalizedLag = 1_000
+    const t = tree(offer('g1', 300n, { ratifier: W.setter }))
+    h.send({ type: 'Submit', plan: setterPlan('q', t) })
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xsetIsRootRatified').hash)
+    h.tick(h.config.revokeAfterStaleMs + 1)
+    h.drive()
+    expect(h.entry(G1)?.state).toBe('revoking')
+    h.advance('q')
+    h.simulate(false)
+    expect(h.notices('q').at(-1)).toBe('compensating')
+    h.head()
+    h.mine(h.candidate('0xsetConsumed').hash, { status: 'reverted' })
+    h.send({ type: 'Affirm', ids: [G1] })
+    expect(h.entry(G1)).toMatchObject({ state: 'live', compensate: true })
+    h.tick(h.config.recoveryBoundMs)
+    expect(h.state.lifecycle).toMatchObject({
+      kind: 'recovering',
+      reason: 'a commitment stayed owed its withdrawal past the recovery bound'
+    })
   })
 
   it('an entry the decision graph stops affirming is withdrawn by the kernel on its own', () => {

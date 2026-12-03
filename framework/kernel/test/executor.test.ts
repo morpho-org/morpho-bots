@@ -181,7 +181,9 @@ describe('the executor', () => {
     h.send({ type: 'Observed', observations: [{ ...fact, version: 'v2' }] })
     await executor.execute(command!, port)
     expect(signed).toStrictEqual([])
-    expect(written).toStrictEqual([{ type: 'EffectFailed', request: command!.request }])
+    expect(written).toStrictEqual([
+      { type: 'SignRefused', request: command!.request, reason: 'evidence liquidatable/p1 changed' }
+    ])
     expect(verdicts).toStrictEqual([
       {
         guard: 'sign',
@@ -190,6 +192,37 @@ describe('the executor', () => {
         verdict: 'evidence liquidatable/p1 changed'
       }
     ])
+  })
+
+  it('reads a signer that fails after its guard let it sign as a failed effect', async () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    const [command] = h.pending('sign')
+    const written: KernelEvent[] = []
+    const executor = createExecutor({
+      config: h.config,
+      kernel: createKernel(h.config),
+      store: { read: () => Promise.resolve(null), write: () => Promise.resolve() },
+      effects: {
+        signTx: (_payload, _candidate, guard) => {
+          guard.mayAct()
+          return Promise.reject(new Error('the key service is down'))
+        }
+      } as KernelEffects,
+      effectTimeoutMs: 1_000,
+      onError: () => {}
+    })
+    await executor.execute(command!, {
+      signal: new AbortController().signal,
+      emittedAt: 0,
+      now: () => h.now,
+      write: event => void written.push(event),
+      note: () => {},
+      state: () => h.state,
+      stop: () => {}
+    })
+    expect(written).toStrictEqual([{ type: 'EffectFailed', request: command!.request }])
   })
 
   it.each([

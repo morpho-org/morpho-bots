@@ -15,6 +15,7 @@ import type {
 
 import { isSupportedChainId } from '../../config/supported-chains.utils'
 import { debtCeilingUnits } from '../../domain/debt-ceiling'
+import { sellOnlyFromLeavesOfferLife } from '../../domain/ladder'
 import { SafeProviderError } from '../../errors'
 
 const SAFE_ERROR_NAMES = new Set([
@@ -368,6 +369,10 @@ const bookProblems = (requestedId: Hex, book: BookSetup, config: SetupCheckConfi
     reasons.push(`unexpected loan asset ${book.loanAsset}`)
   }
   if (book.tickSpacing <= 0) reasons.push('tick spacing is inaccessible')
+  const sellOnlyFrom = config.sellOnlyFrom?.get(requestedId)
+  if (sellOnlyFrom !== undefined && !sellOnlyFromLeavesOfferLife(sellOnlyFrom, book.maturity)) {
+    reasons.push('sellOnlyFrom is less than 300 seconds before maturity')
+  }
   return { id: requestedId, reasons }
 }
 

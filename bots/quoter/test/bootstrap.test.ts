@@ -156,7 +156,8 @@ const readyState = (): SetupStateService => {
       allowlisted: true,
       active: true,
       loanAsset,
-      tickSpacing: 4
+      tickSpacing: 4,
+      maturity: 2_000_000_000n
     }),
     checkReference: async () => ({
       marketId: referenceMarketId,

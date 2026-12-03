@@ -130,15 +130,14 @@ describe('the runner', () => {
   it('stops with nothing applied when an operator pushes from inside a step', async () => {
     const g = createGraph('reentrant')
     const amounts = g.occurrences<number>('amounts')
-    let runner: ReturnType<typeof createRunner> | undefined
     const echoed = g.map('echo', {
       reads: { amount: latest(amounts) },
       compute: ({ amount }) => {
-        if (amount === 2) runner?.push(amounts, 3)
+        if (amount === 2) runner.push(amounts, 3)
         return amount
       }
     })
-    runner = createRunner(g.build())
+    const runner = createRunner(g.build())
     runner.push(amounts, 1)
     runner.push(amounts, 2)
     await expect(runner.stopped).rejects.toBeInstanceOf(ReentrantPushError)
@@ -980,7 +979,6 @@ describe('the journal', () => {
       pushes = requests
       const results = g.node<number>('results')
       let stashed: EffectContext<number> | undefined
-      let runner: Runner | undefined
       const sent: number[] = []
       const declareHold = (s: GraphBuilder) =>
         s.effect('hold', {
@@ -1000,7 +998,7 @@ describe('the journal', () => {
         ...policies[policy](() => {
           let caught: unknown
           try {
-            call(stashed!, runner!)
+            call(stashed!, runner)
           } catch (error) {
             caught = error
           }
@@ -1009,7 +1007,7 @@ describe('the journal', () => {
         }),
         handle: ({ value }) => void sent.push(value)
       })
-      runner = createRunner(g.build())
+      const runner = createRunner(g.build())
       runner.push(holds, 1)
       return { runner, holds, requests, sent }
     }

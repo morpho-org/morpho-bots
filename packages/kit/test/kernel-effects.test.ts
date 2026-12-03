@@ -1,6 +1,8 @@
-import type { TxBid } from '@repo/kernel'
+import type { KernelConfig, TxBid, TxPayload, Validator } from '@repo/kernel'
 import type { Hex, LocalAccount } from 'viem'
 
+import { waitsAtCeiling } from '@repo/kernel'
+import { FakeChain, MemoryStore, startKernel } from '@repo/kernel/testing'
 import { mulDivDown } from '@repo/utils'
 import {
   createPublicClient,
@@ -8,12 +10,13 @@ import {
   http,
   HttpRequestError,
   InternalRpcError,
+  keccak256,
   parseGwei,
   RpcError,
   serializeTransaction
 } from 'viem'
 import { base } from 'viem/chains'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { Signer } from '../src/signer'
 
@@ -474,4 +477,169 @@ describe('kernel transaction signing', () => {
     )
     expect(sign).not.toHaveBeenCalled()
   })
+})
+
+describe('kernel recovery under a base-fee spike', () => {
+  const GAS = 100n
+  const CEILING = 1_000n
+  const ACCOUNT = '0x0000000000000000000000000000000000000001'
+  const BOOK = '0x000000000000000000000000000000000000b00c'
+  const QUOTE = 'quote:1'
+  const book = (op: 'publish' | 'cancel'): TxPayload => ({
+    kind: 'tx',
+    to: BOOK,
+    data: op === 'publish' ? '0x01' : '0x02',
+    value: 0n
+  })
+  /** A book whose publish creates one quote at inclusion and whose cancel retires it. */
+  const bookValidator: Validator = {
+    id: 'book',
+    version: 1,
+    claims: payload => payload.kind === 'tx' && payload.to === BOOK,
+    read: payload => {
+      const none = { ok: true as const, creates: [], exposes: [], carries: [], consumes: {} }
+      if (payload.kind !== 'tx') return { ok: false, reason: 'not a call' }
+      if (payload.data === '0x02') return { ...none, retires: [QUOTE] }
+      return {
+        ...none,
+        retires: [],
+        creates: [
+          {
+            id: QUOTE,
+            exposure: 'inclusion',
+            resources: {},
+            expiry: 1n << 60n,
+            cap: 1n,
+            neutralizer: book('cancel')
+          }
+        ]
+      }
+    },
+    confirm: () => true
+  }
+  const config: KernelConfig = {
+    chainId: 1,
+    account: ACCOUNT,
+    validators: [bookValidator],
+    policy: { targets: [BOOK], recoveryTargets: [BOOK] },
+    caps: { native: 1n << 60n },
+    observedResources: [],
+    feeReserve: CEILING * NONCE_FILL_MAX_GAS,
+    feePolicy: () => CEILING * NONCE_FILL_MAX_GAS,
+    maxSimLagBlocks: 2,
+    stuckBlocks: 3,
+    maxEvidenceAgeBlocks: 64,
+    retiredRetentionBlocks: 64,
+    latchBoundBlocks: 1_000,
+    recoveryBoundMs: 60_000,
+    revokeAfterStaleMs: 3_600_000,
+    maxRecoveryAttempts: 3,
+    maxDispatchLagMs: 5_000
+  }
+  const until = async (done: () => boolean, what: string) => {
+    const deadline = Date.now() + 10_000
+    while (!done()) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+  }
+
+  it('spends no recovery attempt on a neutralizer a base-fee spike above the ceiling keeps from landing', async () => {
+    const chain = new FakeChain()
+    let baseFee = 1n
+    const refused: string[] = []
+    const kit = createKernelEffects({
+      client: createPublicClient({
+        chain: base,
+        transport: custom(
+          {
+            request: ({ method }) =>
+              method === 'eth_estimateGas'
+                ? Promise.resolve(`0x${GAS.toString(16)}`)
+                : Promise.reject(new Error(`unexpected ${method}`))
+          },
+          { retryCount: 0 }
+        )
+      }),
+      signer: {
+        account: { address: ACCOUNT },
+        getBaseFee: () => Promise.resolve(baseFee),
+        sign: async (request: Parameters<Signer['sign']>[0]) => {
+          if (!request.mayAct()) throw new Error('withdrawn')
+          const signedRaw = serializeTransaction(
+            {
+              type: 'eip1559',
+              chainId: 1,
+              nonce: request.nonce,
+              to: request.to,
+              data: request.data,
+              value: request.value,
+              gas: request.gas,
+              maxFeePerGas: request.maxFeePerGas,
+              maxPriorityFeePerGas: request.maxPriorityFeePerGas
+            },
+            { r: '0x01', s: '0x01', yParity: 0 }
+          )
+          return { nonce: request.nonce, txHash: keccak256(signedRaw), raw: signedRaw, gas: GAS }
+        },
+        broadcastRaw: (signedRaw: Hex) => {
+          refused.push(signedRaw)
+          return Promise.reject(answer(-32000, 'max fee per gas less than block base fee'))
+        }
+      } as unknown as Signer,
+      maxFeePerGasWei: CEILING,
+      maxGasLimit: 1_000n,
+      materialize: () => Promise.reject(new Error('none'))
+    })
+    const cancels = (payload: TxPayload) => payload.data === '0x02'
+    const { runner, nodes } = await startKernel({
+      config,
+      store: new MemoryStore(),
+      chain,
+      effects: {
+        ...chain.effects,
+        signTx: (payload, bid, guard) =>
+          cancels(payload)
+            ? kit.signTx(payload, bid, guard)
+            : chain.effects.signTx(payload, bid, guard),
+        broadcast: (signedRaw, guard) =>
+          signedRaw.startsWith('0x02')
+            ? kit.broadcast(signedRaw, guard)
+            : chain.effects.broadcast(signedRaw, guard)
+      },
+      enrollment: 'enrolling',
+      pollMs: 5,
+      effectTimeoutMs: 1_000,
+      reorgDepth: 16,
+      onError: () => {},
+      now: () => 0
+    })
+    onTestFinished(async () => {
+      chain.mining(false)
+      await runner.abandon()
+    })
+    const state = () => runner.read(nodes.state)!
+    const atCeiling = () =>
+      Object.values(state().nonces).some(record => waitsAtCeiling(state(), record))
+    chain.mining(true, { blockMs: 10 })
+    await until(() => state().lifecycle.kind === 'running', 'running')
+    runner.push(nodes.requests as never, {
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [{ kind: 'tx', payload: book('publish') }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    await until(() => state().entries[QUOTE]?.state === 'live', 'a live quote')
+    baseFee = 10n * CEILING
+    runner.push(nodes.requests, { type: 'Stop' })
+    await until(atCeiling, 'a wait at the fee ceiling')
+    const waitingFrom = chain.height
+    await until(() => chain.height >= waitingFrom + 4 * config.stuckBlocks, 'more heads')
+    expect(refused.length).toBeGreaterThan(1)
+    expect(state().entries[QUOTE]).toMatchObject({ recoveryAttempts: 1, stuck: false })
+    expect(atCeiling()).toBe(true)
+  }, 15_000)
 })

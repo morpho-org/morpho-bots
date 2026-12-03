@@ -1,14 +1,10 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": ["./node_modules/@morpho-org/lint-config/src/oxlint.jsonc"],
   "jsPlugins": ["./packages/oxlint-plugin/src/index.ts"],
-  "categories": {
-    "correctness": "off",
-    "suspicious": "off"
-  },
   "rules": {
     "max-params": ["error", 3],
-    "repo/bounded-comment-size": "error",
-    "no-unused-vars": "error"
+    "repo/bounded-comment-size": "error"
   },
   "env": {
     "builtin": true,

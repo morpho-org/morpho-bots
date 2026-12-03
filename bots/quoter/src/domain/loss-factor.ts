@@ -1,11 +1,7 @@
-import type { Hex } from 'viem'
+import { type Hex, maxUint128 } from 'viem'
 
-/**
- * Midnight's loss-factor ceiling, `type(uint128).max`; a market at it rejects every take.
- * @remarks A literal rather than viem's `maxUint128`: this module is in the browser playground
- * graph, where any viem value import pulls `viem/accounts` in.
- */
-export const MAX_LOSS_FACTOR = 0xff_ff_ff_ff_ff_ff_ff_ff_ff_ff_ff_ff_ff_ff_ff_ffn
+/** Midnight's loss-factor ceiling, `type(uint128).max`; a market at it rejects every take. */
+export const MAX_LOSS_FACTOR = maxUint128
 
 const BPS = 10_000n
 

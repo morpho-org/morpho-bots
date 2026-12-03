@@ -539,7 +539,9 @@ To start an account on the kernel:
   `safe`, that is far past the 120s grace, so a stop soon after a send ends in SIGKILL. That is
   crash-equivalent: the ledger is durable and a restart adopts it, but the journal ends unclean. Flip
   enrollment and roll images only when `tick.end.oldestPendingMs` is 0 and no send is within
-  finality. A requested stop raises no `kernel.alarm`; `kernel.stopped` names what it left open.
+  finality. A requested stop raises no `kernel.alarm` of its own. The bot holds no commitments, so no
+  neutralizer runs, but a recovery fill that has to wait at the fee ceiling still raises one.
+  `kernel.stopped` names what it left open.
 - **Finality stall.** Finality must lag the head by less than the kernel's reorg window: 3,000 blocks
   on Base and 128 on mainnet. A restart during an L1 finality stall of about 26 minutes or more is
   refused; wait for finality to resume before restarting mainnet.

@@ -1,20 +1,17 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "@morpho-org/lint-config/tsconfig.json",
   "compilerOptions": {
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ESNext"],
     "types": [],
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "esModuleInterop": true,
-    "isolatedModules": true,
     "moduleDetection": "force",
     "resolveJsonModule": true,
-    "skipLibCheck": true,
     "noEmit": true,
     "incremental": true
   }

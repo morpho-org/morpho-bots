@@ -96,10 +96,23 @@ export type StartupBatch = Readonly<{
 }>
 
 /**
- * How the startup withdrawal of what an earlier run left ended: whether every batch settled, and
- * each batch that ended, in order.
+ * A group an earlier run left that startup's own batches did not withdraw: the kernel withdrew it,
+ * by its own withdrawal of one its adoption refused or by a cancellation still in flight when it
+ * started. `hash` is the transaction that executed the cancellation, while the kernel still records
+ * one.
  */
-export type StartupWithdrawal = Readonly<{ settled: boolean; batches: readonly StartupBatch[] }>
+export type KernelWithdrawal = Readonly<{ group: Hex; hash?: Hex }>
+
+/**
+ * How the startup withdrawal of what an earlier run left ended: whether everything it withdraws
+ * stood withdrawn, each of its own batches that ended, in order, and each group the kernel withdrew
+ * instead.
+ */
+export type StartupWithdrawal = Readonly<{
+  settled: boolean
+  batches: readonly StartupBatch[]
+  kernel: readonly KernelWithdrawal[]
+}>
 
 /** A running quoter's handles: how it stops or settles, and what its kernel holds. */
 export type QuoterEngine = Readonly<{
@@ -215,7 +228,8 @@ type EngineParameters = Readonly<{
   adopt?: (entry: Entry) => 'withdraw' | 'keep'
   /**
    * Groups the startup withdrawal also cancels, whether or not the kernel holds them; one it does
-   * not hold is cancelled as cancel-only and retires nothing.
+   * not hold is cancelled as cancel-only and retires nothing, and one the kernel withdraws itself is
+   * left to the kernel.
    */
   cancel?: readonly Hex[]
   /** Told how the startup withdrawal ended, before startup goes on. */
@@ -348,8 +362,37 @@ type QuoterGraph = ReturnType<typeof declareQuoter>
 /** Whether an entry is one an earlier run left that startup withdraws. */
 const adoptedFor = (adopt: EngineParameters['adopt']) => (entry: Entry) =>
   entry.adopted === true &&
-  (entry.state === 'exposed' || entry.state === 'live') &&
+  entry.state !== 'retired' &&
   (adopt?.(entry) ?? 'withdraw') === 'withdraw'
+
+/**
+ * Whether startup's own batches withdraw an adopted entry. The kernel withdraws one its adoption
+ * refused, or one it already neutralizes, and a batch that also retired it would be refused once
+ * the kernel's withdrawal retired it first.
+ */
+const unclaimed = (entry: Entry) =>
+  (entry.state === 'exposed' || entry.state === 'live') && !entry.compensate
+
+/**
+ * Whether a withdrawal stands where a settled startup batch leaves its own groups: a transaction
+ * that retires the entry executed, so it awaits only finality, or it already retired.
+ */
+const neutralized = (entry: Entry) =>
+  entry.state === 'retired' || (entry.state === 'revoking' && entry.retireEvidence !== undefined)
+
+/**
+ * A group the kernel withdrew, with the transaction that executed its cancellation while the kernel
+ * still records it: a nonce's winner cancelled nothing unless it executed and retires the entry.
+ */
+const kernelWithdrawal = (state: KernelState, entry: Entry): KernelWithdrawal => {
+  const group = midnightCommitmentGroup(entry.spec.id)
+  const record = entry.neutralizing && state.nonces[entry.neutralizing.nonce]
+  const resolution = record?.resolution
+  const winner = record?.candidates.find(candidate => candidate.hash === resolution?.winner)
+  return resolution?.success && resolution.confirmed && winner?.retires.includes(entry.spec.id)
+    ? { group, hash: winner.hash as Hex }
+    : { group }
+}
 
 type StartupRun = {
   parameters: EngineParameters
@@ -378,7 +421,7 @@ const withdrawInBatches = async (
   run: StartupRun,
   batches: readonly (readonly Hex[])[],
   { unheld, wait }: { unheld: ReadonlySet<Hex>; wait: (done: () => boolean) => Promise<void> }
-): Promise<StartupWithdrawal | undefined> => {
+): Promise<Omit<StartupWithdrawal, 'kernel'> | undefined> => {
   const ended: StartupBatch[] = []
   for (const [n, batch] of batches.entries()) {
     const id = run.startup.open(n, batch)
@@ -404,7 +447,10 @@ const withdrawInBatches = async (
 
 /**
  * Starts the kernel, withdraws what an earlier run left, checks readiness, then opens the gate.
- * Every refusal, and an abort of `parameters.signal`, stops the kernel first, through `fail`.
+ * What the kernel withdraws itself stays out of the startup batches, and the gate waits for it as
+ * for them, at most one receipt timeout at a time: once after the batches and again after
+ * readiness, which a reorg may outlast. Every refusal, and an abort of `parameters.signal`, stops
+ * the kernel first, through `fail`.
  */
 const openGate = async (run: StartupRun) => {
   const { parameters, fail } = run
@@ -418,6 +464,25 @@ const openGate = async (run: StartupRun) => {
   if (lifecycle() !== 'running') await fail(new KernelRefusedError('start'))
 
   const adopted = Object.values(run.state()!.entries).filter(adoptedFor(parameters.adopt))
+  const ours = adopted.filter(unclaimed)
+  const kernels = adopted.filter(entry => !ours.includes(entry))
+  const current = (entry: Entry) => run.state()!.entries[entry.spec.id]
+  const open = () =>
+    adopted.flatMap(entry => {
+      const held = current(entry)
+      return held && !neutralized(held) ? [held] : []
+    })
+  const withdrawn = async () => {
+    const deadline = run.now() + parameters.config.transactionReceiptTimeoutMs
+    await wait(
+      () =>
+        lifecycle() !== 'running' ||
+        open().length === 0 ||
+        open().some(unclaimed) ||
+        run.now() >= deadline
+    )
+    return lifecycle() === 'running' && open().length === 0
+  }
   const adoptedGroups = new Set(
     adopted.map(entry => midnightCommitmentGroup(entry.spec.id).toLowerCase())
   )
@@ -428,20 +493,28 @@ const openGate = async (run: StartupRun) => {
     const batches = await Promise.resolve()
       .then(() =>
         cancellationBatches(parameters.config, [
-          ...adopted.map(entry => midnightCommitmentGroup(entry.spec.id)),
+          ...ours.map(entry => midnightCommitmentGroup(entry.spec.id)),
           ...unheld
         ])
       )
       .catch(fail)
     const ended = await withdrawInBatches(run, batches, { unheld: new Set(unheld), wait })
-    if (ended) parameters.onStartup?.(ended)
-    const remaining = Object.values(run.state()?.entries ?? {}).filter(adoptedFor(parameters.adopt))
-    if (!ended?.settled || remaining.length > 0 || lifecycle() !== 'running')
-      await fail(new KernelRefusedError('adopted'))
+    const settled = ended?.settled === true && (await withdrawn())
+    if (ended)
+      parameters.onStartup?.({
+        ...ended,
+        settled,
+        kernel: kernels.flatMap(entry => {
+          const held = current(entry)
+          return held && !neutralized(held) ? [] : [kernelWithdrawal(run.state()!, held ?? entry)]
+        })
+      })
+    if (!settled) await fail(new KernelRefusedError('adopted'))
   }
 
   await run.readiness()?.assertReady(parameters.signal).catch(fail)
   if (lifecycle() !== 'running') await fail(new KernelRefusedError('start'))
+  if (!(await withdrawn())) await fail(new KernelRefusedError('adopted'))
   run.push(run.gate, true)
 }
 
@@ -569,7 +642,12 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
       for (const a of activity) {
         if (a.type === 'sent' && isStartup(a.intentId) && BROADCAST.has(a.status))
           parameters.onStartupSent?.(a.hash as Hex, startupGroups.get(a.intentId) ?? [])
-        if (a.type === 'alarm') writeEvent({ event: 'kernel.alarm', reason: a.reason })
+        if (a.type === 'alarm')
+          writeEvent({
+            event: 'kernel.alarm',
+            reason: a.reason,
+            ...(a.intentId !== undefined && { intentId: a.intentId })
+          })
         if (a.type !== 'notice') continue
         if (isStartup(a.intentId) && ENDED.has(a.notice))
           startup.set(a.intentId, {

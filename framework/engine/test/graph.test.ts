@@ -76,8 +76,12 @@ describe('a graph declaration', () => {
     const g = createGraph('levels')
     const price = g.level<number>('price')
     expect(() =>
-      // @ts-expect-error a level is not a stream
-      g.fold('sum', { reads: { price: every(price) }, initial: 0, applyInput: s => ({ state: s }) })
+      g.fold('sum', {
+        // @ts-expect-error a level is not a stream
+        reads: { price: every(price) },
+        initial: 0,
+        applyInput: s => ({ state: s })
+      })
     ).toThrow(
       new GraphDefinitionError(
         'sum reads every write of level price; read a level with latest, sample or watch'

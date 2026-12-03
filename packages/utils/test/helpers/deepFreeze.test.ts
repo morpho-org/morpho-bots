@@ -12,7 +12,7 @@ describe('deepFreeze', () => {
 
     // Should prevent mutations
     expect(() => {
-      ;(frozen as any).a = 12
+      frozen.a = 12
     }).toThrow()
 
     expect(frozen.a).toBe(1)
@@ -46,7 +46,7 @@ describe('deepFreeze', () => {
 
     // Mutations should be prevented
     expect(() => {
-      ;(frozen.nested as any).value = 'changed'
+      frozen.nested.value = 'changed'
     }).toThrow()
 
     expect(() => {
@@ -54,7 +54,7 @@ describe('deepFreeze', () => {
     }).toThrow()
 
     expect(() => {
-      ;(frozen.arr[1] as any).inner = 'changed'
+      ;(frozen.arr[1] as { inner: string }).inner = 'changed'
     }).toThrow()
 
     expect(() => {
@@ -67,7 +67,8 @@ describe('deepFreeze', () => {
   })
 
   it('should handle circular references without infinite recursion', () => {
-    const obj: any = { a: 1, b: 'test' }
+    type Circular = { a: number; b: string; self?: Circular; nested?: { parent: Circular } }
+    const obj: Circular = { a: 1, b: 'test' }
     obj.self = obj
     obj.nested = { parent: obj }
 
@@ -76,7 +77,7 @@ describe('deepFreeze', () => {
     expect(Object.isFrozen(frozen)).toBe(true)
     expect(Object.isFrozen(frozen.nested)).toBe(true)
     expect(frozen.self).toBe(frozen)
-    expect(frozen.nested.parent).toBe(frozen)
+    expect(frozen.nested?.parent).toBe(frozen)
 
     // Should still prevent mutations
     expect(() => {

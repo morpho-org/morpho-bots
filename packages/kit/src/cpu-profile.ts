@@ -75,13 +75,12 @@ const inspectorSession = (): ProfilerSession => {
 const waitWindow = (ms: number, signal: AbortSignal) =>
   new Promise<void>(resolve => {
     if (signal.aborted) return resolve()
-    let timer: ReturnType<typeof setTimeout> | undefined
     const done = () => {
       clearTimeout(timer)
       signal.removeEventListener('abort', done)
       resolve()
     }
-    timer = setTimeout(done, ms)
+    const timer = setTimeout(done, ms)
     signal.addEventListener('abort', done, { once: true })
   })
 

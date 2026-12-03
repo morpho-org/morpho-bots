@@ -1,7 +1,8 @@
 # morpho-bots conventions
 
-What a linter can check lives in `.oxlintrc.json` and `packages/oxlint-plugin`; this file holds the
-rest.
+What a linter can check lives in `.oxlintrc.json`, which extends Morpho's shared
+[`@morpho-org/lint-config`](https://www.npmjs.com/package/@morpho-org/lint-config) baseline, and
+`packages/oxlint-plugin`; this file holds the rest.
 
 ## File structure patterns
 

@@ -145,7 +145,10 @@ export const createTxReporter = (
     for (const activity of transition) {
       if (activity.type === 'sent') reportSent(activity)
       if (activity.type === 'included' && parseIntentId(activity.intentId)) reportIncluded(activity)
-      if (activity.type === 'alarm') logger.error('kernel.alarm', { reason: activity.reason })
+      if (activity.type === 'alarm') {
+        const { type: _type, ...alarm } = activity
+        logger.error('kernel.alarm', alarm)
+      }
       if (activity.type === 'running') logger.info('kernel.running')
       if (activity.type === 'final') forget(activity.hashes)
       if (activity.type === 'notice' && parseIntentId(activity.intentId)) reportEnd(activity)

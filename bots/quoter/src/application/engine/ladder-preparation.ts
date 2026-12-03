@@ -113,7 +113,8 @@ export const prepareLadder = (parameters: {
       depthFloor: { maker, minimumOpposingAssets: config.minimumOfferAssets }
     }),
     ...(ceiling === undefined ? {} : { ownBootstrapBuyTickCeiling: ceiling }),
-    ...(config.debt === undefined ? {} : { debt: config.debt })
+    ...(config.debt === undefined ? {} : { debt: config.debt }),
+    ...(config.sellOnlyFrom === undefined ? {} : { sellOnlyFrom: config.sellOnlyFrom })
   })
   const withdrawn = withdrawnSides.length === 0 ? {} : { withdrawnSides }
   if (!prepared) return { reconciliation, ...withdrawn }

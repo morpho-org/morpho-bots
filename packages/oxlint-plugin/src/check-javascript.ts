@@ -16,7 +16,7 @@ const lintJavaScript = () => {
   const cli = fileURLToPath(new URL('./bin/oxlint', import.meta.resolve('oxlint/package.json')))
   const lint = spawnSync(
     process.execPath,
-    [cli, '--config', '.oxlintrc.javascript.json', '--', ...files],
+    [cli, '--config', '.oxlintrc.javascript.json', '--deny-warnings', '--', ...files],
     {
       stdio: 'inherit'
     }

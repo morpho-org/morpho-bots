@@ -556,6 +556,59 @@ describe('ladder configuration loading', () => {
     })
   })
 
+  describe('sellOnlyFrom', () => {
+    test('loads a UTC timestamp as block-time seconds and feeds it to setup qualification', () => {
+      const config = ConfigService.from({
+        ...baseEnvironment,
+        LADDER_MARKETS: JSON.stringify([item({ sellOnlyFrom: '2026-12-11T00:00:00Z' })])
+      })
+
+      expect(config.ladder[0]?.sellOnlyFrom).toBe(1_796_947_200n)
+      expect(config.setup.sellOnlyFrom).toEqual(new Map([[marketId, 1_796_947_200n]]))
+    })
+
+    test('leaves sellOnlyFrom absent when omitted', () => {
+      const config = ConfigService.from({
+        ...baseEnvironment,
+        LADDER_MARKETS: JSON.stringify([item()])
+      })
+
+      expect(config.ladder[0]).not.toHaveProperty('sellOnlyFrom')
+    })
+
+    test.each([
+      ['no zone', '2026-12-11T00:00:00', 'must be a UTC timestamp such as 2026-12-11T00:00:00Z'],
+      ['an offset', '2026-12-11T00:00:00+01:00', 'must be a UTC timestamp'],
+      ['a date only', '2026-12-11', 'must be a UTC timestamp'],
+      ['fractional seconds', '2026-12-11T00:00:00.000Z', 'must be a UTC timestamp'],
+      ['a day the month lacks', '2026-02-30T00:00:00Z', 'must be a UTC timestamp'],
+      ['an hour past the day', '2026-12-11T24:00:00Z', 'must be a UTC timestamp'],
+      ['a number token', 1_796_947_200, 'must be a UTC timestamp'],
+      ['the epoch', '1970-01-01T00:00:00Z', 'must be positive']
+    ])('rejects sellOnlyFrom with %s at its own path', (_name, sellOnlyFrom, reason) => {
+      expect(() =>
+        ConfigService.from({
+          ...baseEnvironment,
+          LADDER_MARKETS: JSON.stringify([item({ sellOnlyFrom })])
+        })
+      ).toThrow(`ladder[0].sellOnlyFrom ${reason}`)
+    })
+
+    test('rejects sellOnlyFrom beside debt, which a market that stops buying could not repay', () => {
+      expect(() =>
+        ConfigService.from({
+          ...baseEnvironment,
+          LADDER_MARKETS: JSON.stringify([
+            item({
+              sellOnlyFrom: '2026-12-11T00:00:00Z',
+              debt: { maximumDebtUnits: '5', stopBorrowingBeforeMaturitySeconds: '0' }
+            })
+          ])
+        })
+      ).toThrow('ladder[0].debt cannot be set with sellOnlyFrom')
+    })
+  })
+
   test('defaults to an empty list and loads a root YAML ladder list', async () => {
     expect(ConfigService.from(baseEnvironment).ladder).toEqual([])
     const directory = await mkdtemp(join(tmpdir(), 'ladder-config-'))
@@ -760,6 +813,7 @@ describe('shared ladder', () => {
       ['marketId', marketId],
       ['inventorySkew', { unitsPerStep: '10' }],
       ['debt', { maximumDebtUnits: '10', stopBorrowingBeforeMaturitySeconds: '0' }],
+      ['sellOnlyFrom', '2026-12-11T00:00:00Z'],
       ['centerRateBps', '480']
     ] as const) {
       expect(() => load({ ...sharedFields, [field]: value, markets: [{ marketId }] })).toThrow(
@@ -788,6 +842,15 @@ describe('shared ladder', () => {
     expect(() => load({ ...withoutSpread, markets: [{ marketId }] })).toThrow(
       'ladder.markets[0].spreadBps is required'
     )
+  })
+
+  test('loads a YAML sellOnlyFrom, which YAML leaves unquoted, on one entry only', async () => {
+    const config = await loadYaml({
+      ...sharedFields,
+      markets: [{ marketId }, { marketId: secondMarketId, sellOnlyFrom: '2026-12-11T00:00:00Z' }]
+    })
+
+    expect(config.ladder.map(market => market.sellOnlyFrom)).toEqual([undefined, 1_796_947_200n])
   })
 
   test('loads a YAML ladder entry with a debt block', async () => {

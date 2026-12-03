@@ -91,7 +91,9 @@ type Withdrawn = Readonly<{
  * quoter over no market, whose startup cancels them through the kernel in batches that each fit the
  * signing policy. A group the ledger does not hold is cancelled as cancel-only. A read-only run
  * renders the same selection and signs nothing. A group is reported cancelled, with its batch's
- * hash, only once that batch settled and the kernel no longer holds any of its groups exposed or live.
+ * hash, only once that batch settled and the kernel no longer holds any of its groups exposed or
+ * live; one the kernel withdrew itself, once its withdrawal executed, with the kernel's hash while
+ * the kernel still records it.
  * @param config - Validated runtime config.
  * @param context - `writer`: the signer and an engine start; without a
  * writer the run is read-only. `client`: the process's shared chain read client. `groups` replaces
@@ -176,7 +178,8 @@ export const createOfferInvalidation = (
    * Starts the quoter over no market, so its startup cancels `groups`: every group the ledger holds
    * and the rest, or only `groupId`, keeping the ledger's other groups for the next start. A group
    * counts as cancelled only once its batch settled and the kernel holds none of that batch's groups
-   * exposed or live; each keeps the hash its batch included, or last sent.
+   * exposed or live, or once the kernel's own withdrawal of it executed; each keeps the hash its
+   * batch included, or last sent, or the kernel's.
    */
   const withdraw = async (
     start: NonNullable<typeof writer>['start'],
@@ -188,12 +191,17 @@ export const createOfferInvalidation = (
     const settled = (held: readonly string[] = []) => {
       const live = new Set(held.map(id => id.toLowerCase()))
       return new Set(
-        (startup?.batches ?? [])
-          .filter(
-            batch =>
-              batch.notice === 'settled' && batch.groups.every(id => !live.has(id.toLowerCase()))
-          )
-          .flatMap(batch => batch.groups.map(id => id.toLowerCase()))
+        [
+          ...(startup?.batches ?? [])
+            .filter(
+              batch =>
+                batch.notice === 'settled' && batch.groups.every(id => !live.has(id.toLowerCase()))
+            )
+            .flatMap(batch => batch.groups),
+          ...(startup?.kernel ?? []).map(withdrawal => withdrawal.group)
+        ]
+          .map(id => id.toLowerCase())
+          .filter(id => !live.has(id))
       )
     }
     const withdrawn = (cancelled: ReadonlySet<string>, error?: unknown): Withdrawn => {
@@ -201,6 +209,8 @@ export const createOfferInvalidation = (
         const hash = batch.included[0]?.hash as Hex | undefined
         if (hash) for (const id of batch.groups) hashes.set(id.toLowerCase(), hash)
       }
+      for (const { group, hash } of startup?.kernel ?? [])
+        if (hash) hashes.set(group.toLowerCase(), hash)
       return { cancelled, hashes, ...(error !== undefined && { error }) }
     }
     let engine: QuoterEngine
@@ -267,7 +277,10 @@ export const createOfferInvalidation = (
     run: async (
       parameters: {
         groupId?: Hex
-        /** Called once per group when its withdrawal is first broadcast; a throw never interrupts it. */
+        /**
+         * Called once per group a startup batch withdraws, when that batch is first broadcast, and
+         * never for one the kernel withdraws by itself; a throw never interrupts it.
+         */
         onTransactionSubmitted?: (
           event: OfferInvalidationTransactionSubmittedEvent
         ) => void | Promise<void>
@@ -323,8 +336,7 @@ export const createOfferInvalidation = (
           const txHash = withdrawn.hashes.get(id.toLowerCase())
           return { groupId: id, ...(txHash ? { txHash } : {}) }
         }
-        const confirmed = (id: Hex) =>
-          withdrawn.cancelled.has(id.toLowerCase()) && withdrawn.hashes.has(id.toLowerCase())
+        const confirmed = (id: Hex) => withdrawn.cancelled.has(id.toLowerCase())
         const invalidatedGroups = selected.filter(confirmed).map(withHash)
         const unconfirmed = selected.filter(id => !confirmed(id))
         if (withdrawn.error === undefined && unconfirmed.length === 0)

@@ -9,7 +9,7 @@ import type { TickWindow } from '../../domain/tick-window'
 import type { OpposingBookTicks } from './ladder-cross-book.utils'
 import type { LadderGroupReference } from './ladder-group-ownership.utils'
 
-import { offerCapsByRung } from '../../domain/ladder'
+import { isSellOnly, offerCapsByRung } from '../../domain/ladder'
 import { borrowingCutoff } from '../../domain/market-maturity'
 import { unitsForBuyerAssetsAtTick } from '../../domain/offer-cap'
 import {
@@ -38,6 +38,8 @@ export type BuildLadderTreeParameters = {
   opposingBookTicks?: OpposingBookTicks
   /** The market's debt config; required to publish a `debtCapable` quote. */
   debt?: LadderDebtConfig
+  /** The market's `sellOnlyFrom`; every buy expires before it, and none is signed while sell-only. */
+  sellOnlyFrom?: bigint
 }
 
 /** Complete locally built ladder tree plus group/rung ownership metadata. */
@@ -150,6 +152,13 @@ const mergedSideTicks = (
   return { entries: [...merged.values()], clearedByBook }
 }
 
+const buyExpiry = ({ market, now, sellOnlyFrom }: BuildLadderTreeParameters) => {
+  const maturity = BigInt(market.params.maturity)
+  if (sellOnlyFrom === undefined) return maturity
+  if (isSellOnly(sellOnlyFrom, now)) throw new LadderAdapterError('sell-only')
+  return bigintMin(sellOnlyFrom - 1n, maturity)
+}
+
 const sellExpiry = (parameters: BuildLadderTreeParameters) => {
   const maturity = BigInt(parameters.market.params.maturity)
   if (parameters.quote.debtCapable !== true) return maturity
@@ -169,13 +178,14 @@ export const ladderSideOffers = (
   entries: readonly MergedTickRungs[],
   parameters: BuildLadderTreeParameters
 ) => {
+  if (entries.length === 0) return []
   const buy = side === 'higher'
   const common = {
     market: parameters.market.params,
     buy,
     maker: parameters.maker,
     start: parameters.now,
-    expiry: buy ? parameters.market.params.maturity : sellExpiry(parameters),
+    expiry: buy ? buyExpiry(parameters) : sellExpiry(parameters),
     ratifier: parameters.ratifier,
     tickSpacing: parameters.market.tickSpacing,
     continuousFeeCap: BigInt(parameters.market.continuousFee),
@@ -238,10 +248,12 @@ const ladderTickRanges = (parameters: LadderTreeBounds) => {
 
 const LADDER_SIDES = ['lower', 'higher'] as const
 
-const emptySideWindows = (parameters: LadderTreeBounds) => {
+const emptySideWindows = (
+  parameters: LadderTreeBounds & Pick<BuildLadderTreeParameters, 'sellOnlyFrom'>
+) => {
   const { timeToMaturity, range } = ladderTickRanges(parameters)
   const empty = timeToMaturity > 0n && isEmptyTickWindow(rateTickWindow(range))
-  return { lower: empty, higher: empty }
+  return { lower: empty, higher: empty || isSellOnly(parameters.sellOnlyFrom, parameters.now) }
 }
 
 /**
@@ -288,7 +300,7 @@ export const snapshotRateWindow = (
  * quote at least one tick spacing below it unless the rate window holds no such tick, as
  * {@link buildLadderTree} keeps them below its sells.
  * @returns Each tick with its rungs and cap, or nothing when the side's window is empty at
- * `now`, which withdraws it.
+ * `now` or it buys in a market sell-only at `now`, which withdraws it.
  * @throws `LadderAdapterError` `market-matured`, and `rate-out-of-range` for a rung outside the range.
  */
 export const ladderSideTicks = (
@@ -298,15 +310,18 @@ export const ladderSideTicks = (
 ) => {
   const { timeToMaturity, range } = ladderTickRanges(parameters)
   if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured')
-  const window = rateTickWindow(range)
-  if (isEmptyTickWindow(window)) return undefined
-  return mergedSideTicks(side, parameters, { window, range, lowestOwnSellTick }).entries
+  if (emptySideWindows(parameters)[side]) return undefined
+  return mergedSideTicks(side, parameters, {
+    window: rateTickWindow(range),
+    range,
+    lowestOwnSellTick
+  }).entries
 }
 
 /**
  * Builds the publication tree with every side withdrawn whose tick window is empty at the tree's
- * own block, so the other side still replaces instead of {@link buildLadderTree} refusing the
- * whole ladder.
+ * own block, and the buys of a market sell-only at it, so the other side still replaces instead of
+ * {@link buildLadderTree} refusing the whole ladder.
  * @param parameters - As for {@link buildLadderTree}.
  * @returns The sides of `quote` withdrawn, and the tree of what remains; no tree when every side
  * was withdrawn, so the caller cancels rather than keep the replaced offers live.
@@ -336,15 +351,16 @@ export const buildPublishableLadderTree = (
  * @param parameters - Quote, fresh market, maker, ratifier, block timestamp, optional minimum and
  * maximum APR bounds in basis points, an optional highest own bootstrap-buy tick that every sell
  * must clear, the optional opposing retained book ticks both sides must clear, and the market's
- * debt config.
+ * debt config and `sellOnlyFrom`.
  * @returns Tree, protocol-group-to-rung mapping, and prospective book ticks.
  * @throws `LadderAdapterError` when the market has matured, the ladder is empty, the hard rate
  * range contains no aligned tick, a rung's rate is outside it (`rate-out-of-range`, which
- * generation already omits), or a `debtCapable` quote has no debt config (`configuration`); SDK
- * validation errors pass through.
+ * generation already omits), a `debtCapable` quote has no debt config (`configuration`), or a buy
+ * would be signed while the market is sell-only (`sell-only`); SDK validation errors pass through.
  * @remarks Midnight prices are inverse to rates, so lower rates map to sells and higher rates map to
  * lend buys; sells are reduce-only unless the quote is `debtCapable`, whose borrowing sells expire
- * at {@link borrowingCutoff} while every other offer expires at maturity. Each rung is encoded by
+ * at {@link borrowingCutoff}, buys expire one second before `sellOnlyFrom` when it is set, and
+ * every other offer expires at maturity. Each rung is encoded by
  * {@link admissibleRateTick}, so tick rounding never carries a published APR past a bound, and sells quote strictly above `ownBootstrapBuyTickCeiling`
  * and the maximum-rate tick (capped at the minimum-rate tick, where an exact own-offer tie remains
  * possible). Rungs crossing

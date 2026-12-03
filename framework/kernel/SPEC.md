@@ -83,19 +83,19 @@ an event. The kernel never awaits anything (review).
 | lifecycle              | `Start{ledger (untrusted, §11.4), enrollment}`, `Stop`, `Halt{reason}`, `Tick{now}`                                                                                                                                                                    |
 | admission (engine)     | `Submit{plan}`, `Advance{intentId, stage, basisBlock, notAfter, evidence?}` (§4.3), `Affirm{ids}`, `Observed{observations}` (§4.4)                                                                                                                     |
 | untrusted plan builder | `Materialized{request, payload, witness}`                                                                                                                                                                                                              |
-| effect operators       | `Simulated`, `Signed`, `StepCapReached`, `FeeCeilingReached`, `EffectFailed`, `TimedOut`, `Flushed{seq}`, `FlushFailed{seq, reason}`, `Broadcasted{request?, hash, outcome}`, `Released`                                                               |
+| effect operators       | `Simulated`, `Signed`, `SignRefused`, `StepCapReached`, `FeeCeilingReached`, `EffectFailed`, `TimedOut`, `Flushed{seq}`, `FlushFailed{seq, reason}`, `Broadcasted{request?, hash, outcome}`, `Released`                                                |
 | kernel chain sources   | `Head`, `Header{number, hash}`, `Reorg{fork}`, `Receipt`, `NonceAt{latest, pending, safe?}`, `NonceTx{nonce, hash, …}`, `CommitmentObserved{id, consumed, neutralized}`, `Capacity{block, blockHash}`, `Seen{hash}`, `Alarm{reason}`, `Refuse{reason}` |
 
-| Command                                                                                  | Answered by                                                                                                                                   |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `materialize{request, intentId, step, signatures, witness}`                              | `Materialized`, or `EffectFailed`/`TimedOut`                                                                                                  |
-| `simulate{request, payload}`                                                             | `Simulated{ok, block, blockHash}`                                                                                                             |
-| `sign{request, payload}`, plus `{nonce, feeLevel, fee, kind, outbid?}` for a transaction | `Signed{hash, raw, bid}` for a transaction, or `StepCapReached`/`FeeCeilingReached` when no bid fits (§6); `Signed{signature}` for typed data |
-| `flush{seq, ledger}`                                                                     | `Flushed{seq}` after tmp → fsync → rename → fsync dir                                                                                         |
-| `broadcast{request, hash, raw}`                                                          | `Broadcasted{outcome}` or `TimedOut`                                                                                                          |
-| `release{request, payload}`                                                              | `Released{ok \| unknown}` or `TimedOut`                                                                                                       |
-| `notify{intentId, notice, reason}`                                                       | nothing; this is the engine's outcome feed                                                                                                    |
-| `report{outcome, reason, open}`                                                          | nothing; this is the terminal stop result                                                                                                     |
+| Command                                                                                  | Answered by                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `materialize{request, intentId, step, signatures, witness}`                              | `Materialized`, or `EffectFailed`/`TimedOut`                                                                                                                                                        |
+| `simulate{request, payload}`                                                             | `Simulated{ok, block, blockHash}`                                                                                                                                                                   |
+| `sign{request, payload}`, plus `{nonce, feeLevel, fee, kind, outbid?}` for a transaction | `Signed{hash, raw, bid}` for a transaction, or `StepCapReached`/`FeeCeilingReached` when no bid fits (§6); `Signed{signature}` for typed data; `SignRefused{reason}` when the signing guard refused |
+| `flush{seq, ledger}`                                                                     | `Flushed{seq}` after tmp → fsync → rename → fsync dir                                                                                                                                               |
+| `broadcast{request, hash, raw}`                                                          | `Broadcasted{outcome}` or `TimedOut`                                                                                                                                                                |
+| `release{request, payload}`                                                              | `Released{ok \| unknown}` or `TimedOut`                                                                                                                                                             |
+| `notify{intentId, notice, reason}`                                                       | nothing; this is the engine's outcome feed                                                                                                                                                          |
+| `report{outcome, reason, open}`                                                          | nothing; this is the terminal stop result                                                                                                                                                           |
 
 The kernel's chain adapter polls the chain on its own, never through the bot's sources, so a slow
 strategy read never stalls a receipt, a nonce read, or a recovery observation. The runtime polls
@@ -198,17 +198,17 @@ validator read, and anything later must fit inside it ("a dependent step cannot 
 A plan's `status` is `executing → settled | abandoned | compensating → compensated | failed`. While
 executing, the current step `cursor` is in one `phase`:
 
-| Phase              | Entered when                                                                     | Leaves on                                                                                                                                                                                                                                                                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ready`            | a step starts                                                                    | at a stage boundary, `awaiting-advance` before any check; else authorization re-check (§4.4), then `materialize`, `simulate`, `sign` (typed data), or `await-slot` (release)                                                                                                                                                                                           |
-| `materialize`      | step payload missing                                                             | `Materialized` → authorize + envelope fit → `ready`; refusal or timeout → fail                                                                                                                                                                                                                                                                                         |
-| `awaiting-advance` | a step follows an included transaction or a release (a stage boundary)           | `Advance{stage = cursor}` admitted on the next stage's own evidence, read at or after `lastInclusion` → `ready`; a refused one (`stalled`) leaves it parked; expiry, a halt or supersession → fail                                                                                                                                                                     |
-| `simulate`         | transaction step                                                                 | `Simulated{ok}` → `await-slot`, recording `(block, blockHash)`; not ok or timeout → fail                                                                                                                                                                                                                                                                               |
-| `await-slot`       | simulation passed, or a release step                                             | slot free, recovery plans first: re-check; if the simulation is stale go back to `ready`; if an earlier transaction step has not executed, wait in `ready` (§6, "The predecessor rule"); if latched and the step occupies its nonce, wait in `include`; else pick the nonce, the plan's recorded one or the next unallocated, and emit `sign` (tx) or commit (release) |
-| `sign`             | typed data: from `ready`. transaction: holds the slot                            | typed: `Signed` → entries `signed`, next step. tx: `Signed` → final check (§4.4) → **commit** (§4.5), or back to `ready` if the simulation aged, or fail. `StepCapReached` or `FeeCeilingReached` → `include`, capped, holding no slot (§6). A signing timeout or failure frees the slot and fails the plan                                                            |
-| `commit`           | commit point passed; flush emitted, even when the commit changed nothing durable | `Flushed{seq ≥ flushSeq}` → dispatch check (§4.5) → emit `broadcast`/`release` → `expose`, or withhold and fail. `FlushFailed` → a transaction candidate is `withheld`, since bytes go out only after their flush, a release's plan fails; the kernel enters recovery, or stops unsafe if already recovering or `fenced`                                               |
-| `expose`           | exposure act dispatched                                                          | `Broadcasted` or `TimedOut` (→ candidate `unknown`) → `include`. `Released`/timeout → next step                                                                                                                                                                                                                                                                        |
-| `include`          | transaction dispatched, or a capped bid waiting                                  | its nonce resolving, here or in any earlier phase (§6): a candidate of this step executed and validator-confirmed → `lastInclusion`, next step; anything else → fail. Its nonce stuck → `ready` at the same nonce, to bid again (§6)                                                                                                                                   |
+| Phase              | Entered when                                                                     | Leaves on                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ready`            | a step starts                                                                    | at a stage boundary, `awaiting-advance` before any check; else authorization re-check (§4.4), then `materialize`, `simulate`, `sign` (typed data), or `await-slot` (release)                                                                                                                                                                                                                                                                                                   |
+| `materialize`      | step payload missing                                                             | `Materialized` → authorize + envelope fit → `ready`; refusal or timeout → fail                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `awaiting-advance` | a step follows an included transaction or a release (a stage boundary)           | `Advance{stage = cursor}` admitted on the next stage's own evidence, read at or after `lastInclusion` → `ready`; a refused one (`stalled`) leaves it parked; expiry, a halt or supersession → fail                                                                                                                                                                                                                                                                             |
+| `simulate`         | transaction step                                                                 | `Simulated{ok}` → `await-slot`, recording `(block, blockHash)`; not ok or timeout → fail                                                                                                                                                                                                                                                                                                                                                                                       |
+| `await-slot`       | simulation passed, or a release step                                             | slot free, recovery plans first: re-check; if the simulation is stale go back to `ready`; if an earlier transaction step has not executed, wait in `ready` (§6, "The predecessor rule"); if latched and the step occupies its nonce, wait in `include`; else pick the nonce, the plan's recorded one or the next unallocated, and emit `sign` (tx) or commit (release)                                                                                                         |
+| `sign`             | typed data: from `ready`. transaction: holds the slot                            | typed: `Signed` → entries `signed`, next step. tx: `Signed` → final check (§4.4) → **commit** (§4.5), or back to `ready` if the simulation aged, or fail. `StepCapReached` or `FeeCeilingReached` → `include`, capped, holding no slot (§6). A signing timeout or failure frees the slot and fails the plan; `SignRefused` frees it and has every outcome of the final check at `Signed`, plus a `sign refused` failure, naming the guard's reason, when that check now passes |
+| `commit`           | commit point passed; flush emitted, even when the commit changed nothing durable | `Flushed{seq ≥ flushSeq}` → dispatch check (§4.5) → emit `broadcast`/`release` → `expose`, or withhold and fail. `FlushFailed` → a transaction candidate is `withheld`, since bytes go out only after their flush, a release's plan fails; the kernel enters recovery, or stops unsafe if already recovering or `fenced`                                                                                                                                                       |
+| `expose`           | exposure act dispatched                                                          | `Broadcasted` or `TimedOut` (→ candidate `unknown`) → `include`. `Released`/timeout → next step                                                                                                                                                                                                                                                                                                                                                                                |
+| `include`          | transaction dispatched, or a capped bid waiting                                  | its nonce resolving, here or in any earlier phase (§6): a candidate of this step executed and validator-confirmed → `lastInclusion`, next step; anything else → fail. Its nonce stuck → `ready` at the same nonce, to bid again (§6)                                                                                                                                                                                                                                           |
 
 `fail(plan)` withdraws its outstanding requests other than a send or release already handed off, and
 frees a slot it holds before that hand-off; a candidate still awaiting its flush is withheld. Any
@@ -216,8 +216,8 @@ late result for them is then discarded. Then:
 
 - **Nothing exposed**: its `intended` and `signed` entries are deleted, its reservation disappears
   with them, and `abandoned` is notified ("a simulation failing before exposure abandons the plan and releases its reservation", "names an entry dropped when its plan fails before exposure").
-- **Something exposed**: unexposed entries are deleted, and exposed or live ones are flagged
-  `compensate`. The recovery controller neutralizes them (§10). The plan is `compensated` only when
+- **Something exposed**: unexposed entries are deleted, and exposed, live or revoking ones are
+  flagged `compensate`, so one a losing cancellation hands back is still withdrawn. The recovery controller neutralizes them (§10). The plan is `compensated` only when
   every one of its entries is `retired` (so at finality) and no nonce record still holds a candidate
   of this plan or one that neutralizes its entries (so nothing that could recreate or undo the
   exposure can still execute). A `revoking` entry or a provisional cancel is not compensation. The
@@ -291,6 +291,45 @@ reports against this plan:
   while a later step is being signed";
 - the simulation aging past the lag bound while the signer ran. The step is re-simulated
   ("a simulation that ages past the lag bound while signing is redone, and the signed bytes never leave").
+
+The signing guard asks the same check before the key signs. When it refuses, nothing was signed,
+and the executor answers `SignRefused` with the guard's reason, which moves the plan as that check
+at `Signed` would. A refusal the kernel no longer reproduces fails the plan with that reason, as a
+signing failure does ("a signing guard refused for a simulation that aged is redone, as at Signed",
+"a signing guard refusal the kernel no longer reproduces fails the plan"). So a refusal spends no
+recovery attempt that the same condition at `Signed` would not ("re-simulates a neutralizer whose
+simulation ages while it signs, spending no recovery attempt").
+
+**A withdrawal that has not executed is bounded in time.** A refusal or a stale simulation spends
+no attempt, so the kernel bounds the outcome instead of counting retries. The invariant: while the
+kernel runs, an entry it must withdraw has a withdrawal that executed within `recoveryBoundMs` of
+wall time, or the kernel enters bounded recovery, which `recoveryBoundMs` bounds again. The kernel
+must withdraw an entry that is `revoking`, or that is open while it is to be compensated or its
+affirmation has lapsed ("still owes the withdrawal of a commitment whose plan failed while a
+neutralizer of it was out"). A withdrawal executed once a nonce record has a canonical resolution
+whose winner retires the entry, succeeded and was confirmed by its validator. That stops the clock
+before finality, so a finality hold never stops a bot whose withdrawal already ran ("stops the
+withdrawal clock once a neutralizer executes, before its nonce is final"); a reorg that removes the
+winner starts the clock again ("restarts the withdrawal clock when a reorg removes the neutralizer
+that executed"). Nothing still in flight stops it, however the network answered: a bid that is
+`accepted` or `unknown`, pending, re-bid, or waiting at the fee ceiling holds no withdrawal ("enters
+bounded recovery when an accepted neutralizer never executes", "enters bounded recovery when an
+accepted neutralizer waits at the fee ceiling past the bound", "enters bounded recovery when a fill
+displaces an accepted cancellation and waits at the fee ceiling", "enters bounded recovery once a
+neutralizer waiting at the fee ceiling has every resend rejected past the bound", "enters bounded
+recovery once an accepted neutralizer is stuck and every replacement is refused for a stale
+simulation"), and neither does a winner that reverted ("never stops the withdrawal clock for a
+neutralizer that won its nonce but reverted"). One predicate, `owesWithdrawal`, decides this, so
+every route short of an executed withdrawal keeps the clock running: a refusal or stale simulation
+before the commit, a bid withheld at the flush or hand-off, a bid the node rejected, and a nonce
+another candidate won ("enters bounded recovery when a slow signer keeps a neutralizer
+re-simulating while running", "enters bounded recovery once a neutralizer that keeps simulating
+stale is owed past the bound", "enters bounded recovery once a neutralizer the node rejected stays
+refused for a stale simulation past the bound", "keeps the withdrawal clock running through a
+neutralizer the node rejects"). The clock is wall time, so a fee spike above the ceiling, or a
+sequencer halt that produces no heads, for longer than `recoveryBoundMs` while a withdrawal is owed
+ends in bounded recovery and a stop. An executed withdrawal whose record is pruned before its entry
+retires stops counting, which can only bring recovery early, never hold it back (review).
 
 **Evidence.** A plan names the facts its decision rests on, each with the version it was decided on
 and its basis: for a chain fact, the block and hash of this chain it was read at; for an offchain
@@ -758,14 +797,20 @@ clears the latch once the next is acknowledged", "never demotes a candidate acce
 send is still out, when that send times out", "leaves a fill its signer cannot price under the fee ceiling waiting, unsigned and unfailed, at its
 nonce").
 
-Fee exhaustion enters bounded recovery in two cases only. A waiting nonce with no recovery bytes to
+Fee exhaustion enters bounded recovery in three cases only. A waiting nonce with no recovery bytes to
 re-send enters it at once. Bytes the node has evicted and now refuses for their fee read as a
-lasting uncertainty after a restart, and take the latch bound. A recovery bid with no recorded nonce
-to wait at fails as any recovery attempt does ("enters bounded recovery at once when the nonce has
-no recovery bid to re-send", "keeps running when the node still holds the bytes, and waits at the
-ceiling again", "takes the bounded recovery path when the node evicted the bytes and refuses them",
-"fails a neutralizer at a fresh nonce its signer cannot price under the fee ceiling as a recovery
-attempt").
+lasting uncertainty after a restart, and take the latch bound. Any wait at the ceiling while a
+withdrawal is owed, accepted or rejected, takes the withdrawal bound of §4.4 ("enters bounded
+recovery when an accepted neutralizer waits at the fee ceiling past the bound", "enters bounded
+recovery once a neutralizer waiting at the fee ceiling has every resend rejected past the bound"). A
+base-fee spike spends no recovery attempt: kit's signer signs a first bid clamped to the ceiling, the
+node refuses it, and the neutralizer bids again at its nonce until it waits at the ceiling (kit's
+`kernel-effects.test.ts` runs this through this package's executor). A
+recovery bid with no recorded nonce to wait at fails as any recovery attempt does ("enters bounded
+recovery at once when the nonce has no recovery bid to re-send", "keeps running when the node still
+holds the bytes, and waits at the ceiling again", "takes the bounded recovery path when the node
+evicted the bytes and refuses them", "fails a neutralizer at a fresh nonce its signer cannot price
+under the fee ceiling as a recovery attempt").
 
 Reservations are unchanged: every unresolved nonce still reserves the full `feeReserve`, because
 recovery may occupy any open nonce at the policy ceiling (trace file: `fees.test.ts`) (untested).
@@ -1024,8 +1069,8 @@ refuses to start rather than assuming no history").
   offer observed still withdraws it once affirmation lapses").
 - **`running`** is the normal state (review).
 - **`recovering(reason)`** is entered on `Stop`, `Halt`, latch bound, flush failure, stuck
-  compensation, finality violation, an external or unrecorded nonce, or a chain nonce ahead of the
-  ledger while running. Recovery raises one `alarm`, at its first hazard. A requested stop is not
+  compensation, a withdrawal owed past `recoveryBoundMs` (§4.4), finality violation, an external or
+  unrecorded nonce, or a chain nonce ahead of the ledger while running. Recovery raises one `alarm`, at its first hazard. A requested stop is not
   one: it needs no operator, and its `report` still names every entry and nonce it leaves open. A
   hazard that arrives during a requested stop raises the alarm then ("raises no alarm for a
   requested stop, even one that ends unsafe with an entry open", "alarms when recovery is entered
@@ -1079,7 +1124,10 @@ re-affirming, however often it restarts").
   fails, the entry is **stuck** and the kernel enters recovery with reason `compensation_failed`
   ("compensation that cannot complete keeps the exposure and ends in recovery and an unsafe stop",
   "an entry whose neutralizer is reorged into a revert after its last allowed attempt is stuck, not
-  retried").
+  retried"). Each neutralizer that fails raises an alarm naming its intent id and why ("alarms on
+  each failed recovery attempt with its intent id and why it failed"), and so does each stale final
+  check it re-simulates after ("re-simulates a neutralizer whose simulation ages while it signs,
+  spending no recovery attempt"). A fill, which may retry at every head, raises none.
 
 **Terminal predicates** ("a clean stop waits for an unknown-outcome liquidation to resolve at
 finality", "clean is reported only after the final flush is acknowledged", "a failed final flush is
@@ -1326,7 +1374,9 @@ activity. The host declares:
   materializes, simulates at the kernel's own head (deferring while there is none), signs, flushes
   through `createLedgerStore` in `seq` order, and sends. A signer and a send each get a guard whose
   `mayAct()` asks the kernel immediately before the key signs and before the network act;
-  each guard's verdict is journaled when the runner has a journal. A send that throws or times out after its guard permitted the handoff is read as `unknown`; before it, as `withheld`. Every effect but the flush
+  each guard's verdict is journaled when the runner has a journal. A signer that fails once its
+  guard refused is answered `SignRefused`, any other signer failure `EffectFailed` ("reads a signer
+  that fails after its guard let it sign as a failed effect"). A send that throws or times out after its guard permitted the handoff is read as `unknown`; before it, as `withheld`. Every effect but the flush
   is bounded by `effectTimeoutMs`, and a send is aborted once `maxDispatchLagMs` has passed since it
   was dispatched; a flush waits for the store to settle, since a flush that timed out could still
   land ("holds a simulation requested with no tip until a fresh head, instead of failing it", "asks the
@@ -1453,7 +1503,7 @@ given.
 | `latchBoundBlocks`                         | How long the latch may hold before the kernel enters recovery (§6)                                                                                                                                                            |
 | `stuckBlocks`                              | How long since its newest send a nonce waits before it is stuck, and how often a nonce at the fee ceiling re-sends (§6)                                                                                                       |
 | `revokeAfterStaleMs`                       | How long a commitment stands without `Affirm` (§10); the ledger stores affirmations to a quarter of it (§11.1)                                                                                                                |
-| `maxRecoveryAttempts`, `recoveryBoundMs`   | Recovery's attempt and time limits, past which the entry is stuck or the stop unsafe (§10)                                                                                                                                    |
+| `maxRecoveryAttempts`, `recoveryBoundMs`   | Recovery's attempt and time limits, past which the entry is stuck or the stop unsafe (§10); `recoveryBoundMs` also bounds, while running, how long a withdrawal may stay owed before recovery (§4.4)                          |
 | `maxDispatchLagMs`                         | How long after its final check an act may still be dispatched (§4.5)                                                                                                                                                          |
 | `enrollment`                               | Whether a ledger must already exist (§11.4)                                                                                                                                                                                   |
 | `pollMs`                                   | The chain adapter's poll interval                                                                                                                                                                                             |
@@ -1575,7 +1625,8 @@ work: refused while the kernel is latched or recovering").
   the key can. The kernel halts and reports it, and resolution waits on positive identification.
 - **A nonce at the fee ceiling blocks every later one.** The bot lands nothing new until the base
   fee falls below what that nonce signed, or an operator raises the ceiling and restarts. The kernel
-  alarms once and reports it; it does not escalate past the ceiling on its own.
+  alarms once and reports it. While a withdrawal is owed, the wait escalates to bounded recovery
+  after `recoveryBoundMs` (§4.4), so a fee spike above the ceiling that long ends in a stop.
 - **`revokeAfterStaleMs` bounds how long a wedged engine leaves offers live.** Setting it long trades
   churn for exposure.
 - **A failed bot graph halts the kernel; a failed kernel cannot withdraw anything.** The kernel is

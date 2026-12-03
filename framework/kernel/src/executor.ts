@@ -233,28 +233,44 @@ export const createExecutor = (options: ExecutorOptions) => {
     }
   }
 
-  /** The signing guard: the kernel's checks at `Signed`, judged as the signer is about to sign. */
-  const signGuard = (port: ExecutorPort, request: number, signal: AbortSignal) =>
-    journaledGuard(
-      port,
-      { guard: 'sign', request },
-      {
-        signal,
-        judge: observedAt =>
-          signal.aborted
-            ? 'aborted'
-            : (kernel.signRefusal(port.state(), request, observedAt) ?? 'act')
-      }
-    )
+  /**
+   * The signing guard: the kernel's checks at `Signed`, judged as the signer is about to sign. Once
+   * it refuses, the signer's failure is reported as `SignRefused`, which the kernel judges as `Signed`.
+   */
+  const signGuard = (port: ExecutorPort, request: number) => {
+    let refusal: string | undefined
+    return {
+      guard: (signal: AbortSignal): EffectGuard =>
+        journaledGuard(
+          port,
+          { guard: 'sign', request },
+          {
+            signal,
+            judge: observedAt => {
+              const verdict = signal.aborted
+                ? 'aborted'
+                : (kernel.signRefusal(port.state(), request, observedAt) ?? 'act')
+              if (verdict !== 'act') refusal = verdict
+              return verdict
+            }
+          }
+        ),
+      failed: (): KernelEvent =>
+        refusal === undefined
+          ? { type: 'EffectFailed', request }
+          : { type: 'SignRefused', request, reason: refusal }
+    }
+  }
 
   const sign = (port: ExecutorPort, command: Extract<Command, { type: 'sign' }>) => {
     const { request } = command
+    const guarded = signGuard(port, request)
     if (!('nonce' in command)) {
       return run(port, request, {
-        work: signal => effects.signTyped(command.payload, signGuard(port, request, signal)),
+        work: signal => effects.signTyped(command.payload, guarded.guard(signal)),
         outcome: {
           done: signature => ({ type: 'Signed', request, signature }),
-          failed: { type: 'EffectFailed', request }
+          failed: guarded.failed
         }
       })
     }
@@ -267,8 +283,7 @@ export const createExecutor = (options: ExecutorOptions) => {
       recoveryFee: options.config.feeReserve,
       ...(outbid ? { outbid } : {})
     }
-    const signTx = (signal: AbortSignal) =>
-      effects.signTx(payload, bid, signGuard(port, request, signal))
+    const signTx = (signal: AbortSignal) => effects.signTx(payload, bid, guarded.guard(signal))
     return run(port, request, {
       work: signTx,
       outcome: {
@@ -276,7 +291,7 @@ export const createExecutor = (options: ExecutorOptions) => {
           signed === 'capped'
             ? { type: kind === 'step' ? 'StepCapReached' : 'FeeCeilingReached', request }
             : { type: 'Signed', request, hash: signed.hash, raw: signed.raw, bid: signed.bid },
-        failed: { type: 'EffectFailed', request }
+        failed: guarded.failed
       }
     })
   }

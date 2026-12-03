@@ -185,6 +185,7 @@ describe('createHealthMeter', () => {
   })
 
   it('counts the events and the census of a scoped kernel, and stops when the run is abandoned', async () => {
+    // oxlint-disable-next-line eslint/prefer-const -- the logger reads the runner, which needs the logger first
     let read: (() => KernelState | undefined) | undefined
     const { logger, health, logged } = lines(() => read?.())
     const process = fakeProcess()

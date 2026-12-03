@@ -421,13 +421,51 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'the final check at a typed signature is skipped',
-    find: '      if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })\n      plan.signatures',
+    find: '      if (check) return applyFinalCheck(s, out, { plan, check })\n      plan.signatures',
     replace: '      plan.signatures'
   },
   {
     id: 'the final check at a signed transaction is skipped',
-    find: '    if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })\n    if (!simFresh',
-    replace: '    if (!simFresh'
+    find: '    if (check) return applyFinalCheck(s, out, { plan, check })\n    s.slot = event.request',
+    replace:
+      "    if (check && check.verdict !== 'fail') return applyFinalCheck(s, out, { plan, check })\n    s.slot = event.request"
+  },
+  {
+    id: 'a signing-guard refusal the kernel no longer reproduces leaves its plan waiting',
+    find: 'if (!check) return failPlan(s, out, { plan, reason: `sign refused: ${reason}` })',
+    replace: 'if (!check) return'
+  },
+  {
+    id: 'a revoking entry whose withdrawal the node rejected is not owed one',
+    find: "entry.state === 'revoking' || ",
+    replace: ''
+  },
+  {
+    id: 'an accepted withdrawal counts as one that executed',
+    find: '          record.resolution !== undefined &&\n          executedBy(record.resolution, c)',
+    replace:
+      "          (record.resolution === undefined\n            ? c.sent === 'accepted'\n            : executedBy(record.resolution, c))"
+  },
+  {
+    id: 'a reverted winner counts as a withdrawal that executed',
+    find: '          executedBy(record.resolution, c)',
+    replace: '          record.resolution.winner === c.hash'
+  },
+  {
+    id: 'a plan that fails while its commitment is revoking leaves it uncompensated',
+    find: 'entry.intentId === plan.intentId && isHeld(entry.state)) entry.compensate = true',
+    replace:
+      'entry.intentId === plan.intentId && OPEN_ENTRY.has(entry.state)) entry.compensate = true'
+  },
+  {
+    id: 'an executed withdrawal leaves the withdrawal clock running',
+    find: '      else delete entry.owedSince',
+    replace: '      else void 0'
+  },
+  {
+    id: 'a withdrawal owed past the recovery bound leaves the kernel running',
+    find: "if (overdue && s.lifecycle.kind === 'running')",
+    replace: 'if (false)'
   },
   {
     id: 'a timed-out broadcast counts as rejected',

@@ -35,12 +35,16 @@ const config = validateLadderConfig({
   maximumRateBps: 1_000n
 })
 
-const read = (input: WorldReading, accepted?: ReadonlyMap<Hex, bigint>) => {
+const read = (
+  input: WorldReading,
+  accepted?: ReadonlyMap<Hex, bigint>,
+  marketConfig: typeof config = config
+) => {
   const scoped = { ...accounting, ...(accepted ? { acceptedLossFactor: accepted } : {}) }
   return ladderReading({
     world: input,
     exposure: derive(() => exposureSnapshot(input, scoped, LadderAdapterError)),
-    config,
+    config: marketConfig,
     accounting: scoped
   })
 }
@@ -125,6 +129,29 @@ describe('ladderReading', () => {
         observedTimestamp: 1_000_000n,
         maturityTimestamp: 2_000_000n
       }
+    })
+  })
+
+  test('zeroes the lend room from the minimum offer life before the date, keeping the credit for sale', () => {
+    const marketAt = (sellOnlyFrom: bigint) => {
+      const reading = read(
+        world({ book: { ok: true, value: [] } }),
+        undefined,
+        validateLadderConfig({ ...config, sellOnlyFrom })
+      )
+      if (reading.market?.ok !== true) throw new Error('market read failed')
+      return reading.market.value
+    }
+    const before = marketAt(1_000_301n)
+    const from = marketAt(1_000_300n)
+
+    expect(before.sellOnly).toBeUndefined()
+    expect(before.higherRateCapacityAssets).toBeGreaterThan(0n)
+    expect(from).toMatchObject({
+      sellOnly: true,
+      higherRateCapacityAssets: 0n,
+      lowerRateCapacityAssets: before.lowerRateCapacityAssets,
+      targetMarketCapacityAssets: before.lowerRateCapacityAssets
     })
   })
 })

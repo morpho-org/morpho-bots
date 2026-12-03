@@ -28,7 +28,7 @@ import {
 type MarketCollectionEnvironment = Record<string, string | undefined>
 
 /**
- * Validates and canonicalizes one browser-safe market identifier without loading runtime providers.
+ * Validates and canonicalizes one market identifier without loading runtime providers.
  * @param value - Untrusted candidate market identifier.
  * @param name - Stable field path used in sanitized validation errors.
  * @returns The canonical lower-case bytes32 identifier.
@@ -84,7 +84,7 @@ export const hexListValue = (
   return normalized
 }
 
-export const BOOTSTRAP_MARKET_FIELDS = [
+const BOOTSTRAP_MARKET_FIELDS = [
   'marketId',
   'targetRate',
   'creditTarget',
@@ -99,7 +99,7 @@ export const BOOTSTRAP_MARKET_FIELDS = [
   'autoRefill'
 ] as const
 
-export const LADDER_MARKET_FIELDS = [
+const LADDER_MARKET_FIELDS = [
   'marketId',
   'targetRate',
   'quotePremiumBps',
@@ -120,11 +120,12 @@ export const LADDER_MARKET_FIELDS = [
   'minimumRateBps',
   'maximumRateBps',
   'inventorySkew',
-  'debt'
+  'debt',
+  'sellOnlyFrom'
 ] as const
 
 /** Per-market fields only an entry of the shared form may set, since a market cannot unset them. */
-const LADDER_ENTRY_ONLY_FIELDS = ['marketId', 'inventorySkew', 'debt'] as const
+const LADDER_ENTRY_ONLY_FIELDS = ['marketId', 'inventorySkew', 'debt', 'sellOnlyFrom'] as const
 
 /** Rate fields `centerRateBps` replaces, so an entry setting it may set none of them. */
 const CENTER_RATE_REPLACED_FIELDS = [
@@ -301,6 +302,25 @@ const inventorySkewValue = (value: unknown, field: string): InventorySkewConfig 
     ...optional('neutralCredit'),
     ...optional('maxSkewBps')
   }
+}
+
+const UTC_SECOND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
+
+const sellOnlyFromValue = (value: unknown, field: string) => {
+  if (value === undefined) return undefined
+  if (typeof value === 'string' && UTC_SECOND.test(value)) {
+    const milliseconds = Date.parse(value)
+    if (
+      Number.isFinite(milliseconds) &&
+      new Date(milliseconds).toISOString() === value.replace('Z', '.000Z')
+    )
+      return BigInt(milliseconds / 1000)
+  }
+  throw new ConfigValidationError(
+    field,
+    'invalid-timestamp',
+    `${field} must be a UTC timestamp such as 2026-12-11T00:00:00Z`
+  )
 }
 
 const DEBT_FIELDS = ['maximumDebtUnits', 'stopBorrowingBeforeMaturitySeconds'] as const
@@ -696,7 +716,7 @@ export const ladderCollateralMarketIds = (value: unknown): Hex[] =>
  * ladder shape cannot fit its hard rate bounds; or when `sharedLendBudget` has fewer than two
  * members, members that disagree, or appears in a list.
  * @remarks Pure parsing and validation with no environment, provider, logging, or persistence
- * access; browser-safe, so the playground reuses it verbatim for editing and previews.
+ * access.
  */
 export const ladderConfigsValue = (
   value: unknown,
@@ -719,7 +739,8 @@ export const ladderConfigsValue = (
           'maturityPremium',
           'bookCrossedCooldownSeconds',
           'inventorySkew',
-          'debt'
+          'debt',
+          'sellOnlyFrom'
         ]
       })
       const required = (name: (typeof LADDER_MARKET_FIELDS)[number]) => record[name]
@@ -738,6 +759,7 @@ export const ladderConfigsValue = (
       )
       const inventorySkew = inventorySkewValue(record.inventorySkew, `${prefix}.inventorySkew`)
       const debt = debtValue(record.debt, `${prefix}.debt`)
+      const sellOnlyFrom = sellOnlyFromValue(record.sellOnlyFrom, `${prefix}.sellOnlyFrom`)
       const loopIntervalSeconds = safeInteger(
         required('loopIntervalSeconds'),
         `${prefix}.loopIntervalSeconds`
@@ -828,7 +850,8 @@ export const ladderConfigsValue = (
         ),
         ...(inventorySkew === undefined ? {} : { inventorySkew }),
         ...(debt === undefined ? {} : { debt }),
-        ...(sharedLendBudget ? { sharedLendBudget: true as const } : {})
+        ...(sharedLendBudget ? { sharedLendBudget: true as const } : {}),
+        ...(sellOnlyFrom === undefined ? {} : { sellOnlyFrom })
       }
       try {
         const valid = validateLadderConfig(config)

@@ -418,7 +418,8 @@ export class ViemSetupStateService implements SetupStateService {
       allowlisted: apiMarket.listed,
       active: true,
       loanAsset: contractMarket.loanToken,
-      tickSpacing
+      tickSpacing,
+      maturity: contractMarket.maturity
     }
   }
 

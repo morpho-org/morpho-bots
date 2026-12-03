@@ -892,7 +892,7 @@ describe('a journal file', () => {
     out.end(`${encode({ type: 'end', endedAt: 2 })}\n`)
     await once(out, 'finish')
     const retained = () => {
-      gc!()
+      globalThis.gc!()
       const usage = process.memoryUsage()
       return usage.heapUsed + usage.arrayBuffers
     }

@@ -49,30 +49,6 @@ reads the environment variables documented below — see [Configuration](#config
 every `morpho-quoter <arguments>` example in this document can also be run as
 `bun run --cwd bots/quoter start -- <arguments>` from a repository checkout.
 
-## Parameter playground
-
-Run the stateless parameter playground locally from the repository root:
-
-```sh
-bun run quoter-bot:playground
-```
-
-The launcher performs a frozen-lockfile dependency check before every build, then prints the local
-server URL after building the browser artifact. For a production-equivalent
-build without starting a server, run:
-
-```sh
-bun run --cwd bots/quoter playground:build
-```
-
-After this pull request is merged to `main`, relevant playground, browser-safe kit, package, lock,
-or deployment-workflow changes deploy through GitHub Actions to
-<https://morpho-org.github.io/morpho-bots/>. Repository Pages settings must use **GitHub Actions** as
-the publishing source; the workflow intentionally cannot change that repository setting with its
-least-privilege token. The Pages site is not live until that post-merge workflow completes
-successfully; check the repository's **Deploy quoter-bot playground to GitHub Pages** workflow and
-its `github-pages` environment for deployment status.
-
 ## Run
 
 ```sh
@@ -244,7 +220,10 @@ maker, including configured `V0_OFFER_GROUP_IDS`, and every group the ledger hol
 kernel, in as few transactions as fit the `MAX_CANCELLATION_GAS` and `MAX_BATCH_CANCELLATION_*`
 limits, one after another, and waits until each cancellation is final. It reports each group with
 the hash of the transaction that cancelled it; if a later transaction fails, the groups earlier
-ones cancelled are still reported, and the rest fail with that error. A group the ledger does
+ones cancelled are still reported, and the rest fail with that error. A held group the current
+configuration no longer allows is left to the kernel, which withdraws it by itself; it is reported
+with the kernel's transaction hash while the kernel still records it, and its `transaction.lifecycle`
+and `kernel.commitment` records name that cancellation. A group the ledger does
 not hold is cancelled as cancel-only: the validator binds it to the same target, selector, amount
 and maker, and it retires nothing in the ledger. Because one Midnight group can cap several offers,
 one cancellation invalidates every offer in that group. With an optional 0x-prefixed bytes32
@@ -313,13 +292,27 @@ broadcasts outside it.
   holds and waits until each withdrawal is final. A workflow that wedges stops affirming its offers,
   and the kernel withdraws them once three monitor intervals and receipt timeouts pass unaffirmed.
 - **Restart.** A writer withdraws the offers its kernel adopted from the ledger before quoting,
-  because it holds no quote for them, then publishes afresh.
+  because it holds no quote for them, then publishes afresh. The kernel withdraws by itself an offer
+  the current configuration no longer allows, such as one signed above a lowered
+  `MAX_CONTINUOUS_FEE_CAP`, and lands a cancellation the earlier run left in flight. Quoting waits
+  until those execute too, and the start fails if the kernel cannot complete one, or one has not
+  executed within `TRANSACTION_RECEIPT_TIMEOUT_MS`.
 - **Outage.** An RPC outage longer than the reorg window (10 minutes on Base, about 25 minutes on
   mainnet) ends the run without withdrawing anything: `kernel.stopped` ships at error with
   `outcome: unsafe`, the bot exits 1, and Kubernetes restarts it. An offer that is still fillable
   stays exposed until a withdrawal lands, which the next start attempts before it quotes.
 - **Foreign transactions.** A pending or mined signer transaction the ledger never recorded refuses
   the start: the kernel acts on nothing, the book included, until an operator resolves it.
+- **Fee spike.** If a withdrawal can't land for 15 minutes because the base fee stays above the fee
+  ceiling, or the chain stops producing blocks, the bot raises `kernel.alarm` with
+  `a commitment stayed owed its withdrawal past the recovery bound` and stops quoting while it keeps
+  withdrawing. It exits cleanly only once every withdrawal is final and no transaction is still
+  outstanding. Otherwise it exits 15 minutes later with `kernel.stopped` `outcome: unsafe`,
+  `reason: recovery bound exceeded`, which alone doesn't mean an offer is still fillable.
+  Kubernetes restarts it either way. The fee ceiling is the lower of `MAX_FEE_GWEI` and the per-gas
+  fee `MAX_TRANSACTION_SPEND_WEI` pays for a nonce fill, and each bid also stays within
+  `MAX_TRANSACTION_SPEND_WEI`. To clear a lasting spike, raise whichever of the two limits the bid,
+  within your approved spend, and restart ([fee ceiling](../../docs/framework/README.md)).
 
 ## Deploy
 
@@ -614,7 +607,9 @@ no field is human-scaled — resolve decimals downstream from the `loanAsset` ad
 | `signer.balance_failed`          | The signer balance read failed                                                                            | `address`, `status: failed`                                                                                                                                                                                                                                            |
 | `kernel.retired-indexed`         | At most once a minute, while the Morpho API index lists groups the kernel holds retired                   | `count` (most in one read), `maxBlocksSinceRetired`, `maxSecondsSinceRetired` (oldest retirement)                                                                                                                                                                      |
 
-Borrowing markets also report `debtAssets?` and `debtCeilingAssets?` on `position.observed`.
+Borrowing markets also report `debtAssets?` and `debtCeilingAssets?` on `position.observed`. A
+market from 300 seconds before its `sellOnlyFrom` on reports `sellOnly: true` there, and a
+publication prepared in that window reports its buys as `guardrail.side-withdrawn` `higher`.
 
 A shared desk's `cycle.completed` also carries `deskId`, `marketIds`, and, once it sizes buys,
 `bindingMarketId` and `bindingCapacityAssets`; its `marketId` is its first member. Each member still
@@ -682,8 +677,9 @@ Absence alerts are scoped per market by `market.configured`, which names the mar
   alert catches.
 - Shutdown withdrawals ship no `transaction.settled`: the kernel stops with them, and no markets poll
   follows to report them. The explicit `invalidate` command ships one
-  `offer-invalidation.transaction-submitted` record per group when its withdrawal is first
-  broadcast, whether or not it is ever included. A cleanup that fails is still alertable as
+  `offer-invalidation.transaction-submitted` record per group its own batches withdraw, when that
+  batch is first broadcast, whether or not it is ever included; a group the kernel withdraws by
+  itself ships none. A cleanup that fails is still alertable as
   `bot.failed` with `reason: "cleanup-failed"`.
 
 ### OpenTelemetry observability
@@ -836,7 +832,8 @@ Setup verifies all of the following from the typed configuration:
   authorization. Signer-only checks are `not-required` with `--readonly`. Addresses are not included
   in operator output.
 - Every allowlisted market is active, uses the configured loan asset, has valid tick spacing and
-  maturity, and agrees between API and chain state.
+  maturity, and agrees between API and chain state. A ladder `sellOnlyFrom` comes at least 300
+  seconds before that maturity.
 - The exact Blue reference market is readable from the archive provider.
 - Active offer groups belong to configured namespaces and markets and are not crossed/inverted.
 
@@ -963,9 +960,9 @@ mutation and graceful-cleanup operation instead.
 Each `ladder` entry has a unique allowlisted `marketId`. Rates are integer BPS and asset/exposure
 amounts are exact raw loan-asset units. `quotePremiumBps` and `sizeSkewBps` are signed; all other
 integer fields are nonnegative or positive as shown below. `targetRate` defaults to
-`{ strategy: "variable_rate_avg" }`, `maturityPremium` and `inventorySkew` may be omitted entirely,
-and `bookCrossedCooldownSeconds` defaults to three loop intervals; every other field in each entry is
-required.
+`{ strategy: "variable_rate_avg" }`, `maturityPremium`, `inventorySkew` and `sellOnlyFrom` may be
+omitted entirely, and `bookCrossedCooldownSeconds` defaults to three loop intervals; every other
+field in each entry is required.
 
 | Field                        | Unit / behavior                                                                                                                                                                                                      | Validation                                                                                                                                                                     |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -989,17 +986,18 @@ required.
 | `minimumRateBps`             | Inclusive hard minimum for every funded final rung after premium, spread, and step offsets. A rung below it is omitted, not clamped.                                                                                 | Nonnegative and strictly less than `maximumRateBps`.                                                                                                                           |
 | `maximumRateBps`             | Inclusive hard maximum for every funded final rung after premium, spread, and step offsets. A rung above it is omitted, not clamped.                                                                                 | Positive and strictly greater than `minimumRateBps`; the complete static ladder shape must fit.                                                                                |
 | `inventorySkew`              | Optional lend-rate skew that raises every higher-rate rung with the face credit held in this market; lower-rate rungs never move. See [Inventory skew](#inventory-skew).                                             | Object with positive `unitsPerStep`, optional nonnegative `neutralCredit` (default `0`), and optional positive `maxSkewBps` no greater than `maximumRateBps − minimumRateBps`. |
+| `sellOnlyFrom`               | Optional UTC time from which the market only sells. From 300 seconds before it, its lend room is zero, so it cancels its buys and leaves any shared buys while its sells keep reselling its credit.                  | `YYYY-MM-DDTHH:MM:SSZ`, such as `'2026-12-11T00:00:00Z'`, after 1970; not with `debt`. See [Sell-only date](#sell-only-date).                                                  |
 
 The rung limit bounds local allocation to 1,024 offers for a two-sided ladder, a height-10 tree
 below the Midnight SDK's height-20 protocol limit.
 
 #### Shared ladder
 
-`ladder` may be a mapping: every field above except `marketId`, `inventorySkew` and `debt`, plus an
-optional `collateralSpreadBps`, shared by each entry of its `markets` list. An entry names its
-`marketId` and may replace any shared field whole, but not remove one, so `inventorySkew` and `debt`
-are set per entry only. After inheriting, each entry is validated exactly as a
-list entry. A list of complete entries is the same form with nothing shared.
+`ladder` may be a mapping: every field above except `marketId`, `inventorySkew`, `sellOnlyFrom` and
+`debt`, plus an optional `collateralSpreadBps`, shared by each entry of its `markets` list. An entry
+names its `marketId` and may replace any shared field whole, but not remove one, so `inventorySkew`,
+`sellOnlyFrom` and `debt` are set per entry only. After inheriting, each entry is validated exactly
+as a list entry. A list of complete entries is the same form with nothing shared.
 
 ```yaml
 ladder:
@@ -1203,12 +1201,12 @@ The budget is sized from the member with the least room:
 
 Each member prices its rungs from its own reference, center, spread, step and inventory skew.
 
-A member leaves the buys while it is matured or its loss-factor guard halts lending; a matured
-member's sells are withdrawn. A failed read of any member withdraws the buys, and that member's
-sells when its market or its live book cannot be read; the failure is reported under the desk and
-counts toward its failure budget. A member whose reference is not yet read makes the desk wait,
-and a failed or stale reference halts the bot. A desk never replaces for a crossed book, though
-every publication still clears the book.
+A member leaves the buys while it is matured, sell-only (from 300 seconds before its
+`sellOnlyFrom`), or its loss-factor guard halts lending; a matured member's sells are withdrawn. A
+failed read of any member withdraws the buys, and that member's sells when its market or its live
+book cannot be read; the failure is reported under the desk and counts toward its failure budget. A
+member whose reference is not yet read makes the desk wait, and a failed or stale reference halts
+the bot. A desk never replaces for a crossed book, though every publication still clears the book.
 
 An operation parked between its stages sends no successor while its preparation is pending or
 fails, or while a member or reference read cannot be used. It then ends at its stage deadline and
@@ -1612,6 +1610,31 @@ after B beyond each group's cap: a units-capped group can still acquire its rema
 Read-only and preview output is the pre-cancellation plan; it cannot predict fills during a real
 cancellation.
 
+#### Sell-only date
+
+`sellOnlyFrom` hands a ladder market over to the next maturity without a config edit. The market
+turns sell-only 300 seconds before it, the shortest offer life the Midnight API admits
+(`min_duration` on every chain), so the ladder never posts a buy the API would refuse. From the
+first reading at or after that block timestamp, the market's `targetMarketExposureAssets` counts as
+zero: the next cycle replaces the ladder without its buys, and its sells keep reselling the credit
+it holds. A shared lend budget drops the market from its buys and the other members keep buying.
+Verbose `position.observed` records carry `sellOnly: true` from then on.
+
+Every buy signed while `sellOnlyFrom` is set expires the second before it, or at maturity when that
+comes first, so no buy fills at or after the configured date, whether or not the replacement has
+landed or the bot is running. A preparation whose own block is already sell-only withdraws the
+buys and publishes the rest, as for a side with no aligned tick, so a cycle that straddles the
+boundary does not fail. Buys signed before the date was configured carry no such expiry, so check
+that startup withdrew the earlier run's offers when you deploy the change. The date applies to the
+ladder only: a `bootstrap` entry for the same market still buys. It cannot be combined with
+`debt`, since a market that stops buying cannot repay new debt.
+
+The date must come at least 300 seconds before the market's maturity, or setup readiness fails the
+market's book. The switch then comes at least 600 seconds before maturity, so it can land up to 300
+seconds late and still repost sells, which expire at maturity, that the API accepts. A switch
+delayed further, by a restart or missed polls, meets the same API minimum as any ladder replacement
+in a market's last 300 seconds.
+
 #### Loan-as-collateral markets
 
 On a Midnight Market that lists its own loan asset as a collateral, a ladder entry with
@@ -1762,45 +1785,3 @@ example `chmod 600 quoter-bot.yaml`).
 Configuration errors contain stable field/reason metadata but never rejected values, URLs, private
 keys, parser snippets, or nested third-party errors. Explicit file failures are loud but do not echo
 the supplied path. Runtime setup reports identify providers by stable IDs only.
-
-## Parameter playground
-
-The stateless local playground exposes exactly the ordered `BOOTSTRAP_MARKETS` and `LADDER_MARKETS`
-collections. It renders accessible bootstrap and ladder graphics from deterministic per-market derived
-rates, validates them with the same browser-safe pure parsers used by runtime configuration, and never
-imports secret, provider, logging, or observability modules. It does not read current offers, balances,
-positions, or a live market book; use storage, cookies, a backend, or network requests; or model runtime
-capacity.
-Ladders are edited as a list of complete entries; the [shared ladder](#shared-ladder) form and its
-collateral spreads are not modelled.
-
-The URL fragment is a strict, bounded, versioned JSON payload containing only `version`, `bootstrap`,
-and `ladder`. Valid edits synchronize with `history.replaceState`; invalid edits leave the last valid
-URL untouched. The copied URL reproduces collection order, configuration, and graphics on a fresh page,
-including under the GitHub Pages subpath.
-
-Import is paste-only. It accepts a strict bootstrap object/array, ladder object/array, documented
-`{"bootstrap": [...], "ladder": [...]}` envelope, or one JSON-string layer containing an unambiguous
-supported shape. Unknown or duplicate keys, mixed arrays, malformed/oversized input, and invalid
-collections are rejected atomically. The four outputs are Bootstrap JSON, the compact exact
-`BOOTSTRAP_MARKETS` value, Ladder JSON, and the compact exact `LADDER_MARKETS` value; each collection
-validates independently.
-
-From the repository root, one command runs `bun install --frozen-lockfile` (also on already-installed
-workspaces, where it is fast), creates a fresh isolated build, and serves it on loopback. It does not
-run test assertions or require Chromium:
-
-```sh
-bun run quoter-bot:playground
-```
-
-Open the exact URL printed by the command (default `http://127.0.0.1:4173`). Override the listener
-with `PORT=5173`, `HOST=localhost`, `--port 5173`, or `--host ::1`; command-line flags take precedence
-over environment variables. Only `localhost`, `127.0.0.1`, and `::1` are accepted. IPv6 may be entered
-as `::1` or `[::1]`; the printed URL uses brackets. If the selected port is occupied, the launcher
-exits with an actionable error instead of claiming success.
-
-The interactive launcher owns install and build process trees portably: Linux and macOS use detached
-process groups, while Windows uses non-shell task-tree termination. Press Ctrl-C to stop; `SIGINT` and
-`SIGTERM` perform bounded server shutdown, terminate owned process trees, and remove the temporary
-fresh build. Cleanup failures are reported and produce a nonzero exit.

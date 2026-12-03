@@ -1,11 +1,9 @@
 {
   "extends": "@repo/typescript-config/base",
   "compilerOptions": {
-    "jsx": "react-jsx",
-    "lib": ["ESNext", "DOM"],
-    "types": ["node", "react", "react-dom"],
+    "types": ["node"],
     "plugins": [{ "name": "soltag/plugin" }]
   },
-  "include": ["playground", "src", "test", "scripts", ".soltag/types.d.ts"],
+  "include": ["src", "test", "scripts", ".soltag/types.d.ts"],
   "exclude": ["node_modules"]
 }

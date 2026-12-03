@@ -390,6 +390,53 @@ describe('prepareLadder', () => {
     )
   })
 
+  describe('on a ladder with a sell-only date', () => {
+    const sellOnlyFrom = NOW + 3_600n
+    const sellOnly = { config: validateLadderConfig({ ...config, sellOnlyFrom }) }
+    const expiries = (prepared: ReturnType<typeof prepareLadder>) =>
+      prepared.publication?.tree.offers.map(offer => [offer.buy, offer.expiry])
+
+    test('signs every buy to expire the second before the date, and sells at maturity', () => {
+      expect(expiries(prepare(reading(), {}, sellOnly))).toEqual([
+        [false, maturity],
+        [true, sellOnlyFrom - 1n]
+      ])
+    })
+
+    test('signs buys to expire at maturity when the date falls after it', () => {
+      const late = { config: validateLadderConfig({ ...config, sellOnlyFrom: maturity + 10n }) }
+      expect(expiries(prepare(reading(), {}, late))).toEqual([
+        [false, maturity],
+        [true, maturity]
+      ])
+    })
+
+    test('signs a buy that lives the API minimum offer life at the last block that may buy', () => {
+      const prepared = prepare(reading({ timestamp: sellOnlyFrom - 301n }), {}, sellOnly)
+      const buy = prepared.publication?.tree.offers.find(offer => offer.buy)
+      expect(buy && buy.expiry - buy.start).toBe(300n)
+    })
+
+    test.each([sellOnlyFrom - 300n, sellOnlyFrom])(
+      'withdraws a buy that would live less than the API minimum and publishes the sells, at block %s',
+      timestamp => {
+        const prepared = prepare(reading({ timestamp }), {}, sellOnly)
+        expect(prepared.withdrawnSides).toEqual(['higher'])
+        expect(expiries(prepared)).toEqual([[false, maturity]])
+      }
+    )
+
+    test('withdraws without failing when the buys were all it would publish', () => {
+      const prepared = prepare(
+        reading({ timestamp: sellOnlyFrom - 300n }),
+        { desired: { ...quote, lower: [] } },
+        sellOnly
+      )
+      expect(prepared).not.toHaveProperty('publication')
+      expect(prepared.withdrawnSides).toEqual(['higher'])
+    })
+  })
+
   describe('on a borrowing ladder', () => {
     const stop = 86_400n
     const cutoff = maturity - stop
