@@ -192,6 +192,31 @@ describe('prepareSharedLadder', () => {
     expect(prepare({ buys: [] }).publication).toBeUndefined()
   })
 
+  test('moves only the colliding member’s buys below its new sells, dropping a merged rung desk-wide', () => {
+    const tight = [
+      { index: 0, rateBps: 600n, assets: 20n },
+      { index: 1, rateBps: 606n, assets: 20n }
+    ]
+    const prepared = prepare({
+      [`sells:${a}`]: [quote(a, 'lower', [{ index: 0, rateBps: 594n, assets: 5n }])],
+      buys: [quote(a, 'higher', tight), quote(b, 'higher', tight)]
+    }).publication!
+    expect(prepared.components[`sells:${a}`]!.funded.flatMap(group => group.offers)).toEqual([
+      { marketId: a, tick: 4_440n }
+    ])
+    expect(
+      prepared.components.buys!.funded.map(group => [group.rungIndexes, group.offers])
+    ).toEqual([
+      [
+        [0],
+        [
+          { marketId: a, tick: 4_436n },
+          { marketId: b, tick: 4_440n }
+        ]
+      ]
+    ])
+  })
+
   test('clears new buys of the desk’s retained sells', () => {
     const sellsAt = prepare({
       [`sells:${a}`]: [quote(a, 'lower', [{ index: 0, rateBps: 650n, assets: 5n }])]

@@ -162,7 +162,10 @@ moves the nonce past its ledger.
 
 `KERNEL_ENROLLMENT` is `enrolling` for the first start of an account with no ledger and `enrolled`
 for every start after it. The kernel refuses an enrollment over an existing ledger and an enrolled
-start with none: it logs `kernel.stopped` with `outcome: refused` and exits.
+start with none: it logs `kernel.stopped` with `outcome: refused` and exits. An RPC outage
+longer than the kernel's 10-minute reorg window (3,000 blocks on Base) ends the run differently: it
+logs `kernel.stopped` at error with `outcome: unsafe` and exits 1, and the restart resumes from
+the current window with no operator step.
 
 1. Confirm the account has no transaction pending.
 2. Set `KERNEL_ENROLLMENT=enrolling` and sync. The start waits, signing nothing, until the account's

@@ -1,4 +1,4 @@
-import type { KeyRecord } from '@repo/engine'
+import type { Data, KeyRecord } from '@repo/engine'
 import type { PairCurve, Venue, VenuePair } from '@repo/swaps'
 import type { Address, Hex } from 'viem'
 
@@ -30,6 +30,24 @@ export type PositionReading = Readonly<{
   out: LensOut
   block: number
 }>
+
+/**
+ * What the world writes for a position: its reading without the block it was read at, which the
+ * write's basis carries, so an unchanged position writes an unchanged value.
+ */
+export type PositionRead = Readonly<{
+  marketId: Hex
+  borrower: Address
+  out: Omit<LensOut, 'blockTimestamp'>
+}>
+
+/** `read` at the block and block timestamp its write's `basis` names; undefined when either is missing. */
+export const readingAt = (read: PositionRead, basis: Data): PositionReading | undefined => {
+  if (typeof basis !== 'object' || basis === null || Array.isArray(basis)) return undefined
+  const { block, blockTimestamp } = basis as Readonly<Record<string, Data | undefined>>
+  if (typeof block !== 'number' || typeof blockTimestamp !== 'bigint') return undefined
+  return { ...read, out: { ...read.out, blockTimestamp }, block }
+}
 
 export type SizingOptions = Readonly<{ seizeCapMarginBps: number; headroomFloorBps: number }>
 

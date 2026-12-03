@@ -47,13 +47,13 @@ jobs:
         # shells the live foundryup installer, which upstream replaced with a native binary on
         # 2026-08-25 and broke every `bash foundryup` invocation until the action catches up.
         # The SHA-256 pins the exact reviewed artifact (release tags are mutable), matching
-        # https://github.com/foundry-rs/foundry/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.attestation.txt;
+        # https://github.com/foundry-rs/foundry/releases/download/v1.10.1/foundry_v1.10.1_linux_amd64.attestation.txt;
         # binaries are extracted without sudo into an ephemeral PATH entry.
         run: |
           curl --fail --silent --show-error --location \
-            https://github.com/foundry-rs/foundry/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.tar.gz \
+            https://github.com/foundry-rs/foundry/releases/download/v1.10.1/foundry_v1.10.1_linux_amd64.tar.gz \
             --output "$RUNNER_TEMP/foundry.tar.gz"
-          echo "73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88  $RUNNER_TEMP/foundry.tar.gz" \
+          echo "577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc  $RUNNER_TEMP/foundry.tar.gz" \
             | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/foundry-bin"
           tar -xzf "$RUNNER_TEMP/foundry.tar.gz" -C "$RUNNER_TEMP/foundry-bin"

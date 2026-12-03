@@ -11,7 +11,7 @@ import {
   latest,
   sourceWrite
 } from '@repo/engine'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Logger } from '../src'
 
@@ -139,6 +139,12 @@ const snapshotPicture = (lines: readonly Line[]) => {
 type KeyStatus = Readonly<{ status: string }>
 
 describe('the live log', () => {
+  // A tick works within a budget of performance time, so a loaded runner would carry work over.
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
   it('logs one line per changed key or node, with values only of shown nodes', async () => {
     const bot = liveBot()
     const { runner, tick } = bot.make()
@@ -180,6 +186,26 @@ describe('the live log', () => {
     expect(bot.lines.map(line => line.fields.n)).toStrictEqual(
       bot.lines.map((_, index) => index + 3)
     )
+    await runner.abandon()
+  })
+
+  it('leaves what a tick has no time for to the next tick, losing no snapshot', async () => {
+    const bot = liveBot()
+    const { runner, tick } = bot.make(undefined, () => 0)
+    runner.push(bot.writes, {
+      coverage: 'complete',
+      entries: { a: { debt: 1, calldata: CALLDATA } },
+      basis: 1
+    })
+    vi.spyOn(performance, 'now').mockImplementation(() => (bot.lines.length === 0 ? 0 : 60))
+    await tick()
+    expect(bot.lines.map(line => line.event)).toStrictEqual(['live.graph', 'live.flow'])
+    await tick()
+    expect(events(bot.lines, 'live.snapshot')).toMatchObject([{ through: { seq: 2 }, last: true }])
+    expect(snapshotPicture(bot.lines).get('positions')).toMatchObject({
+      coverage: 'complete',
+      keys: { a: { status: 'present' } }
+    })
     await runner.abandon()
   })
 

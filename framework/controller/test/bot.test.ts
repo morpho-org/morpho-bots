@@ -580,12 +580,12 @@ describe('a source read at each head', () => {
     runner.stopped.catch((error: unknown) => (failure = error))
     chain.mine()
     await until(() => reads.includes('2/0x2'), 'the read of 2')
-    chain.height += 50
-    await until(() => runner.read(bot.kernel.nodes.state)?.head?.number === 52, 'the burst')
+    chain.height += 14
+    await until(() => runner.read(bot.kernel.nodes.state)?.head?.number === 16, 'the burst')
     held.resolve()
-    await until(() => keyed(runner.read(bot.level)) === '0x34', 'the level at the newest head')
+    await until(() => keyed(runner.read(bot.level)) === '0x10', 'the level at the newest head')
     expect(failure).toBeUndefined()
-    expect(reads.slice(reads.indexOf('2/0x2'))).toStrictEqual(['2/0x2', '52/0x34'])
+    expect(reads.slice(reads.indexOf('2/0x2'))).toStrictEqual(['2/0x2', '16/0x10'])
     expect(logged).toHaveLength(reads.length)
     await runner.abandon()
   })

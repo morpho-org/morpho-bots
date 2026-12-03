@@ -61,7 +61,8 @@ async function superviseKernelBot(
   }
   if (!stopped.data) return 0
   const { outcome, reason, open } = stopped.data
-  logger.info('kernel.stopped', { outcome, reason, open })
+  const level = outcome === 'clean' ? 'info' : 'error'
+  logger[level]('kernel.stopped', { outcome, reason, open })
   return outcome === 'clean' ? 0 : 1
 }
 

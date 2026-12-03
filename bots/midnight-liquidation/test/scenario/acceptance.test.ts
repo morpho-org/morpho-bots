@@ -52,6 +52,14 @@ const started = async (parameters: Parameters<typeof startBot>[0] = {}) => {
   return bot
 }
 
+/** Mines empty blocks past a send's stuck window, each delivered before the next, as polls see them. */
+const stuckPast = async (bot: Bot) => {
+  for (let block = 0; block <= STUCK_BLOCKS; block++) {
+    bot.chain.mine(false)
+    await until(() => bot.state().head?.number === bot.chain.height, 'the new head')
+  }
+}
+
 const curved = (bot: Bot, market: number) =>
   bot.runner.read(bot.nodes.curves)?.keys[
     venuePairKey({ collateral: collateralAt(market), loan: LOAN })
@@ -477,7 +485,7 @@ describe('the Midnight liquidator on the engine', () => {
     bot.chain.mine(false)
     await until(() => candidatesOf(bot.state(), position)[0]?.sent === 'accepted', 'the send')
     clock.skew = 5_000
-    for (let block = 0; block <= STUCK_BLOCKS; block++) bot.chain.mine(false)
+    await stuckPast(bot)
     await until(() => candidatesOf(bot.state(), position).length === 2, 'the re-bid')
     expect(kindsAt(bot.state(), 0)).toStrictEqual(['step', 'step'])
     expect(planOf(bot.state(), position)).toMatchObject({ status: 'executing', phase: 'include' })
@@ -506,7 +514,7 @@ describe('the Midnight liquidator on the engine', () => {
     clock.skew = 41_000
     await until(() => planOf(bot.state(), position)?.status !== 'executing', 'the cancellation')
     expect(bot.events('tick.end').at(-1)?.fields).toMatchObject({ liquidatable: 1 })
-    for (let block = 0; block <= STUCK_BLOCKS; block++) bot.chain.mine(false)
+    await stuckPast(bot)
     await until(() => kindsAt(bot.state(), 0).includes('fill'), 'the nonce fill')
     bot.mining(true)
     await until(() => bot.events('tx.included').length > 0, 'the liquidation on a fresh quote')
@@ -549,7 +557,7 @@ describe('the Midnight liquidator on the engine', () => {
     await until(() => absent(bot.state(), position), 'the delisted fact')
     await sleep(50)
     expect(planOf(bot.state(), position)?.status).toBe('executing')
-    for (let block = 0; block <= STUCK_BLOCKS; block++) bot.chain.mine(false)
+    await stuckPast(bot)
     await until(() => planOf(bot.state(), position)?.status !== 'executing', 'the cancellation')
     expect(kindsAt(bot.state(), 0).filter(kind => kind === 'step')).toHaveLength(1)
   })

@@ -583,13 +583,14 @@ covered unknown neither latches nor escalates past the latch bound").
 On reload, every candidate that is not `rejected` or `withheld` becomes `unknown`, since the process
 cannot know whether the pool still holds it. Only a candidate that was an uncovered `unknown` when
 stored keeps its `unknownSince`; one accepted at the crash has none, and one a higher accepted bid
-covered drops its own, since reload uncovers it. Each starts its age at the first head after the
-restart. So a nonce genuinely uncertain at the crash keeps its age and may pass the latch bound at
-once, while one accepted then is judged afresh ("a nonce uncertain once long ago still runs after a
-restart 200 blocks later", "a restart keeps no age for an unknown a higher accepted bid covered, and
-re-accepts the bytes", "a nonce genuinely uncertain at a crash escalates at the first head 200 blocks
-later", "after the flush is written but before the broadcast: exposure is assumed, latched, and
-neutralized").
+covered drops its own, since reload uncovers it. Those without a saved age start theirs at the first
+head after the restart: the head that restart found, never a block below it. So a nonce genuinely uncertain at
+the crash keeps its age and may pass the latch bound at once, while one accepted then is judged
+afresh ("a nonce uncertain once long ago still runs after a restart 200 blocks later", "a restart
+keeps no age for an unknown a higher accepted bid covered, and re-accepts the bytes", "a nonce
+genuinely uncertain at a crash escalates at the first head 200 blocks later", "ages a record left
+open by a crash from the restart's own head, not the window below it", "after the flush is written
+but before the broadcast: exposure is assumed, latched, and neutralized").
 
 **Foreign records.** A `NonceAt` while running whose `latest` or `pending` count is beyond `nextNonce`
 proves the account sent something the kernel never recorded. The kernel records every nonce in that
@@ -1084,15 +1085,16 @@ re-affirming, however often it restarts").
 finality", "clean is reported only after the final flush is acknowledged", "a failed final flush is
 an unsafe stop", "an unrecorded pending transaction is an open obligation, never a clean stop").
 
-| Predicate          | Definition                                                                                                                                                                                                                        |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| plan abandoned     | failed with nothing exposed; its reservation is gone in the same transition                                                                                                                                                       |
-| intent may repeat  | its plan is terminal and no unretired entry or open record names it                                                                                                                                                               |
-| nonce resolved     | a canonical resolution at a final block; losers are then proven unable to execute                                                                                                                                                 |
-| commitment retired | final positive evidence (§5 table)                                                                                                                                                                                                |
-| **clean stop**     | recovering; no unretired entry; no nonce record (foreign ones included); no executing plan occupying a nonce; no slot held; and `ackedSeq ≥ seq`, so the final flush is acknowledged. Until then the kernel waits in `recovering` |
-| **unsafe stop**    | recovering for `recoveryBoundMs`, a fenced flush, or any failed flush while recovering (including the final one); `report.open` lists every open entry and nonce                                                                  |
-| next start gated   | any durable entry or record: `starting` until resolved or observed, latched while unknown                                                                                                                                         |
+| Predicate            | Definition                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| plan abandoned       | failed with nothing exposed; its reservation is gone in the same transition                                                                                                                                                                                                                                                                                                                                                                        |
+| intent may repeat    | its plan is terminal and no unretired entry or open record names it                                                                                                                                                                                                                                                                                                                                                                                |
+| nonce resolved       | a canonical resolution at a final block; losers are then proven unable to execute                                                                                                                                                                                                                                                                                                                                                                  |
+| commitment retired   | final positive evidence (§5 table)                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **clean stop**       | recovering; no unretired entry; no nonce record (foreign ones included); no executing plan occupying a nonce; no slot held; and `ackedSeq ≥ seq`, so the final flush is acknowledged. Until then the kernel waits in `recovering`                                                                                                                                                                                                                  |
+| **unsafe stop**      | recovering for `recoveryBoundMs`, a fenced flush, or any failed flush while recovering (including the final one); `report.open` lists every open entry and nonce                                                                                                                                                                                                                                                                                   |
+| **past-window stop** | the chain adapter, on a head more than `reorgDepth` past its tip, journals the tip and head it saw, then ends the run through the runner's stop, not `recovering`, with no alarm and the ledger as it stands; its `report` is `unsafe` and names every open entry and nonce, and the next start resolves them ("ends the run on a head one block past its window", "links only a bounded window on the start after the run ended past its window") |
+| next start gated     | any durable entry or record: `starting` until resolved or observed, latched while unknown                                                                                                                                                                                                                                                                                                                                                          |
 
 A missing required value in private kernel state also stops the kernel as unsafe. The reducer
 keeps the prior state and discards the failed transition's commands. In `stopped`, the guards deny
@@ -1337,10 +1339,11 @@ activity. The host declares:
   `Start` through before the first poll. That poll sends `Refuse`, which stops a `starting` kernel
   as refused, when the finalized block lags the head by `reorgDepth` or more ("refuses to start
   when finality lags the head past its reorg window"). It links the window from finality (or
-  `reorgDepth` below the head) to the head and delivers its blocks within `max(maxSimLagBlocks,
-  maxEvidenceAgeBlocks)` of the head, the heights a simulation or fact may still be read at ("links
-  its first window down to finality a bounded batch at a time, handing over only usable heads"),
-  and guarantees:
+  `reorgDepth` below the head) to the head, delivers a `Head` only at the head's height, and vouches
+  as `Header`s for the blocks within `max(maxSimLagBlocks, maxEvidenceAgeBlocks)` below it, the
+  heights a simulation or fact may still be read at ("links its first window down to finality a
+  bounded batch at a time, handing over its head and only usable headers"), so the first head after a
+  restart is the one it found (§6). It guarantees:
   - every chain read after `Start`, nonce lookups included, runs in the one serialized poll, so no read observes
     state another invalidated mid-flight; a reset or rollback also bumps a generation that every
     read checks before it delivers ("finishes a slow vouch inside its poll, so it never checks an
@@ -1350,15 +1353,23 @@ activity. The host declares:
     and are delivered in poll order ("sends a tip's reads in bounded waves instead of one after
     another"); a poll that stops early lets its started reads settle before the next poll begins
     ("lets a stopped poll's started reads settle before the next poll begins");
-  - every block delivered as a `Head`, each fetched parent checked against the link it continues,
-    so a source that changes forks mid-walk delivers nothing, with a walk's parents read a bounded
-    batch at a time, so a poll gap of many fast blocks costs a few round trips, not one per block
-    ("follows a poll gap deeper than its window on a 100ms chain, keeping its evidence", "rolls back
-    to a fork found by a batched walk below a poll gap"); a fork within `reorgDepth` delivered
-    as `Reorg` before any replacement read; a head behind the tip, once the tip is gone from the
-    source, as `Reorg` to that head; a fork deeper than the window, like a changed finalized block,
-    as `Halt` plus `Reorg{fork: -1}`, which drops all evidence, since no height is proved to
-    survive; the finalized anchor taken only from the branch just delivered ("never delivers blocks
+  - every block up to `reorgDepth` past the last one delivered as a `Head`, each fetched parent
+    checked against the link it continues, so a source that changes forks mid-walk delivers
+    nothing, with a walk's parents read a bounded batch at a time, so a poll gap of many fast blocks
+    costs a few round trips, not one per block ("follows a poll gap inside its window on a 100ms
+    chain block by block, keeping its evidence", "walks a gap of exactly reorgDepth block by block",
+    "rolls back to a fork found by a batched walk below a poll gap"); a head further on, as after an
+    outage, is not walked: only that walk could link it to the evidence the kernel holds. Once
+    the poll has found finality served and the anchor unchanged, the adapter journals the tip, the
+    head and the window, then ends the run through the runner's stop, as a crash would, with an
+    `unsafe` report naming the jump and what is open, and leaves the ledger as it stands. The next
+    start links only the window below the head, since the ledger keeps no tip, and resolves what was
+    left open ("ends the run on a head one block past its window without reading the gap", "links
+    only a bounded window on the start after the run ended past its window"); a fork within
+    `reorgDepth` delivered as `Reorg` before any replacement read; a head behind the tip, once the
+    tip is gone from the source, as `Reorg` to that head; a fork deeper than the window, like a
+    changed finalized block, as `Halt` plus `Reorg{fork: -1}`, which drops all evidence, since no
+    height is proved to survive; the finalized anchor taken only from the branch just delivered ("never delivers blocks
     that do not link, when the source changes forks mid-walk", "rolls back to a head behind its tip,
     so nothing is pinned to the block it lost", "halts rather than follow a head that forks below
     the finalized anchor", "rolls back to finality on a reorg deeper than it retains, so orphaned
@@ -1427,28 +1438,28 @@ an integer up to 2³²"), `maxSimLagBlocks` and `latchBoundBlocks` to [0, 2³²]
 [1, 2³²], and `pollMs` and `effectTimeoutMs` to [1, 2³¹ − 1], the longest timer Node runs. Every other value is trusted as
 given.
 
-| Option                                     | What it bounds                                                                                                            |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `chainId`, `account`                       | The kernel's identity (§1); a ledger for another identity refuses to start (§11.4)                                        |
-| `validators`                               | What an action means (§9)                                                                                                 |
-| `policy.targets`, `policy.recoveryTargets` | Default-deny transaction targets in normal and in recovery mode (§4.2)                                                    |
-| `caps`                                     | What reservations and kept commitments may hold, per resource (§7); a restart trims what exceeds them (§11.4)             |
-| `observedResources`                        | Resources the chain adapter reads each poll; one is refused for capacity until read after our last effect on it           |
-| `feeReserve`                               | The native ceiling reserved per unresolved nonce (§6, §7), and the recovery spend bound the fee ceiling derives from (§6) |
-| `feePolicy`                                | Each candidate's spend ceiling, which the kernel clamps and the signer prices its bid within (§6)                         |
-| `maxSimLagBlocks`                          | How far below head a simulation may be (§4.4)                                                                             |
-| `maxEvidenceAgeBlocks`                     | The evidence floor (§4.4); refused at construction unless an integer in [0, 2³²]                                          |
-| `retiredRetentionBlocks`                   | How long a retired entry is kept and its id refused (§1)                                                                  |
-| `latchBoundBlocks`                         | How long the latch may hold before the kernel enters recovery (§6)                                                        |
-| `stuckBlocks`                              | How long since its newest send a nonce waits before it is stuck, and how often a nonce at the fee ceiling re-sends (§6)   |
-| `revokeAfterStaleMs`                       | How long a commitment stands without `Affirm` (§10); the ledger stores affirmations to a quarter of it (§11.1)            |
-| `maxRecoveryAttempts`, `recoveryBoundMs`   | Recovery's attempt and time limits, past which the entry is stuck or the stop unsafe (§10)                                |
-| `maxDispatchLagMs`                         | How long after its final check an act may still be dispatched (§4.5)                                                      |
-| `enrollment`                               | Whether a ledger must already exist (§11.4)                                                                               |
-| `pollMs`                                   | The chain adapter's poll interval                                                                                         |
-| `effectTimeoutMs`                          | Every effect's time limit but the flush's; a send's is the smaller of it and `maxDispatchLagMs`                           |
-| `finality`                                 | The required finality tag or fixed depth that `createKernelChain` reports (§8)                                            |
-| `reorgDepth`                               | Blocks kept to find a fork and the anchor; finality must lag less, or start is refused and finality held (§8)             |
+| Option                                     | What it bounds                                                                                                                                                                                                                |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `chainId`, `account`                       | The kernel's identity (§1); a ledger for another identity refuses to start (§11.4)                                                                                                                                            |
+| `validators`                               | What an action means (§9)                                                                                                                                                                                                     |
+| `policy.targets`, `policy.recoveryTargets` | Default-deny transaction targets in normal and in recovery mode (§4.2)                                                                                                                                                        |
+| `caps`                                     | What reservations and kept commitments may hold, per resource (§7); a restart trims what exceeds them (§11.4)                                                                                                                 |
+| `observedResources`                        | Resources the chain adapter reads each poll; one is refused for capacity until read after our last effect on it                                                                                                               |
+| `feeReserve`                               | The native ceiling reserved per unresolved nonce (§6, §7), and the recovery spend bound the fee ceiling derives from (§6)                                                                                                     |
+| `feePolicy`                                | Each candidate's spend ceiling, which the kernel clamps and the signer prices its bid within (§6)                                                                                                                             |
+| `maxSimLagBlocks`                          | How far below head a simulation may be (§4.4)                                                                                                                                                                                 |
+| `maxEvidenceAgeBlocks`                     | The evidence floor (§4.4); refused at construction unless an integer in [0, 2³²]                                                                                                                                              |
+| `retiredRetentionBlocks`                   | How long a retired entry is kept and its id refused (§1)                                                                                                                                                                      |
+| `latchBoundBlocks`                         | How long the latch may hold before the kernel enters recovery (§6)                                                                                                                                                            |
+| `stuckBlocks`                              | How long since its newest send a nonce waits before it is stuck, and how often a nonce at the fee ceiling re-sends (§6)                                                                                                       |
+| `revokeAfterStaleMs`                       | How long a commitment stands without `Affirm` (§10); the ledger stores affirmations to a quarter of it (§11.1)                                                                                                                |
+| `maxRecoveryAttempts`, `recoveryBoundMs`   | Recovery's attempt and time limits, past which the entry is stuck or the stop unsafe (§10)                                                                                                                                    |
+| `maxDispatchLagMs`                         | How long after its final check an act may still be dispatched (§4.5)                                                                                                                                                          |
+| `enrollment`                               | Whether a ledger must already exist (§11.4)                                                                                                                                                                                   |
+| `pollMs`                                   | The chain adapter's poll interval                                                                                                                                                                                             |
+| `effectTimeoutMs`                          | Every effect's time limit but the flush's; a send's is the smaller of it and `maxDispatchLagMs`                                                                                                                               |
+| `finality`                                 | The required finality tag or fixed depth that `createKernelChain` reports (§8)                                                                                                                                                |
+| `reorgDepth`                               | Blocks kept to find a fork and the anchor; finality must lag less, or start is refused and finality held (§8). A head jumping further ends the run for a restart, so it also sets how long an outage restarts the bot (§13.1) |
 
 ### 13.2 Durable submission handoff: kernel side only, single chain
 
@@ -1585,9 +1596,13 @@ work: refused while the kernel is latched or recovering").
   records and terminal plans pinned by completed work accumulate for the length of the hold, and are
   released when finality advances.
 - **The reducer is tested, not proved.** Its traces are checked by a mutation pass kept beside them
-  (`bun run --cwd framework/kernel mutate`): every single-guard mutation in
+  (`bun run --cwd framework/kernel mutate`, which CI's Mutations job runs whenever the kernel or a
+  package it depends on changes): every single-guard mutation in
   [`scripts/mutations.ts`](./scripts/mutations.ts) is caught by a trace or, where it names the guard
-  that covers it, once that cover is disabled too.
+  that covers it, once that cover is disabled too. A mutation run that outlasts ten times the
+  unmutated one, and at least five seconds, fails the pass, so a mutation must make a trace fail
+  rather than hang. The job installs no Foundry, so the `.anvil` traces skip there and each mutation
+  needs a trace that runs without a chain.
 
 ## 16. Traces
 

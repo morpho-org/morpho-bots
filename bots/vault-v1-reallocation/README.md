@@ -174,7 +174,9 @@ matches its latest one. Switch to `enrolled` only once the bot logs `kernel.runn
 and an `enrolled` restart refuses. Finality must lag the head by less than the kernel's 10-minute
 reorg window, at least 128 blocks (128 on mainnet, 3,000 on Base), so mainnet's `finalized` fits: the
 kernel refuses to start past it, and holds finality with one `kernel.alarm` if it falls behind while
-running.
+running. An RPC outage longer than the window ends the run: the bot logs `kernel.stopped` at error
+with `outcome: unsafe` and exits 1, and Compose restarts it into the current window with no
+operator step.
 
 ### Ramp-up (recommended)
 

@@ -5,12 +5,12 @@ import type { Logger } from '@repo/kit'
 import { isBackedOff, isBusy, pendingFields } from '@repo/controller'
 import { createTxReporter } from '@repo/kit'
 
-import type { PositionReading, Sizing } from './liquidation'
+import type { PositionRead, PositionReading, Sizing } from './liquidation'
 import type { PlanSkipLog } from './runner/plan-skip-log'
 import type { PlanSkipReason } from './sizing/plan'
 import type { TickStats } from './stats'
 
-import { taskOf } from './liquidation'
+import { readingAt, taskOf } from './liquidation'
 
 /**
  * `warn` marks a reason that negates liquidatability, so the line reads as a live assertion. A
@@ -30,7 +30,7 @@ const LEVEL_BY_REASON: Record<PlanSkipReason, 'debug' | 'info' | 'warn'> = {
 
 /** What one world read left the graph holding, read once the read has propagated. */
 type WorldState = Readonly<{
-  positions?: Keyed<PositionReading>
+  positions?: Keyed<PositionRead>
   liquidatable?: Keyed<unknown>
   sizing?: Keyed<Sizing>
   view?: KernelView
@@ -116,7 +116,11 @@ export const createReporter = (deps: {
     const { idle, ...counts } = classifyWorld(world)
     for (const { key, sizing } of idle) {
       const reading = positions?.keys[key]
-      reportSkips(key, sizing, reading?.status === 'present' ? reading.value : undefined)
+      reportSkips(
+        key,
+        sizing,
+        reading?.status === 'present' ? readingAt(reading.value, reading.basis) : undefined
+      )
     }
     deps.planSkipLog.sweep()
     logger.info('tick.end', {

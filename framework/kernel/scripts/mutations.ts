@@ -105,6 +105,19 @@ export const MUTATIONS: readonly Mutation[] = [
     replace: ''
   },
   {
+    id: 'a head past the window is walked block by block',
+    file: 'src/chain-adapter.ts',
+    find: 'if (head.number - tip.number > options.reorgDepth) return endRun(tip, head)',
+    replace: 'if (false) return endRun(tip, head)'
+  },
+  {
+    id: 'the first window hands its older blocks over as heads',
+    file: 'src/chain-adapter.ts',
+    find: "      deliverHead(head, finalized)\n      for (const block of linked.slice(0, -1))\n        if (block.number >= usable)\n          dispatch({ type: 'Header', number: block.number, hash: block.hash })\n",
+    replace:
+      '      for (const block of linked) if (block.number >= usable) deliverHead(block, finalized)\n'
+  },
+  {
     id: 'a fresh start takes a nonce that is not final',
     find: 'if (event.safe !== event.latest) return',
     replace: ''

@@ -135,9 +135,13 @@ const TICK_SPACING = 4
 /** The staging ladder, each market moved onto one of the benchmark's markets. */
 const stagingLadder = () => {
   const values = parse(readFileSync(STAGING_CONFIG, 'utf8')) as {
-    config: { ladder: Record<string, unknown>[] }
+    config: { ladder: { markets: Record<string, unknown>[] } }
   }
-  return values.config.ladder.map((item, index) => ({ ...item, marketId: markets[index]!.id }))
+  const { ladder } = values.config
+  return {
+    ...ladder,
+    markets: ladder.markets.map((item, index) => ({ ...item, marketId: markets[index]!.id }))
+  }
 }
 
 const environment = () => ({

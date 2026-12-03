@@ -12,7 +12,7 @@ import { tryCatch } from '@repo/utils'
 import type { WhitelistSource } from './discovery/markets'
 import type { PricedToken, PriceTable } from './discovery/token-prices'
 import type { FeeReads } from './kernel'
-import type { PositionReading, Pricing, RouteLevel, Sizing } from './liquidation'
+import type { PositionRead, Pricing, RouteLevel, Sizing } from './liquidation'
 import type { PrepareDeps } from './prepare'
 import type { RouteRequest, RouteResolution, RouteSources } from './routes'
 import type { PlanSkipLog } from './runner/plan-skip-log'
@@ -23,7 +23,14 @@ import type { TickStats } from './stats'
 import { listedAt } from './discovery/markets'
 import { encodeLiquidationExec } from './execution/encode-call'
 import { liquidationFees, liquidatorKernelConfig, PREPARE_TIMEOUT_MS } from './kernel'
-import { liquidationTask, positionBid, pricingOf, sizePosition, taskOf } from './liquidation'
+import {
+  liquidationTask,
+  positionBid,
+  pricingOf,
+  readingAt,
+  sizePosition,
+  taskOf
+} from './liquidation'
 import { preparePosition } from './prepare'
 import { createReporter } from './report'
 import { createCurveSource, createRouteResolver, routesDue, routeWriteOf, wantedBy } from './routes'
@@ -92,7 +99,7 @@ type Listing = Readonly<Record<string, number>>
  */
 export const declareListedFacts = (
   b: Bot,
-  positions: Node<Keyed<PositionReading>>,
+  positions: Node<Keyed<PositionRead>>,
   { markets, maxAgeMs }: { markets: Node<Markets>; maxAgeMs: number }
 ) => {
   const listing = b.raw(g =>
@@ -227,7 +234,7 @@ const readListedWorld =
     head: KernelHead,
     now: () => number,
     samples: Readonly<{ markets: () => Markets }>
-  ): Promise<KeyedWrite<PositionReading>> => {
+  ): Promise<KeyedWrite<PositionRead>> => {
     const { logger, stats } = deps
     const { sources } = samples.markets()
     const { maxAgeMs } = settings.markets
@@ -276,7 +283,10 @@ const declareWorld = (b: Bot, declared: Declared) => {
   })
   const sizing = b.derive('positions.sizing', {
     over: positions,
-    project: ({ value: reading }) => sizePosition(reading, settings.sizing)
+    project: ({ value, read }) => {
+      const reading = readingAt(value, read.basis)
+      return reading && sizePosition(reading, settings.sizing)
+    }
   })
   const { routeWrites, routes, curveWrites, curves, pricing } = b.raw(g => {
     const routeWrites = g.node<KeyedWrite<RouteLevel>>('routes.reads')
@@ -304,10 +314,10 @@ const declareWorld = (b: Bot, declared: Declared) => {
   })
   const priced = b.derive('positions.priced', {
     over: positions,
-    project: ({ value: reading, inputs: { pricing: current } }) => ({
-      reading,
-      pricing: pricingOf(reading.out, current, settings.nativeToken)
-    }),
+    project: ({ value, read, inputs: { pricing: current } }) => {
+      const reading = readingAt(value, read.basis)
+      return reading && { reading, pricing: pricingOf(reading.out, current, settings.nativeToken) }
+    },
     options: { with: { pricing: latest(pricing) } }
   })
   return {

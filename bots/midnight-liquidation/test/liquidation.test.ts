@@ -6,6 +6,7 @@ import {
   positionBid,
   positionConflicts,
   pricingOf,
+  readingAt,
   routeKeyOf,
   sizePosition,
   taskOf
@@ -15,6 +16,7 @@ import {
   curveCosting,
   FAR_MATURITY,
   LOAN,
+  marketIdAt,
   NATIVE,
   outAt,
   PRICES,
@@ -117,5 +119,22 @@ describe('the task a position acts under', () => {
     expect([liquidate!.name, writeOff!.name]).toStrictEqual(['liquidate', 'writeoff'])
     expect(writeOff!.conflicts).toStrictEqual(liquidate!.conflicts)
     expect(liquidate!.conflicts).toStrictEqual(positionConflicts('0xm:0xb'))
+  })
+})
+
+describe('a position read', () => {
+  const { blockTimestamp: _, ...out } = outAt(unhealthy(0, 1), 100n, FAR_MATURITY)
+  const read = { marketId: marketIdAt(0), borrower: unhealthy(0, 1).borrower, out }
+
+  it('is read at the block and block timestamp its basis names', () => {
+    expect(readingAt(read, { block: 9, blockHash: '0x9', blockTimestamp: 18n })).toStrictEqual({
+      ...read,
+      out: { ...out, blockTimestamp: 18n },
+      block: 9
+    })
+  })
+
+  it('reads as nothing under a basis without a block timestamp', () => {
+    expect(readingAt(read, { block: 9, blockHash: '0x9' })).toBeUndefined()
   })
 })

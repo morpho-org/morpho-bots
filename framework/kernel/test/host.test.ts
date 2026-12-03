@@ -258,13 +258,16 @@ describe('the kernel hosted on the engine', () => {
     driver.send({ type: 'Submit', plan: liquidationPlan('liq') })
     await until(() => driver.state().nonces[0] !== undefined, 'the broadcast')
     chain.receipts.set('0xexec', { block: 2, branch: 'A' })
+    chain.height = 2
+    await until(() => driver.state().head?.number === 2, 'the receipt block')
     chain.height = 4
     await until(() => driver.state().nonces[0]?.resolution !== undefined, 'the receipt')
+    await until(() => driver.state().head?.number === 4, 'the tip')
     chain.forkAt = 1
     chain.branch = 'B'
-    chain.height = 8
-    chain.finalized = 6
-    await until(() => driver.state().head?.hash === '0x8B', 'the new branch')
+    chain.height = 6
+    chain.finalized = 4
+    await until(() => driver.state().head?.hash === '0x6B', 'the new branch')
     expect(driver.alarms()).toContain('reorg deeper than the adapter retains')
     expect(driver.state().nonces[0]).toBeDefined()
     expect(driver.state().nonces[0]?.resolution).toBeUndefined()
@@ -324,7 +327,10 @@ describe('the kernel hosted on the engine', () => {
     driver.send({ type: 'Submit', plan: liquidationPlan('liq') })
     await until(() => driver.state().nonces[0] !== undefined, 'the commit')
     chain.receipts.set('0xexec', { block: 8, branch: 'A' })
-    chain.height = 10
+    for (const height of [3, 5, 7, 9, 10]) {
+      chain.height = height
+      await until(() => driver.state().head?.number === height, `head ${height}`)
+    }
     chain.finalized = 10
     await until(() => driver.state().nonces[0]?.resolution !== undefined, 'the receipt')
     chain.forkAt = 1
@@ -792,15 +798,19 @@ describe('the kernel hosted on the engine', () => {
     const driver = await start({ chain, reorgDepth: 4 })
     await running(driver)
     const held = () => driver.alarms().filter(a => a.startsWith('finality is held'))
-    chain.height = 40
-    await until(() => driver.state().head?.number === 40, 'the head past finality')
+    for (const height of [34, 38, 40]) {
+      chain.height = height
+      await until(() => driver.state().head?.number === height, `head ${height}`)
+    }
     await sleep(50)
     expect(driver.state().finalized.number).toBe(27)
     expect(held()).toHaveLength(1)
     chain.finalized = 38
     await until(() => driver.state().finalized.number === 38, 'finality back inside the window')
-    chain.height = 50
-    await until(() => driver.state().head?.number === 50, 'the head past finality again')
+    for (const height of [42, 46, 50]) {
+      chain.height = height
+      await until(() => driver.state().head?.number === height, `head ${height}`)
+    }
     await sleep(50)
     expect(held()).toHaveLength(2)
     await driver.abandon()
@@ -829,9 +839,11 @@ describe('the kernel hosted on the engine', () => {
     await running(driver)
     expect(driver.state().finalized.number).toBe(27)
     const reads = readsOf(chain)
-    chain.height = 40
     chain.finalized = 30
-    await until(() => driver.state().head?.number === 40, 'the head past finality')
+    for (const height of [34, 38, 40]) {
+      chain.height = height
+      await until(() => driver.state().head?.number === height, `head ${height}`)
+    }
     await sleep(50)
     expect(driver.state().finalized.number).toBe(27)
     expect(driver.alarms().filter(a => a.startsWith('finality is held'))).toHaveLength(1)
@@ -951,31 +963,126 @@ describe('the kernel hosted on the engine', () => {
     await driver.abandon()
   })
 
-  it('follows a poll gap deeper than its window on a 100ms chain, keeping its evidence', async () => {
+  /** A kernel resolved at block 11 with its tip at 12, its reads recorded from there on. */
+  const resolvedAtTwelve = async (overrides: Parameters<typeof start>[0] = {}) => {
     const chain = new FakeChain()
     chain.height = 10
     const reads = readsOf(chain)
-    const driver = await start({ chain, reorgDepth: 16 })
+    const store = new MemoryStore()
+    const driver = await start({ chain, store, ...overrides })
     await running(driver)
     driver.send({ type: 'Submit', plan: liquidationPlan('liq') })
     await until(() => driver.state().nonces[0] !== undefined, 'the broadcast')
     chain.receipts.set('0xexec', { block: 11, branch: 'A' })
     chain.height = 12
     await until(() => driver.state().nonces[0]?.resolution !== undefined, 'the receipt')
+    await until(() => driver.state().head?.number === 12, 'the tip')
     reads.numbers.length = 0
     reads.peak = 0
+    return { chain, reads, store, driver }
+  }
+  const readSet = (reads: ReturnType<typeof readsOf>) =>
+    [...new Set(reads.numbers.filter(n => n > 0))].toSorted((x, y) => x - y)
+  const heights = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, i) => from + i)
+
+  it('follows a poll gap inside its window on a 100ms chain block by block, keeping its evidence', async () => {
+    const { chain, reads, driver } = await resolvedAtTwelve({ reorgDepth: 64 })
     chain.height = 12 + 30
     await until(() => driver.state().head?.number === 42, 'the head past the gap')
     expect(driver.alarms().filter(a => !a.startsWith('finality is held'))).toEqual([])
     expect(driver.state().nonces[0]?.resolution).toBeDefined()
-    expect([...new Set(reads.numbers.filter(n => n > 0))].toSorted((x, y) => x - y)).toEqual(
-      Array.from({ length: 29 }, (_, i) => 13 + i)
+    expect(readSet(reads)).toEqual(heights(13, 41))
+    expect(heights(13, 42).map(n => driver.state().headers[n])).toEqual(
+      heights(13, 42).map(n => `0x${n}A`)
     )
     expect(reads.peak).toBeGreaterThan(1)
     await driver.abandon()
   })
 
-  it('links its first window down to finality a bounded batch at a time, handing over only usable heads', async () => {
+  it('walks a gap of exactly reorgDepth block by block', async () => {
+    const { chain, reads, driver } = await resolvedAtTwelve()
+    chain.height = 12 + 16
+    await until(() => driver.state().head?.number === 28, 'a gap of exactly the window')
+    expect(readSet(reads)).toEqual(heights(13, 27))
+    expect(heights(13, 28).map(n => driver.state().headers[n])).toEqual(
+      heights(13, 28).map(n => `0x${n}A`)
+    )
+    expect(driver.state().lifecycle.kind).toBe('running')
+    await driver.abandon()
+  })
+
+  it('ends the run on a head one block past its window without reading the gap, journaling why and leaving the ledger as it stands', async () => {
+    const entries: JournalEntry[] = []
+    const { chain, reads, store, driver } = await resolvedAtTwelve({
+      journal: journal(entry => {
+        entries.push(entry)
+        return Promise.resolve()
+      })
+    })
+    const ledger = store.text
+    chain.height = 12 + 17
+    await expect(driver.stopped).resolves.toStrictEqual({
+      type: 'report',
+      outcome: 'unsafe',
+      reason: 'the head jumped 17 blocks, past the 16-block reorg window: restart to resume',
+      open: { entries: [], nonces: [0] }
+    })
+    expect(driver.state().head?.number).toBe(12)
+    expect(readSet(reads)).toEqual([])
+    expect(store.text).toBe(ledger)
+    expect(
+      entries.flatMap(e => (e.kind === 'note' && e.effect === 'kernel.chain' ? [e.note] : []))
+    ).toStrictEqual([
+      {
+        pastWindow: {
+          tip: { number: 12, hash: '0x12A' },
+          head: { number: 29, hash: '0x29A' },
+          reorgDepth: 16
+        }
+      }
+    ])
+  })
+
+  it('links only a bounded window on the start after the run ended past its window, and resolves what it left open', async () => {
+    const { chain, store, driver } = await resolvedAtTwelve()
+    chain.height = 1_012
+    await driver.stopped
+    chain.finalized = 1_000
+    const reads = readsOf(chain)
+    const restarted = await start({
+      chain,
+      store,
+      enrollment: 'enrolled',
+      config: makeConfig({ maxDispatchLagMs: 5_000 })
+    })
+    await until(() => restarted.state().head?.number === 1_012, 'the fresh window')
+    await until(() => restarted.state().nonces[0] === undefined, 'the open record settled')
+    expect(restarted.state().lifecycle.kind).toBe('running')
+    expect(readSet(reads).filter(n => n > 12 && n < 997)).toEqual([])
+    await restarted.abandon()
+  })
+
+  it("ages a record left open by a crash from the restart's own head, not the window below it", async () => {
+    const { chain, store, driver } = await resolvedAtTwelve()
+    await driver.abandon()
+    chain.height = 24
+    chain.finalized = 9
+    const config = makeConfig({ maxDispatchLagMs: 5_000 })
+    expect(24 - 9).toBeGreaterThan(config.latchBoundBlocks)
+    const restarted = await start({ chain, store, enrollment: 'enrolled', config })
+    await until(() => restarted.state().nonces[0]?.resolution !== undefined, 'the receipt')
+    const restored = restarted.state().nonces[0]?.candidates.find(c => c.hash === '0xexec')
+    expect(restored?.unknownSince).toBe(24)
+    chain.finalized = 12
+    chain.height = 25
+    await until(() => restarted.state().nonces[0] === undefined, 'the open record settled')
+    expect(restarted.state().lifecycle.kind).toBe('running')
+    expect(restarted.alarms().filter(a => !a.startsWith('finality is held'))).toEqual([])
+    await restarted.abandon()
+  })
+
+  it('links its first window down to finality a bounded batch at a time, handing over its head and only usable headers', async () => {
     const chain = new FakeChain()
     chain.height = 500
     chain.finalized = 100
@@ -985,7 +1092,7 @@ describe('the kernel hosted on the engine', () => {
     await running(driver)
     expect(driver.state().finalized.number).toBe(100)
     const usable = 500 - Math.max(config.maxSimLagBlocks, config.maxEvidenceAgeBlocks)
-    expect(Math.min(...Object.keys(driver.state().headers).map(Number))).toBe(usable)
+    expect(Object.keys(driver.state().headers).map(Number)).toEqual(heights(usable, 500))
     expect(reads.peak).toBeGreaterThan(1)
     expect(reads.peak).toBeLessThanOrEqual(32)
     expect(new Set(reads.numbers).size).toBe(400)
@@ -1004,8 +1111,8 @@ describe('the kernel hosted on the engine', () => {
     await until(() => driver.state().nonces[0]?.resolution !== undefined, 'the receipt')
     chain.forkAt = 10
     chain.branch = 'B'
-    chain.height = 80
-    await until(() => driver.state().head?.hash === '0x80B', 'the new branch')
+    chain.height = 75
+    await until(() => driver.state().head?.hash === '0x75B', 'the new branch')
     expect(driver.alarms().filter(a => !a.startsWith('finality is held'))).toEqual([])
     expect(driver.state().headers[11]).toBe('0x11B')
     expect(driver.state().nonces[0]?.resolution).toBeUndefined()
@@ -1103,7 +1210,7 @@ describe('the kernel hosted on the engine', () => {
     await driver.abandon()
   })
 
-  /** Sends one liquidation from head 10, then moves the head to 42, past a 16-block window. */
+  /** Sends one liquidation from head 10, then walks the head to 42, past a 16-block window. */
   const pastTheWindow = async (chain: FakeChain) => {
     chain.height = 10
     const driver = await start({
@@ -1113,6 +1220,8 @@ describe('the kernel hosted on the engine', () => {
     await running(driver)
     driver.send({ type: 'Submit', plan: liquidationPlan('liq') })
     await until(() => driver.state().nonces[0] !== undefined, 'the broadcast')
+    chain.height = 26
+    await until(() => driver.state().head?.hash === '0x26A', 'a head one window on')
     chain.height = 42
     await until(() => driver.state().head?.hash === '0x42A', 'the head past the window')
     return driver

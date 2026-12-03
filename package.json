@@ -83,6 +83,7 @@
   },
   "overrides": {
     "@slack/socket-mode>ws": "8.23.0",
+    "execa>cross-spawn": "7.1.2",
     "solc>tmp": "0.2.7",
     "viem>ws": "8.23.0"
   },

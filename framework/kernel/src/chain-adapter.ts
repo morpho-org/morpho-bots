@@ -1,5 +1,8 @@
+import type { Data } from '@repo/engine'
+
 import { required } from '@repo/engine'
 
+import type { ReportCommand } from './executor'
 import type { KernelHostOptions } from './host'
 import type { Hash, Id, KernelEvent, KernelState, Log } from './types'
 
@@ -71,7 +74,15 @@ export type KernelChain = {
 }
 
 /** How the adapter reaches the kernel: it writes chain events and reads the kernel's current state. */
-type ChainPort = { signal: AbortSignal; write(event: KernelEvent): void; state(): KernelState }
+type ChainPort = {
+  signal: AbortSignal
+  write(event: KernelEvent): void
+  state(): KernelState
+  /** Journals what the adapter decided, so an operator can explain it from the journal alone. */
+  note(note: Data): void
+  /** Ends the run as a crash would, leaving the ledger as it stands for the next start. */
+  stop(report: ReportCommand): void
+}
 
 type ChainAdapterOptions = Pick<
   KernelHostOptions,
@@ -259,10 +270,36 @@ export const createChainAdapter = (options: ChainAdapterOptions) => {
     unserved = true
   }
 
+  /** Only a walk of every block would link `head` to the kernel's evidence, so a restart relinks. */
+  const endRun = (from: Block, head: Block) => {
+    const through = required(port, 'port')
+    const held = through.state()
+    const gap = head.number - from.number
+    through.note({
+      pastWindow: {
+        tip: { number: from.number, hash: from.hash },
+        head: { number: head.number, hash: head.hash },
+        reorgDepth: options.reorgDepth
+      }
+    })
+    through.stop({
+      type: 'report',
+      outcome: 'unsafe',
+      reason: `the head jumped ${gap} blocks, past the ${options.reorgDepth}-block reorg window: restart to resume`,
+      open: {
+        entries: Object.values(held.entries)
+          .filter(e => e.state !== 'retired')
+          .map(e => e.spec.id),
+        nonces: Object.values(held.nonces).map(r => r.nonce)
+      }
+    })
+  }
+
   /**
    * Delivers every block from the last one delivered to the chain's head, each linked to the one
    * before it, rolling back to the fork first. The first poll links the window above finality and
-   * delivers only the blocks a simulation or fact may still be read at.
+   * delivers only its head, vouching as headers for the blocks below it that a simulation or fact may
+   * still be read at, so a start ages nothing by blocks it never waited through.
    * A head behind the tip rolls back to it unless the tip still exists. A fork older than the
    * retained blocks drops all evidence, since nothing proves which of it survived.
    */
@@ -282,11 +319,15 @@ export const createChainAdapter = (options: ChainAdapterOptions) => {
       const window = await ancestry(head, oldest => oldest.number <= floor, { floor })
       const { maxSimLagBlocks, maxEvidenceAgeBlocks } = options.config
       const usable = head.number - Math.max(maxSimLagBlocks, maxEvidenceAgeBlocks)
-      for (const block of window ?? [head])
-        if (block.number < usable) retained.set(block.number, block)
-        else deliverHead(block, finalized)
+      const linked = window ?? [head]
+      for (const block of linked) retained.set(block.number, block)
+      deliverHead(head, finalized)
+      for (const block of linked.slice(0, -1))
+        if (block.number >= usable)
+          dispatch({ type: 'Header', number: block.number, hash: block.hash })
       return advanceAnchor(finalized)
     }
+    if (head.number - tip.number > options.reorgDepth) return endRun(tip, head)
     if (head.number < tip.number) {
       const height = tip.number
       const ours = await timed(() => chain.block(height)).catch(() => undefined)

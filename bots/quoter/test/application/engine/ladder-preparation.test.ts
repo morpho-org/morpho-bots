@@ -330,6 +330,23 @@ describe('prepareLadder', () => {
     ).toThrow(expect.objectContaining({ operation: 'negative-spread' }))
   })
 
+  test('refuses a two-sided ladder whose rate window holds only one tick', () => {
+    const oneTick = validateLadderConfig({
+      ...config,
+      spreadBps: 8n,
+      minimumRateBps: 590n,
+      maximumRateBps: 600n
+    })
+    const desired = {
+      ...quote,
+      lower: [{ index: 0, rateBps: 591n, assets: 400n }],
+      higher: [{ index: 0, rateBps: 599n, assets: 400n }]
+    }
+    expect(() => prepare(reading(), { desired }, { config: oneTick })).toThrow(
+      expect.objectContaining({ operation: 'negative-spread' })
+    )
+  })
+
   test('withdraws only the sides the quote holds once the window is empty at the read block', () => {
     expect(
       prepare(reading({ timestamp: maturity - 5n }), { desired: { ...quote, higher: [] } })

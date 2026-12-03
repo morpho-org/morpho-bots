@@ -66,10 +66,14 @@ describe('a world read', () => {
     expect(asked).toMatchObject([{ caller: EXECUTOR }, { caller: EXECUTOR }])
     expect(write).toMatchObject({
       coverage: 'complete',
-      basis: { block: 7, blockHash: '0x7' },
-      entries: { [keyOf(open)]: { borrower: open.borrower, block: 7 } }
+      basis: { block: 7, blockHash: '0x7', blockTimestamp: 14n },
+      entries: { [keyOf(open)]: { borrower: open.borrower } }
     })
     expect(Object.keys('entries' in write ? write.entries : {})).toStrictEqual([keyOf(open)])
+    expect(Object.values('entries' in write ? write.entries : {})[0]).not.toHaveProperty('block')
+    expect(Object.values('entries' in write ? write.entries : {})[0]?.out).not.toHaveProperty(
+      'blockTimestamp'
+    )
   })
 
   it('vouches for no absence while no markets source is fresh, so its scope is unknown', async () => {
@@ -142,6 +146,25 @@ describe('a world read', () => {
       })
     )
     expect(pinned).toStrictEqual(HEAD)
+    expect(write).toStrictEqual({ coverage: 'failed', reason: 'lens' })
+  })
+
+  it('fails without naming any position when the lens answers at two block timestamps', async () => {
+    const { write } = await readWorld(
+      HEAD,
+      listing([0]),
+      deps({
+        readLens: async pairs =>
+          new Map(
+            (await deps().readLens(pairs, HEAD))
+              .entries()
+              .map(([key, out]) => [
+                key,
+                key === keyOf(open) ? { ...out, blockTimestamp: 15n } : out
+              ])
+          )
+      })
+    )
     expect(write).toStrictEqual({ coverage: 'failed', reason: 'lens' })
   })
 

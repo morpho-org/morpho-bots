@@ -275,6 +275,14 @@ minutes, so it runs on `FINALITY_4663=50`, about 5 seconds. If finality falls be
 while running, the kernel holds it where it was and raises one `kernel.alarm`; nothing settles until
 finality is back inside.
 
+**The head jumped past the reorg window.** After an RPC outage longer than the window (10
+minutes on Base and Robinhood, about 25 minutes on mainnet), the kernel walks none of the gap. It
+logs `kernel.stopped` at error with `outcome: unsafe` and the reason `the head jumped N blocks, past
+the R-block reorg window: restart to resume`, and exits 1. Kubernetes restarts it, the new start
+links only the current window, and the records it left open resolve from the chain: no operator
+step. A crash loop on this reason means the RPC is still lagging or flapping: check its head
+against a second provider and the pod's `kernel.error` lines.
+
 **Losing the ledger.** The ledger is the kernel's record of the transactions it signed and has not
 seen settle. If the claim is lost or replaced, the next `enrolled` start refuses, because it finds
 no ledger, and the bot stays down. That is deliberate: a blank kernel cannot account for a

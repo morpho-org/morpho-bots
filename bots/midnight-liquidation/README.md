@@ -329,7 +329,8 @@ bunx vitest run --project midnight-liquidation
   a WETH-collateral position sold through Uniswap V3 and once for a loan-as-collateral position with
   an empty swap plan. Each run asserts the liquidation lands, the ledger records every nonce the chain
   holds, a clean stop finalizes the journal, the EOA gains USDC, and the Executor ends holding zero
-  of both tokens. Use anvil 1.5: 1.8.1 rejects the seed's `take` with `NotActivated`.
+  of both tokens. Use anvil v1.10.1, the version CI runs. Anvil v1.8.1 rejected the seed's `take`
+  with `NotActivated`.
 
 ## Seeding liquidatable positions
 
@@ -542,6 +543,13 @@ To start an account on the kernel:
 - **Finality stall.** Finality must lag the head by less than the kernel's reorg window: 3,000 blocks
   on Base and 128 on mainnet. A restart during an L1 finality stall of about 26 minutes or more is
   refused; wait for finality to resume before restarting mainnet.
+- **Head past the reorg window.** After an RPC outage longer than the window (10 minutes on
+  Base, about 25 minutes on mainnet), the kernel walks none of the gap. It logs `kernel.stopped` at
+  error with `outcome: unsafe` and the reason `the head jumped N blocks, past the R-block reorg
+  window: restart to resume`, and exits 1. Kubernetes restarts it, the new start links only the
+  current window, and the records it left open resolve from the chain: no operator step. A crash
+  loop on this reason means the RPC is still lagging or flapping: check its head against a second
+  provider and the pod's `kernel.error` lines.
 - **Seeding.** Seed positions only with lender and borrower keys distinct from the liquidation key.
   A send from the kernel's key outside the kernel moves the nonce past its ledger: the kernel
   recovers while running, or refuses at startup.

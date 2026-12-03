@@ -7,7 +7,7 @@ import { rpcFailureCode } from '@repo/kit'
 import { lensKey, tryCatch } from '@repo/utils'
 
 import type { BorrowerCandidate } from './discovery/borrowers'
-import type { PositionReading } from './liquidation'
+import type { PositionRead } from './liquidation'
 import type { LensInput, LensOut } from './state/lens.sol'
 
 import {
@@ -36,7 +36,7 @@ export type Whitelist = Readonly<{
 }>
 
 /** One world read: what it writes, and how many pairs discovery handed the lens. */
-type WorldRead = Readonly<{ write: KeyedWrite<PositionReading>; pairs: number }>
+type WorldRead = Readonly<{ write: KeyedWrite<PositionRead>; pairs: number }>
 
 const DISCOVERY_CODES = [
   [CandidatesApiRefusedError, 'api_refused'],
@@ -103,18 +103,33 @@ export const readWorld = async (
     return failed('lens')
   }
   logger.info('lens.read', { pairs: pairs.length, returned: lens.data.size })
-  const entries: Record<string, PositionReading> = {}
+  const entries: Record<string, PositionRead> = {}
   const absent: string[] = []
   const unread: string[] = []
+  const timestamps = new Set<bigint>()
   for (const pair of pairs) {
     const key = lensKey(pair.id, pair.borrower)
     const out = lens.data.get(key)
-    if (!out?.valid) unread.push(key)
-    else if (isLiquidatable(out))
-      entries[key] = { marketId: pair.id, borrower: pair.borrower, out, block: at.number }
+    if (!out?.valid) {
+      unread.push(key)
+      continue
+    }
+    const { blockTimestamp, ...rest } = out
+    timestamps.add(blockTimestamp)
+    if (isLiquidatable(out))
+      entries[key] = { marketId: pair.id, borrower: pair.borrower, out: rest }
     else absent.push(key)
   }
-  const basis = { block: at.number, blockHash: at.hash }
+  if (timestamps.size > 1) {
+    logger.warn('tick.error', { code: 'lens_timestamps_differ' })
+    return failed('lens')
+  }
+  const [blockTimestamp] = timestamps
+  const basis = {
+    block: at.number,
+    blockHash: at.hash,
+    ...(blockTimestamp !== undefined && { blockTimestamp })
+  }
   const empty = Object.keys(entries).length === 0
   return {
     pairs: pairs.length,

@@ -314,6 +314,10 @@ broadcasts outside it.
   and the kernel withdraws them once three monitor intervals and receipt timeouts pass unaffirmed.
 - **Restart.** A writer withdraws the offers its kernel adopted from the ledger before quoting,
   because it holds no quote for them, then publishes afresh.
+- **Outage.** An RPC outage longer than the reorg window (10 minutes on Base, about 25 minutes on
+  mainnet) ends the run without withdrawing anything: `kernel.stopped` ships at error with
+  `outcome: unsafe`, the bot exits 1, and Kubernetes restarts it. An offer that is still fillable
+  stays exposed until a withdrawal lands, which the next start attempts before it quotes.
 - **Foreign transactions.** A pending or mined signer transaction the ledger never recorded refuses
   the start: the kernel acts on nothing, the book included, until an operator resolves it.
 
@@ -1074,6 +1078,13 @@ tick can clear it and the rung publishes at the bound, crossed, rather than outs
 rates. Publication refuses only a ladder that would cross an offer the maker itself owns, since that
 is a self-trade; crossing a third party is a pricing concern, never a reason to fail the cycle. Own
 bootstrap buys keep their own clearance and their deliberate tie at the bound.
+
+Each rung's rate is rounded down to a tick on its own, and the rate each tick encodes moves with
+time to maturity, so a spread narrower than one tick at the quoted rate would, from time to time,
+put the inner buy and the inner sell on one tick. Every buy therefore sits at least one tick spacing
+below the lowest sell the same publication places in its market, which only raises its rate. Sells
+leave the `maximumRateBps` tick to buys, so the two sides fit a tick apart in any range that holds
+two ticks; a two-sided publication in a one-tick range is still refused as a self-trade.
 
 The clearance itself is exact and lives in tick space, so it never appears as a rate, and rate-space
 quote drift stays governed by `movementToleranceBps` alone. Every cycle additionally reports, per

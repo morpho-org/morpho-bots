@@ -233,6 +233,10 @@ broadcasts outside it.
   and the kernel withdraws them once three monitor intervals and receipt timeouts pass unaffirmed.
 - **Restart.** A writer withdraws the offers its kernel adopted from the ledger before quoting,
   because it holds no quote for them, then publishes afresh.
+- **Outage.** An RPC outage longer than the reorg window (10 minutes on Base, about 25 minutes on
+  mainnet) ends the run without withdrawing anything: `kernel.stopped` ships at error with
+  `outcome: unsafe`, the bot exits 1, and Kubernetes restarts it. An offer that is still fillable
+  stays exposed until a withdrawal lands, which the next start attempts before it quotes.
 - **Foreign transactions.** A pending or mined signer transaction the ledger never recorded refuses
   the start: the kernel acts on nothing, the book included, until an operator resolves it.
 

@@ -120,22 +120,21 @@ describe('the blue liquidator on the engine', () => {
     expect(bot.events('tick.end').length).toBeLessThan(10)
   })
 
-  it('follows a poll gap of a thousand blocks without a world read per block', async () => {
+  it('ends the run on a poll gap of a thousand blocks, and the restart reads the world without one read per block', async () => {
     const chain = new FakeChain()
     const bot = await started({ chain })
-    bot.world.readDelayMs = 20
-    const settled = bot.stopped.then(
-      () => 'stopped',
-      () => 'failed'
-    )
     chain.height += 1_000
-    await until(() => bot.state().head?.number === chain.height, 'the head past the gap')
-    await until(() => bot.events('tick.end').length > 0, 'a world read')
-    expect(
-      await Promise.race([settled, new Promise(resolve => setTimeout(resolve, 100, 'live'))])
-    ).toBe('live')
-    expect(bot.state().lifecycle.kind).toBe('running')
-    expect(bot.events('tick.end').length).toBeLessThan(10)
+    await expect(bot.stopped).resolves.toMatchObject({
+      type: 'report',
+      outcome: 'unsafe',
+      reason: expect.stringMatching(/^the head jumped 1000 blocks/)
+    })
+    const restarted = await started({ chain, store: bot.store, enrollment: 'enrolled' })
+    restarted.world.readDelayMs = 20
+    await until(() => restarted.state().head?.number === chain.height, 'the head past the gap')
+    await until(() => restarted.events('tick.end').length > 0, 'a world read')
+    expect(restarted.state().lifecycle.kind).toBe('running')
+    expect(restarted.events('tick.end').length).toBeLessThan(10)
   })
 
   it('acts on new and independent positions at once, and holds each guard at its boundary', async () => {

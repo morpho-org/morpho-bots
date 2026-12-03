@@ -423,6 +423,49 @@ describe('buildLadderTree', () => {
     ])
   })
 
+  describe('with a spread narrower than one tick at the quoted rate', () => {
+    const build = (maximumRateBps: bigint) =>
+      buildLadderTree({
+        quote: {
+          ...quote('shared-rung'),
+          lower: [{ index: 0, rateBps: 495n, assets: 10n }],
+          higher: [{ index: 0, rateBps: 500n, assets: 30n }]
+        },
+        market: { ...market, tickSpacing: 4 },
+        maker,
+        ratifier,
+        now,
+        minimumRateBps: 1n,
+        maximumRateBps
+      })
+
+    test('keeps every buy one tick spacing below the lowest sell', () => {
+      const result = build(10_000n)
+
+      expect(result.bookOffers.map(offer => [offer.buy, offer.tick])).toEqual([
+        [false, 3_976n],
+        [true, 3_972n]
+      ])
+      expect(result.bookClearedRungs).toEqual({ lower: 0, higher: 0 })
+      expect(() =>
+        assertLadderProspectiveSpread({
+          marketId,
+          maker,
+          replacedGroupIds: new Set(),
+          book: [],
+          prospective: result.bookOffers
+        })
+      ).not.toThrow()
+    })
+
+    test('moves the sell off the maximum-rate tick when the buy cannot move', () => {
+      expect(build(500n).bookOffers.map(offer => [offer.buy, offer.tick])).toEqual([
+        [false, 3_980n],
+        [true, 3_976n]
+      ])
+    })
+  })
+
   test('counts only the rungs the opposing book repriced', () => {
     const counts = (parameters: Partial<Parameters<typeof buildLadderTree>[0]>) =>
       buildLadderTree({

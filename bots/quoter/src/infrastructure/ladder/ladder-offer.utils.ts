@@ -70,8 +70,11 @@ const sellTickFloor = (
   return window.highestTick === undefined ? cleared : bigintMin(cleared, window.highestTick)
 }
 
-const buyTickCeiling = (parameters: BuildLadderTreeParameters, window: TickWindow) => {
-  const lowestSellTick = parameters.opposingBookTicks?.lowestSellTick
+const buyTickCeiling = (
+  lowestSellTick: bigint | undefined,
+  parameters: BuildLadderTreeParameters,
+  window: TickWindow
+) => {
   if (lowestSellTick === undefined) return undefined
   const cleared =
     lowestSellTick <= LOWEST_TICK
@@ -83,27 +86,38 @@ const buyTickCeiling = (parameters: BuildLadderTreeParameters, window: TickWindo
 /**
  * Resolves the tick bound for one side, alongside the bound the same side would have without the
  * opposing book.
- * @remarks The pair exists so the guardrail count reports rungs the book actually moved. A rung the
- * own bootstrap buy would have moved just as far is not attributed to the book, which keeps
+ * @remarks Sells always clear the lowest tick a buy can take, so buys can always fit one spacing
+ * below them. The pair exists so the guardrail count reports rungs the book actually moved: a rung
+ * the maker's own offers would have moved just as far is not attributed to the book, which keeps
  * `guardrail.book-cleared` and `guardrail.cross-book-cleared` from both claiming it.
  */
 const sideTickBounds = (
   side: 'lower' | 'higher',
   parameters: BuildLadderTreeParameters,
-  window: TickWindow
+  { window, lowestOwnSellTick }: SideTickDerivation
 ) => {
-  if (side === 'higher')
-    return { bound: buyTickCeiling(parameters, window), withoutBook: undefined }
+  if (side === 'higher') {
+    const book = buyTickCeiling(parameters.opposingBookTicks?.lowestSellTick, parameters, window)
+    const own = buyTickCeiling(lowestOwnSellTick, parameters, window)
+    const bound = book === undefined || own === undefined ? (book ?? own) : bigintMin(book, own)
+    return { bound, withoutBook: own }
+  }
   const book = sellTickFloor(parameters.opposingBookTicks?.highestBuyTick, parameters, window)
-  const bootstrap = sellTickFloor(parameters.ownBootstrapBuyTickCeiling, parameters, window)
-  const bound =
-    book === undefined || bootstrap === undefined ? (book ?? bootstrap) : bigintMax(book, bootstrap)
-  return { bound, withoutBook: bootstrap }
+  const lowestBuyTick = window.lowestTick ?? LOWEST_TICK
+  const ownBuyTick = bigintMax(
+    parameters.ownBootstrapBuyTickCeiling ?? lowestBuyTick,
+    lowestBuyTick
+  )
+  const own = sellTickFloor(ownBuyTick, parameters, window)
+  const bound = book === undefined || own === undefined ? (book ?? own) : bigintMax(book, own)
+  return { bound, withoutBook: own }
 }
 
 type SideTickDerivation = {
   window: TickWindow
   range: Parameters<typeof admissibleRateTick>[1]
+  /** Lowest sell tick the same publication places in the market, which buys clear within the window. */
+  lowestOwnSellTick?: bigint
 }
 
 const mergedSideTicks = (
@@ -114,7 +128,7 @@ const mergedSideTicks = (
   const { window, range } = derivation
   const rungs = parameters.quote[side]
   const caps = offerCapsByRung(parameters.quote)[side]
-  const { bound, withoutBook } = sideTickBounds(side, parameters, window)
+  const { bound, withoutBook } = sideTickBounds(side, parameters, derivation)
   const saturate = side === 'lower' ? bigintMax : bigintMin
   let clearedByBook = 0
   const merged = new Map<bigint, MergedTickRungs>()
@@ -270,19 +284,23 @@ export const snapshotRateWindow = (
  * One side's ticks as {@link buildLadderTree} resolves them, rungs that land on one tick merged.
  * @param side - The side.
  * @param parameters - As for {@link buildLadderTree}.
+ * @param lowestOwnSellTick - Lowest sell tick the same publication places in the market; buys
+ * quote at least one tick spacing below it unless the rate window holds no such tick, as
+ * {@link buildLadderTree} keeps them below its sells.
  * @returns Each tick with its rungs and cap, or nothing when the side's window is empty at
  * `now`, which withdraws it.
  * @throws `LadderAdapterError` `market-matured`, and `rate-out-of-range` for a rung outside the range.
  */
 export const ladderSideTicks = (
   side: 'lower' | 'higher',
-  parameters: BuildLadderTreeParameters
+  parameters: BuildLadderTreeParameters,
+  lowestOwnSellTick?: bigint
 ) => {
   const { timeToMaturity, range } = ladderTickRanges(parameters)
   if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured')
   const window = rateTickWindow(range)
   if (isEmptyTickWindow(window)) return undefined
-  return mergedSideTicks(side, parameters, { window, range }).entries
+  return mergedSideTicks(side, parameters, { window, range, lowestOwnSellTick }).entries
 }
 
 /**
@@ -328,10 +346,13 @@ export const buildPublishableLadderTree = (
  * lend buys; sells are reduce-only unless the quote is `debtCapable`, whose borrowing sells expire
  * at {@link borrowingCutoff} while every other offer expires at maturity. Each rung is encoded by
  * {@link admissibleRateTick}, so tick rounding never carries a published APR past a bound, and sells quote strictly above `ownBootstrapBuyTickCeiling`
- * (capped at the minimum-rate tick, where an exact own-offer tie remains possible). Rungs crossing
+ * and the maximum-rate tick (capped at the minimum-rate tick, where an exact own-offer tie remains
+ * possible). Rungs crossing
  * `opposingBookTicks` reprice to the nearest tick just clear of it, saturating at the same hard
  * bound: a book that crosses the whole configured range is left to the publication spread guard
- * rather than silently repriced outside the operator's rates. Same-side rungs
+ * rather than silently repriced outside the operator's rates. Every buy also quotes at least one
+ * tick spacing below the lowest sell of the same quote, so a spread narrower than one tick at the
+ * quoted rate cannot round both sides onto one tick unless the range holds only one. Same-side rungs
  * resolving to one tick merge into a single offer whose cap covers every merged rung, so a group
  * may own several rungs even in `shared-rung` mode. Each offer uses the fresh block timestamp as
  * its start so a later publication cannot reuse a previously consumed content-addressed group. This
@@ -343,7 +364,12 @@ export const buildLadderTree = (parameters: BuildLadderTreeParameters): Prepared
   const window = rateTickWindow(range)
   if (isEmptyTickWindow(window)) throw new LadderAdapterError('rate-window-empty')
   const lowerTicks = mergedSideTicks('lower', parameters, { window, range })
-  const higherTicks = mergedSideTicks('higher', parameters, { window, range })
+  const sellTicks = lowerTicks.entries.map(entry => entry.tick)
+  const higherTicks = mergedSideTicks('higher', parameters, {
+    window,
+    range,
+    lowestOwnSellTick: sellTicks.length === 0 ? undefined : sellTicks.reduce(bigintMin)
+  })
   const lower = ladderSideOffers('lower', lowerTicks.entries, parameters)
   const higher = ladderSideOffers('higher', higherTicks.entries, parameters)
   const tagged = [

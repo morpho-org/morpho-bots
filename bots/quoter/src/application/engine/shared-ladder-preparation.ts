@@ -108,7 +108,8 @@ const tickByRung = (entries: TickEntries) =>
 /**
  * Prepares the tree that replaces a shared desk's changed components, from one reading of every
  * member at one head, as if their groups were already cancelled: each member's book keeps the
- * desk's retained components as opposing offers, so new buys clear retained sells and the reverse.
+ * desk's retained components as opposing offers, so new buys clear retained sells and the reverse,
+ * and new buys also sit a tick spacing below the new sells in their market.
  * Shared buys keep only rungs every posting member signs at a tick distinct from its last kept
  * rung, each one group across the members at one cap; each member's sells are reduce-only, one
  * group per offer.
@@ -204,9 +205,19 @@ export const prepareSharedLadder = (parameters: {
   }
   const buys = (request.components[BUYS_COMPONENT] ?? []).filter(quote => quote.higher.length > 0)
   if (buys.length > 0) {
+    const lowestSellTick = (marketId: Hex) => {
+      const ticks = published
+        .filter(group => group.side === 'lower')
+        .flatMap(group => group.offers)
+        .filter(offer => offer.marketId === marketId)
+        .map(offer => offer.tick)
+      return ticks.length === 0
+        ? undefined
+        : ticks.reduce((lowest, tick) => (tick < lowest ? tick : lowest))
+    }
     const priced = buys.map(quote => {
       const parameters = treeParameters(quote)
-      const ticks = ladderSideTicks('higher', parameters)
+      const ticks = ladderSideTicks('higher', parameters, lowestSellTick(quote.marketId))
       if (ticks === undefined) withdraw(quote.marketId, 'higher')
       return { quote, parameters, ticks: ticks === undefined ? undefined : tickByRung(ticks) }
     })
