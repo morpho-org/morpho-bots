@@ -64,27 +64,31 @@ around it. See [`docs/framework/AUTHORING.md`](../../../docs/framework/AUTHORING
   returns the groups to keep live, the quote it desires, and at most one act.
 - **Preparation** is a need: only while a market would publish, the complete book is read, a
   `book-crossed` crossing is rechecked, the unsigned tree is built and API-validated, and the
-  prospective spread is asserted, all before anything is cancelled.
+  prospective spread is asserted, all before a replacement cancels anything.
 - **Acts** are a cancellation, or a replacement that cancels the market's live groups and then
   signs or ratifies and publishes the prepared tree, in one kernel plan. The kernel holds the
   publication after the cancellation lands until a decision read after it still desires the same
   quote, which is what re-admission did.
-- **The controller** sends one act at a time across both strategies, only from readings at the
-  current epoch, re-affirms only what fresh decisions keep, and withdraws a market whose decision
-  failed or went stale. Its bookkeeping retries a failed act after the fastest market cadence and
-  halts after five consecutive failed acts of one market; the reporter also applies the per-market
-  failure budget of five charged poll intervals to the markets' reports, charging a market at most
-  once per interval, halting before that step sends anything.
+- **The controller** sends one replacement or redemption at a time across both strategies, only from
+  readings at the current epoch, re-affirms only what fresh decisions keep, and withdraws a market
+  whose decision failed or went stale. Its bookkeeping retries a failed act after the fastest market
+  cadence, and the reporter applies the per-market failure budget of five charged poll intervals to
+  the markets' reports, charging a market at most once per interval and charging a failed act until
+  a later report resolves it, halting before that step sends anything.
+
+The acting layer's invariants are specified in
+[`src/infrastructure/engine/SPEC.md`](../src/infrastructure/engine/SPEC.md).
 
 A reference or decision failure halts the bot: the kernel withdraws every commitment it holds. A
-market-read failure withdraws that market alone. Each decision carries its market's report as data;
-on every markets poll, each market not in flight reports once, from the outcome of an act that ended
-since its last report or else from its current decision, and that report becomes `cycle.completed`
-and the guardrail and observation records. A decision is never `applied`: an act it wants is
-`queued` until the kernel settles it. An act its market superseded, with a newer admitted act or a
-later quoting act that settled without failing, and that ends abandoned or compensated, reports
-`observed` with `action: "superseded"` and is never counted: the newer act's outcome is the
-market's. One whose compensation failed counts as failed.
+market-read failure withdraws that market alone, except on a shared desk, where it also withdraws
+the desk's shared buys and whatever its running operation publishes. Each decision carries its
+market's report as data; on every markets poll, each market not in flight reports once, from the
+outcome of an act that ended since its last report or else from its current decision, and that
+report becomes `cycle.completed` and the guardrail and observation records. A decision is never
+`applied`: an act it wants is `queued` until the kernel settles it. An act its market superseded,
+with a newer admitted act or a later quoting act that settled without failing, and that ends
+abandoned or compensated, reports `observed` with `action: "superseded"` and is never counted: the
+newer act's outcome is the market's. One whose compensation failed counts as failed.
 
 ### Explicit invalidation
 

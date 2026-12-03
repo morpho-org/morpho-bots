@@ -19,7 +19,7 @@ import type {
 import type { Unwrapper, UnwrapResolution } from './unwrappers/resolve'
 import type { VenueCostEstimate, VenuePair } from './venue-selector'
 
-import { BPS } from './constants'
+import { BPS, VENUE_MAX_SLIPPAGE_BPS } from './constants'
 import { routeCostBps } from './cost-bps.utils'
 import { QuoteError } from './errors'
 import { probeFailureCode, quoteFailureReason } from './failure.utils'
@@ -28,6 +28,7 @@ import { curveIsTrusted, MAX_COST_LEVEL_AGE_MS } from './venue-selector'
 import { priceLifi, quoteLifi } from './venues/lifi'
 import { priceLiquidSwap, quoteLiquidSwap } from './venues/liquidswap'
 import { priceOneInch, quoteOneInch } from './venues/oneinch'
+import { priceRialto, quoteRialto } from './venues/rialto'
 import { quoteUniswapV3 } from './venues/uniswap-v3'
 import { priceZerox, quoteZerox } from './venues/zerox'
 
@@ -50,6 +51,8 @@ export async function quoteByVenue(
       return quoteLifi(client, entry, params)
     case 'liquidswap':
       return quoteLiquidSwap(client, entry, params)
+    case 'rialto':
+      return quoteRialto(client, entry, params)
     default:
       return assertNever(entry)
   }
@@ -71,6 +74,8 @@ export async function priceByVenue(
       return priceLifi(client, { baseUrl: baseUrls.lifi }, params)
     case 'liquidswap':
       return priceLiquidSwap(client, { baseUrl: baseUrls.liquidswap }, params)
+    case 'rialto':
+      return priceRialto(client, { baseUrl: baseUrls.rialto }, params)
     case 'uniswap-v3':
       throw new QuoteError('api_error', 'uniswap-v3 does not support indicative probing')
     default:
@@ -139,8 +144,6 @@ export type QuoteRequest = {
    *
    */
   minAcceptableAmountOut: bigint
-  /** `collateralToken` decimals — required only for decimal-denominated venues (LiquidSwap). */
-  tokenInDecimals?: number
   /** The position's correlation id — threaded into log events only, never parsed. */
   id?: string
   /**
@@ -312,8 +315,11 @@ async function firmQuoteVenue(args: {
   tokenIn: Address
   amountIn: bigint
   steps: SwapStep[]
+  decimalsOf: (token: Address) => Promise<number>
   request: QuoteRequest
   maxRouteImpactBps: number
+  /** The venue's slippage cap. Clamping to it only raises the encoded floor, never below break-even. */
+  maxSlippageBps?: number
   /**
    * Predicted venue output for the first pass's min-out denominator (see {@link predictedVenueOut}).
    * Absent falls back to the oracle reference, which a real route always undershoots — so the second
@@ -322,7 +328,7 @@ async function firmQuoteVenue(args: {
   predictedAmountOut?: bigint
 }): Promise<FirmQuoteOutcome> {
   const { httpClient, chainId, executor, venueEntry } = args
-  const { tokenIn, amountIn, steps, request, maxRouteImpactBps } = args
+  const { tokenIn, amountIn, steps, decimalsOf, request, maxRouteImpactBps } = args
   const { loanToken, referenceAmountOut, minAcceptableAmountOut } = request
 
   // Slippage cannot express a floor above its denominator, which rounding can cause at
@@ -338,19 +344,21 @@ async function firmQuoteVenue(args: {
     // before the callback. After unwraps it is the chain's worst-case output — a fixed-amount
     // venue can only leave skimmable surplus, never revert on shortfall.
     amountIn,
-    slippageBps: slippageForFloor(askableFloor, denominator),
+    slippageBps: Math.min(
+      slippageForFloor(askableFloor, denominator),
+      args.maxSlippageBps ?? Number(BPS)
+    ),
     minAcceptableAmountOut,
     executor,
     referenceAmountOut,
-    // The request's decimals describe the RAW collateral; after an unwrap they would mislabel
-    // the underlying, so they are only forwarded on the direct (no-unwrap) path.
-    tokenInDecimals: steps.length === 0 ? request.tokenInDecimals : undefined
+    tokenInDecimals: () => decimalsOf(tokenIn)
   })
 
   const quote = async (params: QuoteParameters) =>
     tryCatch((async () => quoteByVenue(httpClient, venueEntry(), params))())
 
-  const first = await quote(paramsFor(args.predictedAmountOut ?? referenceAmountOut))
+  const firstParams = paramsFor(args.predictedAmountOut ?? referenceAmountOut)
+  const first = await quote(firstParams)
   if (first.error || !first.data)
     return { kind: 'quote_failed', reason: quoteFailureReason(first.error) }
 
@@ -358,11 +366,18 @@ async function firmQuoteVenue(args: {
   // in either direction; re-derive against actual output. Uniswap applies slippage to the
   // reference itself and doesn't need that pass.
   let swap = first.data
-  if (needsSecondPass(swap, minAcceptableAmountOut)) {
+  const usable = clearsFloor(swap, minAcceptableAmountOut)
+  const retry = paramsFor(swap.expectedAmountOut)
+  // A usable quote whose passes the venue's cap clamped alike would only resend the first request,
+  // which cannot lower its floor.
+  const futileRetry =
+    usable &&
+    firstParams.slippageBps === args.maxSlippageBps &&
+    retry.slippageBps === args.maxSlippageBps
+  if (needsSecondPass(swap, minAcceptableAmountOut) && !futileRetry) {
     // Keep a usable first quote if the second fails or misses the floor. With no usable fallback,
     // a failed second request is a transport error, not a floor miss that can stop venue fallback.
-    const usable = clearsFloor(swap, minAcceptableAmountOut)
-    const second = await quote(paramsFor(swap.expectedAmountOut))
+    const second = await quote(retry)
     if (second.data && (!usable || clearsFloor(second.data, minAcceptableAmountOut))) {
       swap = second.data
     } else if (!usable) {
@@ -578,6 +593,11 @@ export function composeMultiVenueQuoting(deps: {
     amountIn: bigint,
     referenceAmountOut?: bigint
   ) => readonly VenueCostEstimate[]
+  /**
+   * Decimals of the post-unwrap token, which is what a venue sells. Read only when a
+   * decimal-denominated venue quotes. Satisfied by `VenueSelector.decimalsOf`.
+   */
+  decimalsOf: (token: Address) => Promise<number>
   logger: QuoteLogger
 }): { quoteFor: (request: QuoteRequest) => Promise<QuoteOutcome> } {
   const {
@@ -591,6 +611,7 @@ export function composeMultiVenueQuoting(deps: {
     swapFreeWithoutVenues = false,
     refresh,
     select,
+    decimalsOf,
     logger
   } = deps
 
@@ -606,6 +627,8 @@ export function composeMultiVenueQuoting(deps: {
         return { venue: 'lifi', baseUrl: baseUrls.lifi }
       case 'liquidswap':
         return { venue: 'liquidswap', baseUrl: baseUrls.liquidswap }
+      case 'rialto':
+        return { venue: 'rialto', baseUrl: baseUrls.rialto }
       case 'uniswap-v3':
         throw new QuoteError('api_error', 'uniswap-v3 is not a multi-venue candidate')
       default:
@@ -699,8 +722,10 @@ export function composeMultiVenueQuoting(deps: {
           tokenIn: resolution.token,
           amountIn: resolution.amountIn,
           steps: resolution.steps,
+          decimalsOf,
           request,
           maxRouteImpactBps,
+          maxSlippageBps: VENUE_MAX_SLIPPAGE_BPS[venue],
           predictedAmountOut: predictedVenueOut(estimates.get(venue), referenceAmountOut)
         })
         if (outcome.kind === 'quote_failed') {

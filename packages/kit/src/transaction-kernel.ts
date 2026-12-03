@@ -3,7 +3,7 @@ import type { Address, Chain, Client, Hex, LocalAccount } from 'viem'
 
 import { createLedgerStore } from '@repo/kernel'
 import { join } from 'node:path'
-import { BaseError, ContractFunctionRevertedError, ExecutionRevertedError } from 'viem'
+import { BaseError, ContractFunctionRevertedError, ExecutionRevertedError, getAddress } from 'viem'
 
 import type { Finality } from './kernel-chain'
 import type { KernelSettings } from './kernel-settings'
@@ -14,6 +14,7 @@ import {
   FeeLimitError,
   FinalityBeyondWindowError,
   NoCommitmentsError,
+  NoTypedSignerError,
   PolicyViolationError,
   PreparedTransactionError,
   SignerAccountError,
@@ -51,6 +52,24 @@ export const assertFinalityInWindow = (chain: Pick<Chain, 'id'>, finality: Final
     throw new FinalityBeyondWindowError(chain.id, finality.depth, window)
 }
 
+const ledgerPrefix = (chainId: number) => `kernel-${chainId}-`
+const LEDGER_SUFFIX = '.json'
+
+/** The file in a state directory that holds the kernel ledger of `account` on `chainId`. */
+export const kernelLedgerName = (chainId: number, account: Address) =>
+  `${ledgerPrefix(chainId)}${account.toLowerCase()}${LEDGER_SUFFIX}`
+
+/**
+ * The account whose ledger on `chainId` the file `name` holds, as {@link kernelLedgerName} names it.
+ * @returns `undefined` when `name` is no kernel ledger on `chainId`.
+ * @throws When `name` is named as a ledger on `chainId` but names no address.
+ */
+export const kernelLedgerAccount = (chainId: number, name: string) => {
+  const prefix = ledgerPrefix(chainId)
+  if (!name.startsWith(prefix) || !name.endsWith(LEDGER_SUFFIX)) return undefined
+  return getAddress(name.slice(prefix.length, -LEDGER_SUFFIX.length))
+}
+
 /** How old a simulation may be at the head, though never under 3 blocks on a slow chain. */
 const MAX_SIM_LAG_MS = 6_000
 const MIN_SIM_LAG_BLOCKS = 3
@@ -71,6 +90,7 @@ const kernelErrorCode = (error: unknown) => {
     if (error instanceof PreparedTransactionError) return 'prepared_transaction_invalid'
     if (error instanceof PolicyViolationError) return 'policy_violation'
     if (error instanceof SignWithdrawnError) return 'sign_withdrawn'
+    if (error instanceof NoTypedSignerError) return 'typed_sign_refused'
     if (error instanceof SignerAccountError) return 'signer_account'
     if (error instanceof BaseError && error.walk(isRevert)) return 'reverted'
   } catch {
@@ -133,7 +153,8 @@ export const transactionKernelConfig = (
 /**
  * The live kernel for a transaction-only bot's account: its ledger under the settings' state
  * directory, chain reads and effects over viem, and every transaction it signs also checked by the
- * signer's policy, which pins `targets` and `selector`.
+ * signer's policy, which pins `targets` and `selector`. It signs transactions only: its effects
+ * have no typed signer, so they refuse typed data, as they refuse to materialize or release.
  */
 export const transactionKernelSpec = (parameters: {
   settings: Omit<KernelSettings, 'journal'>
@@ -178,10 +199,7 @@ export const transactionKernelSpec = (parameters: {
       validator: parameters.validator
     }),
     store: createLedgerStore(
-      join(
-        settings.stateDirectory,
-        `kernel-${limits.chainId}-${account.address.toLowerCase()}.json`
-      )
+      join(settings.stateDirectory, kernelLedgerName(limits.chainId, account.address))
     ),
     chain: createKernelChain({
       client,

@@ -147,9 +147,13 @@ export const createExecutor = (options: ExecutorOptions) => {
           if (controller.signal.aborted) throw controller.signal.reason
           return work(controller.signal)
         })
+        .then(result => {
+          if (controller.signal.aborted) throw controller.signal.reason
+          return outcome.done(result)
+        })
         .then(
-          result => {
-            if (!controller.signal.aborted) port.write(outcome.done(result))
+          event => {
+            if (!controller.signal.aborted) port.write(event)
           },
           (error: unknown) => {
             if (controller.signal.aborted) return

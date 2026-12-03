@@ -16,6 +16,7 @@ import { createTickStats } from '../src/stats'
 import {
   EXECUTOR,
   FAR_MATURITY,
+  LOAN,
   marketIdAt,
   NATIVE,
   outAt,
@@ -99,6 +100,7 @@ describe('preparing a Midnight liquidation', () => {
     expect(answer).toStrictEqual({
       ok: true,
       validUntil: 5_000,
+      maxSpendWei: expect.any(BigInt),
       steps: [{ kind: 'tx', payload: { kind: 'tx', to: EXECUTOR, data: '0xabcd', value: 0n } }]
     })
     expect(attempted).toStrictEqual([0])
@@ -410,4 +412,59 @@ describe('preparing a Midnight liquidation', () => {
     await preparePosition(request([0]), { ...pricingFor(), prices: {} }, deps)
     expect(stats.flush()).toMatchObject({ candidates: 1, unpriced: 1 })
   })
+
+  it.each([
+    ['its loan token has no price', readingsOf({ [NATIVE]: { priceE8: 10n ** 8n, decimals: 18 } })],
+    ['the native token has no price', readingsOf({ [LOAN]: { priceE8: 10n ** 8n, decimals: 18 } })],
+    ['both prices are past their expiry', readingsOf(PRICES, 1_000)]
+  ])(
+    'declines a liquidation before quoting it, without backing off, when %s',
+    async (_, prices) => {
+      let quotes = 0
+      const { deps, attempted } = harness({
+        quotes: () => {
+          quotes += 1
+          return { kind: 'swap', plan: swap }
+        }
+      })
+      expect(await preparePosition(request(), { ...pricingFor(), prices }, deps)).toStrictEqual({
+        ok: false,
+        reason: 'unpriced',
+        backoff: false
+      })
+      expect(quotes).toBe(0)
+      expect(attempted).toStrictEqual([])
+    }
+  )
+
+  it('sends a write-off while its prices are unknown, for its whole send life', async () => {
+    const writeOff = request([0])
+    const out = { ...writeOff.input.out, maxDebt: 0n, badDebt: writeOff.input.out.debt }
+    const { deps } = harness()
+    expect(
+      await preparePosition(
+        { ...writeOff, input: { ...writeOff.input, out } },
+        { ...pricingFor(), prices: {} },
+        deps
+      )
+    ).toMatchObject({ ok: true, validUntil: 5_000 })
+  })
+
+  it.each([
+    ['loan', 3_000, 4_000],
+    ['native', 4_000, 3_000]
+  ])(
+    'holds a liquidation no longer than its %s price, the first of its two to expire',
+    async (_, loanExpiry, nativeExpiry) => {
+      const { deps } = harness()
+      const prices = {
+        ...readingsOf({ [LOAN]: { priceE8: 10n ** 8n, decimals: 18 } }, loanExpiry),
+        ...readingsOf({ [NATIVE]: { priceE8: 10n ** 8n, decimals: 18 } }, nativeExpiry)
+      }
+      expect(await preparePosition(request(), { ...pricingFor(), prices }, deps)).toMatchObject({
+        ok: true,
+        validUntil: 3_000
+      })
+    }
+  )
 })

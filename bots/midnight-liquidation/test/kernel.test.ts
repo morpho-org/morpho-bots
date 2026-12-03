@@ -1,7 +1,7 @@
 import type { KernelConfig } from '@repo/kernel'
 
 import { layoutOf } from '@repo/engine/testing'
-import { blocksFor, createLogger, transactionKernelConfig } from '@repo/kit'
+import { blocksFor, createLogger, EXECUTOR_SELECTOR, transactionKernelConfig } from '@repo/kit'
 import {
   createPublicClient,
   http,
@@ -26,11 +26,14 @@ import {
 import { replayGraph } from '../src/replay'
 import { liquidatorSettings } from '../src/settings'
 
-/** A node answering only what signing reads, estimating `gas` for every transaction. */
+/**
+ * A node answering only what signing reads, estimating `gas` for every transaction, with fee
+ * history only when given recent blocks' `tips`.
+ */
 const mockRpc = (
   chainId: number,
   gas: bigint,
-  { l1Fee, baseFee = 7n }: { l1Fee?: bigint; baseFee?: bigint } = {}
+  { l1Fee, baseFee = 7n, tips }: { l1Fee?: bigint; baseFee?: bigint; tips?: readonly bigint[] } = {}
 ) =>
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
     const body = JSON.parse(init?.body as string) as { id: number; method: string }
@@ -38,7 +41,15 @@ const mockRpc = (
       eth_chainId: `0x${chainId.toString(16)}`,
       eth_estimateGas: `0x${gas.toString(16)}`,
       eth_getBlockByNumber: { baseFeePerGas: numberToHex(baseFee) },
-      ...(l1Fee !== undefined && { eth_call: numberToHex(l1Fee, { size: 32 }) })
+      ...(l1Fee !== undefined && { eth_call: numberToHex(l1Fee, { size: 32 }) }),
+      ...(tips !== undefined && {
+        eth_feeHistory: {
+          oldestBlock: '0x1',
+          baseFeePerGas: [numberToHex(baseFee)],
+          gasUsedRatio: [0.5],
+          reward: tips.map(tip => [numberToHex(tip)])
+        }
+      })
     }
     return body.method in results
       ? Response.json({ jsonrpc: '2.0', id: body.id, result: results[body.method] })
@@ -84,7 +95,7 @@ const feesOn = (chainId: number) => {
     runId: 'run'
   })
   const client = createPublicClient({ chain: config.chain, transport: http(config.rpcUrl) })
-  return liquidationFees(settings, chainFeeReads(client, config.chain))('0x')
+  return liquidationFees(settings, chainFeeReads(client, config.chain))(EXECUTOR_SELECTOR)
 }
 
 describe('liquidatorKernel', () => {
@@ -211,5 +222,23 @@ describe('liquidationFees', () => {
   it('funds a first bid with no more than MAX_SPEND_ETH, however large the profit', async () => {
     const fees = await feesAt(3_000_000n, parseGwei('100'))
     expect(fees.firstBid(parseEther('1')).gas).toBeLessThan(fees.gasLimit)
+  })
+
+  it('quotes the first bid the signer signs at its market tip, so a tight budget it funds passes', async () => {
+    const baseFee = parseGwei('1')
+    const tip = parseGwei('0.01')
+    mockRpc(1, 100_000n, { baseFee, tips: [tip] })
+    const fees = await feesOn(1)
+    const budget = fees.gasLimit * (2n * baseFee + tip)
+    const quoted = fees.firstBid(budget)
+    expect(quoted).toMatchObject({ gas: fees.gasLimit, maxPriorityFeePerGas: tip })
+    expect(quoted.maxFeePerGas).toBeGreaterThanOrEqual(fees.baseFee)
+    const { settings, live } = kernelOn(1)
+    const signed = await live.effects.signTx(
+      { kind: 'tx', to: settings.executor, data: EXECUTOR_SELECTOR, value: 0n },
+      { nonce: 0, level: 1, kind: 'step', fee: budget, recoveryFee: live.config.feeReserve },
+      guard
+    )
+    expect(signed).toMatchObject({ bid: quoted })
   })
 })

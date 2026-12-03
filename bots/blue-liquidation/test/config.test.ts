@@ -116,7 +116,7 @@ describe('loadConfig', () => {
     const quoting: QuotingConfig = config.quoting
     expect(quoting.maxRouteImpactBps).toBe(500)
     expect(quoting.httpRps).toBe(2)
-    expect(quoting.backoffBaseBlocks).toBe(2n)
+    expect(quoting.backoffBaseBlocks).toBe(20n)
   })
 
   it('honors an injected chain map (so a new chain is wired in one place)', () => {
@@ -144,6 +144,19 @@ describe('loadConfig', () => {
     expect(config.venues.enabled).toEqual(['lifi', '0x', '1inch'])
   })
 
+  it('enables rialto on Robinhood on its key alone', () => {
+    const config = loadConfig(
+      baseEnv({ CHAIN_ID: '4663', ZEROX_API_KEY: undefined, RIALTO_API_KEY: 'rialto-key' })
+    )
+    expect(config.venues.enabled).toEqual(['rialto'])
+  })
+
+  it('refuses a rialto key on a chain Rialto does not quote on', () => {
+    expect(() => loadConfig(baseEnv({ CHAIN_ID: '8453', RIALTO_API_KEY: 'rialto-key' }))).toThrow(
+      /RIALTO_API_KEY is set, but Rialto does not quote on chain 8453/
+    )
+  })
+
   it('enables lifi keyless via ENABLE_LIFI=true (no LIFI_API_KEY)', () => {
     const config = loadConfig(baseEnv({ ZEROX_API_KEY: undefined, ENABLE_LIFI: 'true' }))
     expect(config.venues.enabled).toEqual(['lifi'])
@@ -151,6 +164,15 @@ describe('loadConfig', () => {
 
   it('throws when no venue is enabled and detection-only is not opted into', () => {
     expect(() => loadConfig(baseEnv({ ZEROX_API_KEY: undefined }))).toThrow(/No venues enabled/)
+  })
+
+  it('suggests the rialto key only on a chain Rialto quotes on', () => {
+    expect(() => loadConfig(baseEnv({ ZEROX_API_KEY: undefined }))).toThrow(
+      /^(?!.*RIALTO_API_KEY).*No venues enabled/
+    )
+    expect(() => loadConfig(baseEnv({ CHAIN_ID: '4663', ZEROX_API_KEY: undefined }))).toThrow(
+      /No venues enabled.*RIALTO_API_KEY/
+    )
   })
 
   it('boots detection-only (no enabled venues) when ALLOW_DETECTION_ONLY=true', () => {

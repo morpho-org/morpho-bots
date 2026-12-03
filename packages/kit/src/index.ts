@@ -70,6 +70,8 @@ export { startupErrorLine } from './startup-error'
 export type { TransactionKernelLimits, TransactionKernelOptions } from './transaction-kernel'
 export {
   assertFinalityInWindow,
+  kernelLedgerAccount,
+  kernelLedgerName,
   reorgDepthFor,
   TRANSACTION_KERNEL_POLL_MS,
   TRANSACTION_KERNEL_RESERVATIONS,

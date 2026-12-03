@@ -14,6 +14,8 @@ import {
   zksync
 } from 'viem/chains'
 
+import type { Venue } from './types'
+
 // Swap-venue constants consumed by the quoting layer and its venue adapters.
 
 /** Basis-point denominator (100% = 10_000 bps) for slippage / route-quality math. */
@@ -30,6 +32,18 @@ export const LIFI_BASE_URL = 'https://li.quest/v1'
 
 /** Default LiquidSwap (liqd.ag) API host — the HyperEVM DEX aggregator (per-collateral `baseUrl` overrides it). */
 export const LIQUIDSWAP_BASE_URL = 'https://api.liqd.ag/v2'
+
+/** Default Rialto Swap API host (a `baseUrl` override replaces it). */
+export const RIALTO_BASE_URL = 'https://rialto-trade-api.rialto.xyz'
+
+/** The highest slippage each capped venue accepts, in bps; Rialto's `/quote` rejects anything above. */
+export const VENUE_MAX_SLIPPAGE_BPS: Partial<Record<Venue, number>> = { rialto: 1000 }
+
+/**
+ * A non-zero placeholder taker for indicative probes on venues whose only price route is the firm
+ * quote route, which requires a sender. A zero address can be rejected, so this is a stable EOA.
+ */
+export const PROBE_TAKER: Address = getAddress('0x000000000000000000000000000000000000dEaD')
 
 /**
  * LiFi `integrator` query param — a stable id LiFi uses for analytics and API-key scoping. Not a
@@ -92,4 +106,15 @@ export const ONEINCH_ROUTER: Record<number, Address> = {
   [linea.id]: ONEINCH_ROUTER_V6,
   [zksync.id]: getAddress('0x6fd4383cB451173D5f9304F041C7BCBf27d561fF'),
   [ROBINHOOD_CHAIN_ID]: getAddress('0x5A705DE8982235a7fa45bB83dCaCf03a211389C7')
+}
+
+/**
+ * The RialtoRouter a Rialto quote must target on each chain it serves, and so the only spender the
+ * Executor approves for it. Read from Rialto's RouterRegistry (`getFeature(2)`, taker-submitted
+ * swaps) on 2026-12-03 and checked for bytecode. Pinned rather than read live, so a router migration
+ * fails Rialto quotes closed until this map moves. A chain missing here is one Rialto does not serve.
+ */
+export const RIALTO_ROUTER: Record<number, Address> = {
+  [ROBINHOOD_CHAIN_ID]: getAddress('0x9b86F2a57c693D7c3013992CB4d858F4c3dd32f0'),
+  [arbitrum.id]: getAddress('0xf90EE4B4F069BC5CcD6B97fc7005EE735983a7db')
 }

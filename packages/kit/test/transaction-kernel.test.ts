@@ -1,4 +1,4 @@
-import type { SignedTx, TxBid, TxPayload, Validator } from '@repo/kernel'
+import type { SignedTx, TxBid, TxPayload, TypedPayload, Validator } from '@repo/kernel'
 import type { Chain, Hex } from 'viem'
 
 import { MemoryStore, startKernel } from '@repo/kernel/testing'
@@ -6,6 +6,7 @@ import {
   createPublicClient,
   ExecutionRevertedError,
   HttpRequestError,
+  InvalidAddressError,
   InvalidParamsRpcError,
   LimitExceededRpcError,
   TimeoutError,
@@ -29,6 +30,7 @@ import {
   FeeLimitError,
   FinalityBeyondWindowError,
   MissingBlockTimeError,
+  NoTypedSignerError,
   PolicyViolationError,
   PreparedTransactionError,
   SignerAccountError,
@@ -36,7 +38,12 @@ import {
 } from '../src/errors'
 import { EXECUTOR_SELECTOR, NONCE_FILL_MAX_GAS } from '../src/policy'
 import { LEAK_URL, poisoned, revoked, SECRET, wrapped } from '../src/testing'
-import { transactionKernelConfig, transactionKernelSpec } from '../src/transaction-kernel'
+import {
+  kernelLedgerAccount,
+  kernelLedgerName,
+  transactionKernelConfig,
+  transactionKernelSpec
+} from '../src/transaction-kernel'
 
 // Throwaway well-known test key (anvil account #0) — never used to hold funds.
 const account = privateKeyToAccount(
@@ -152,6 +159,23 @@ const signTx = async (
     guard
   )) as SignedTx
 
+describe('kernel ledger file names', () => {
+  const account = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A'
+
+  it("reads back the account a ledger's name holds, on its own chain only", () => {
+    const name = kernelLedgerName(8453, account)
+
+    expect(name).toBe('kernel-8453-0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a.json')
+    expect(kernelLedgerAccount(8453, name)).toBe(account)
+    expect(kernelLedgerAccount(1, name)).toBeUndefined()
+    expect(kernelLedgerAccount(8453, 'strategy-8453.json')).toBeUndefined()
+  })
+
+  it('refuses a name shaped as a ledger that names no address', () => {
+    expect(() => kernelLedgerAccount(8453, 'kernel-8453-0x1234.json')).toThrow(InvalidAddressError)
+  })
+})
+
 describe('transactionKernelConfig', () => {
   it('authorizes only its targets and caps native exposure at four spend ceilings', () => {
     const config = transactionKernelConfig(LIMITS, base, { account: account.address, validator })
@@ -262,6 +286,7 @@ describe('transactionKernelSpec construction', () => {
     ],
     ['a policy refusal', poisoned(new PolicyViolationError(SECRET, 'target')), 'policy_violation'],
     ['a withdrawn signature', poisoned(new SignWithdrawnError()), 'sign_withdrawn'],
+    ['a typed sign refusal', poisoned(new NoTypedSignerError()), 'typed_sign_refused'],
     ['a signer failure', poisoned(new SignerAccountError('kms-sign')), 'signer_account'],
     ['a wrapped revert', wrapped(new ExecutionRevertedError({ message: SECRET })), 'reverted'],
     [
@@ -410,6 +435,23 @@ describe('transactionKernelSpec signer policy', () => {
     })
     const signed = await signTx(kernel, { to: EXECUTOR, data: `${selector}${'00'.repeat(4)}` })
     expect(parseTransaction(signed.raw as Hex).to).toBe(EXECUTOR)
+  })
+
+  it('refuses typed data before asking its guard, so the account signs transactions only', async () => {
+    const signTypedData = vi.spyOn(account, 'signTypedData')
+    const mayAct = vi.fn(() => true)
+    const typed: TypedPayload = {
+      kind: 'typed',
+      domain: { chainId: BigInt(base.id) },
+      types: { Root: [{ name: 'root', type: 'bytes32' }] },
+      primaryType: 'Root',
+      message: { root: `0x${'01'.repeat(32)}` }
+    }
+    await expect(spec().live.effects.signTyped(typed, { ...guard, mayAct })).rejects.toBeInstanceOf(
+      NoTypedSignerError
+    )
+    expect(mayAct).not.toHaveBeenCalled()
+    expect(signTypedData).not.toHaveBeenCalled()
   })
 
   describe('nonce fill', () => {

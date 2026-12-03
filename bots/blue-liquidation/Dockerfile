@@ -33,7 +33,9 @@ RUN bun run --filter @repo/contracts build && bun run --filter './bots/*' --if-p
 
 # Only the built workspace crosses over, so the image runs Node with no package manager in it.
 FROM node:24.22.3-slim
-RUN mkdir -p /repo && chown node:node /repo
+RUN mkdir -p /repo && chown node:node /repo \
+    && rm -r /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 WORKDIR /repo
 USER node
 COPY --from=build --chown=node:node /repo /repo

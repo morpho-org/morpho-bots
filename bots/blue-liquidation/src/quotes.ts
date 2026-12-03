@@ -39,6 +39,7 @@ export function composeQuoting(deps: {
     // tradable underlying, not an exotic collateral the venues can't quote.
     refresh: selector.refresh,
     select: selector.select,
+    decimalsOf: selector.decimalsOf,
     logger
   })
 

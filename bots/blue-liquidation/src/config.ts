@@ -3,18 +3,20 @@ import type { Venue } from '@repo/swaps'
 import type { Address, Chain, Hex } from 'viem'
 
 import { Executor } from '@repo/contracts'
-import { parseKernelSettings } from '@repo/kit'
+import { blocksFor, parseKernelSettings } from '@repo/kit'
+import { RIALTO_ROUTER } from '@repo/swaps'
 import { tryCatch } from '@repo/utils'
 import { defineChain, getAddress, isAddress, isHex } from 'viem'
 import { base } from 'viem/chains'
 
 import { InvalidConfigError } from './errors'
 
-// Enabled venues are inferred from which venue API keys are present in env. The 0x/1inch/LiFi quoting
+// Enabled venues are inferred from which venue API keys are present in env. The venue quoting
 // adapters + the venue selector live in `@repo/swaps`.
 const ZEROX_API_KEY_ENV = 'ZEROX_API_KEY'
 const ONEINCH_API_KEY_ENV = 'ONEINCH_API_KEY'
 const LIFI_API_KEY_ENV = 'LIFI_API_KEY'
+const RIALTO_API_KEY_ENV = 'RIALTO_API_KEY'
 
 // Robinhood isn't in `viem/chains`. Its default RPC is the public endpoint for chain metadata;
 // bot reads always use the operator's `RPC_URL`.
@@ -62,7 +64,7 @@ const DEFAULT_CANDIDATES_API_URL =
   'https://private.api.morpho.org/liquidation-bot/blue/liquidation-candidates'
 const DEFAULT_HEALTH_FACTOR_LTE = 1.02
 
-// Quoting tunables, all optional with safe defaults so existing deployments are unaffected.
+// Quoting tunables, all optional with safe defaults.
 const DEFAULT_QUOTE_TIMEOUT_MS = 2500
 const DEFAULT_HTTP_RPS = 2 // per-venue token-bucket refill; 1inch free tier is 1 RPS — set HTTP_RPS=1
 const DEFAULT_HTTP_BURST = 5
@@ -72,8 +74,8 @@ const DEFAULT_MAX_ROUTE_IMPACT_BPS = 500 // reject an aggregator route >5% below
 // entry (the underlying's entry isn't known until after resolution). Keep well under
 // MAX_ROUTE_IMPACT_BPS — it also haircuts the amount the downstream venue sells.
 const DEFAULT_PENDLE_SLIPPAGE_BPS = 50
-const DEFAULT_BACKOFF_BASE_BLOCKS = 2n
-const DEFAULT_BACKOFF_MAX_BLOCKS = 64n
+const BACKOFF_BASE_MS = 4_000
+const BACKOFF_MAX_MS = 128_000
 
 // Probe on a separate rate budget and refresh stale pairs only when touched by a liquidation.
 // This TTL serves venue ranking, not absolute prices: the swap package bounds prediction
@@ -347,9 +349,20 @@ export function loadConfig(
   if (enableLifi) enabledVenues.push('lifi')
   if (env[ZEROX_API_KEY_ENV]?.trim()) enabledVenues.push('0x')
   if (env[ONEINCH_API_KEY_ENV]?.trim()) enabledVenues.push('1inch')
+  if (env[RIALTO_API_KEY_ENV]?.trim()) {
+    // A venue that rejects every quote must not count toward the startup gate.
+    if (RIALTO_ROUTER[chainId] === undefined) {
+      throw new InvalidConfigError(
+        `${RIALTO_API_KEY_ENV} is set, but Rialto does not quote on chain ${chainId}`
+      )
+    }
+    enabledVenues.push('rialto')
+  }
   if (enabledVenues.length === 0 && !allowDetectionOnly) {
+    const keys = [LIFI_API_KEY_ENV, ZEROX_API_KEY_ENV, ONEINCH_API_KEY_ENV]
+    if (RIALTO_ROUTER[chainId] !== undefined) keys.push(RIALTO_API_KEY_ENV)
     throw new InvalidConfigError(
-      `No venues enabled (set ENABLE_LIFI=true or ${LIFI_API_KEY_ENV} / ${ZEROX_API_KEY_ENV} / ${ONEINCH_API_KEY_ENV}). Set at least one, or set ALLOW_DETECTION_ONLY=true to run detection-only.`
+      `No venues enabled (set ENABLE_LIFI=true or ${keys.join(' / ')}). Set at least one, or set ALLOW_DETECTION_ONLY=true to run detection-only.`
     )
   }
   const venues: VenueConfig = {
@@ -391,8 +404,16 @@ export function loadConfig(
         max: 10_000
       }
     }),
-    backoffBaseBlocks: bigintEnv(env, 'BACKOFF_BASE_BLOCKS', DEFAULT_BACKOFF_BASE_BLOCKS),
-    backoffMaxBlocks: bigintEnv(env, 'BACKOFF_MAX_BLOCKS', DEFAULT_BACKOFF_MAX_BLOCKS)
+    backoffBaseBlocks: bigintEnv(
+      env,
+      'BACKOFF_BASE_BLOCKS',
+      BigInt(blocksFor(BACKOFF_BASE_MS, chainConfig.chain))
+    ),
+    backoffMaxBlocks: bigintEnv(
+      env,
+      'BACKOFF_MAX_BLOCKS',
+      BigInt(blocksFor(BACKOFF_MAX_MS, chainConfig.chain))
+    )
   }
 
   const apiUrl = urlEnv(env, 'LIQUIDATION_CANDIDATES_API_URL') ?? DEFAULT_CANDIDATES_API_URL

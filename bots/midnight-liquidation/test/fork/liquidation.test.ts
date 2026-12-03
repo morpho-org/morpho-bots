@@ -67,6 +67,11 @@ const JOURNAL_RUN_CAP_BYTES = 1024 * 1024 * 1024
 const LANDED_WITHIN_MS = 120_000
 const SEED_TIMEOUT_MS = 600_000
 const RUN_TIMEOUT_MS = 240_000
+/** What the gas check values a liquidation's profit at: USDC at $1 and WETH, the native token, at $3,000. */
+const PRICES = {
+  [USDC]: { priceE8: 10n ** 8n, decimals: 6 },
+  [WETH]: { priceE8: 3_000n * 10n ** 8n, decimals: 18 }
+}
 
 const until = async (done: () => Promise<boolean>, what: string) => {
   const deadline = Date.now() + LANDED_WITHIN_MS
@@ -150,7 +155,7 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
         maxRetries: config.quoting.httpMaxRetries,
         timeoutMs: config.quoting.quoteTimeoutMs
       }),
-      selector: { refresh: async () => {}, select: () => [] },
+      selector: { refresh: async () => {}, select: () => [], decimalsOf: async () => 18 },
       chainId: config.chainId,
       executor: executooor,
       venues: config.venues.enabled,
@@ -242,7 +247,7 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
       },
       markets: { initial: listed() },
       refreshMarkets: async () => listed(),
-      refreshPrices: async () => ({ table: {}, updatedAt: Date.now() }),
+      refreshPrices: async () => ({ table: PRICES, updatedAt: Date.now() }),
       routes: { resolvePair: async () => null, sweep: async () => {}, curveOf: () => undefined },
       quoteFor,
       simulate: data => simulateLiquidationExec(client, { executooor, eoa, data }),

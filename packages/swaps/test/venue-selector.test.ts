@@ -43,7 +43,11 @@ function fakeProbe(
 ) {
   const calls: { venue: Venue; amountIn: bigint; tokenInDecimals?: number }[] = []
   const indicativeQuote = async (venue: Venue, params: PriceParameters) => {
-    calls.push({ venue, amountIn: params.amountIn, tokenInDecimals: params.tokenInDecimals })
+    calls.push({
+      venue,
+      amountIn: params.amountIn,
+      tokenInDecimals: await params.tokenInDecimals?.()
+    })
     await opts.hold?.()
     if (opts.throwFor?.(venue, params.amountIn)) throw new QuoteError('no_route', 'probe boom')
     const out = outputs[`${venue}:${params.amountIn}`]
@@ -74,6 +78,7 @@ function make(
     now?: () => number
     staleMs?: number
     decimals?: number
+    getDecimals?: (token: Address) => Promise<number>
     ladderSizes?: readonly string[]
     usdPriceOf?: (token: Address) => Promise<bigint | null>
   } = {}
@@ -82,7 +87,7 @@ function make(
     venues: ['0x', '1inch'],
     chainId: 8453,
     ladderSizes: opts.ladderSizes ?? ['1', '100'],
-    getDecimals: async () => opts.decimals ?? 18,
+    getDecimals: opts.getDecimals ?? (async () => opts.decimals ?? 18),
     usdPriceOf: opts.usdPriceOf,
     indicativeQuote: probe.indicativeQuote,
     staleMs: opts.staleMs ?? 1000,
@@ -107,6 +112,23 @@ describe('createVenueSelector', () => {
     await selector.refresh(PAIR)
     expect(probe.calls.length).toBeGreaterThan(0)
     expect(probe.calls.every(call => call.tokenInDecimals === 8)).toBe(true)
+  })
+
+  it('shares one decimals read between concurrent callers and retries a failed one', async () => {
+    let reads = 0
+    const selector = make(fakeProbe(OUTPUTS), {
+      getDecimals: async () => {
+        reads += 1
+        if (reads === 1) throw new Error('decimals read failed')
+        return 6
+      }
+    })
+    await expect(selector.decimalsOf(PAIR.collateral)).rejects.toThrow('decimals read failed')
+    const both = await Promise.all([
+      selector.decimalsOf(PAIR.collateral),
+      selector.decimalsOf(PAIR.collateral)
+    ])
+    expect([...both, reads]).toEqual([6, 6, 2])
   })
 
   it('ranks venues best-first per size bucket after a refresh', async () => {

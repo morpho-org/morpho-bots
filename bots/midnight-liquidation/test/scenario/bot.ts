@@ -39,7 +39,7 @@ const MIDNIGHT = getAddress('0x2222222222222222222222222222222222222222')
 const ACCOUNT = getAddress('0x4444444444444444444444444444444444444444')
 const ORACLE = getAddress('0x5555555555555555555555555555555555555555')
 export const LOAN = getAddress('0x6666666666666666666666666666666666666666')
-/** The chain's wrapped native token, which the default prices leave unpriced. */
+/** The chain's wrapped native token. */
 export const NATIVE = getAddress('0x7777777777777777777777777777777777777777')
 const MARKETS_REFRESH_MS = 50
 const JOURNAL_CAPACITY_BYTES = 10_000_000
@@ -65,7 +65,10 @@ export const collateralAt = (index: number, slot = 0) =>
   getAddress(pad(`0x${(index + 0x2000 + slot * 0x100).toString(16)}`, { size: 20 }))
 const marketOfCollateral = (collateral: Address) => Number((BigInt(collateral) - 0x2000n) % 0x100n)
 
-export const PRICES = { [LOAN]: { priceE8: 10n ** 8n, decimals: 18 } }
+export const PRICES = {
+  [LOAN]: { priceE8: 10n ** 8n, decimals: 18 },
+  [NATIVE]: { priceE8: 2_000n * 10n ** 8n, decimals: 18 }
+}
 export const PRICING_NOW = 1_000_000
 
 export const keyedOf = <T>(entries: Record<string, T>): Keyed<T> => ({

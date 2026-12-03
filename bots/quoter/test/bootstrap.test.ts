@@ -1,4 +1,4 @@
-import type { Entry } from '@repo/kernel'
+import type { DurableEntry } from '@repo/kernel'
 import type { Address, Hex } from 'viem'
 
 import { MarketUtils, Offer, Tree } from '@morpho-org/midnight-sdk'
@@ -320,7 +320,7 @@ const readOnlyKernel = async (readOnlyEnvironment: Record<string, string | undef
 }
 
 /** One live publication an earlier run left in the kernel's ledger, as the dry kernel records it. */
-const earlierRunEntries = (config: RuntimeConfig): Record<string, Entry> => {
+const earlierRunEntries = (config: RuntimeConfig): Record<string, DurableEntry> => {
   const kernelConfig = quoterKernelConfig(config, maker)
   const [step] = midnightPublicationPlan({
     chainId: CHAIN_ID,
@@ -347,11 +347,9 @@ const earlierRunEntries = (config: RuntimeConfig): Record<string, Entry> => {
         deadCreators: [],
         origin: { payload: step!.payload!, witness: step!.witness },
         consumedFinal: 0n,
-        recoveryAttempts: 0,
-        stuck: false,
         compensate: false,
-        affirmedAt: Date.now()
-      } satisfies Entry
+        affirmedBy: Date.now()
+      } satisfies DurableEntry
     ])
   )
 }
@@ -1501,7 +1499,7 @@ describe('startup cancellation through the kernel', () => {
   }
 
   const start = async (
-    entries: Record<string, Entry>,
+    entries: Record<string, DurableEntry>,
     cancel: readonly Hex[],
     limits: Record<string, string> = {}
   ) => {
@@ -1531,6 +1529,28 @@ describe('startup cancellation through the kernel', () => {
     expect(run.engine.held()).toEqual([])
     const notices = run.written.filter(event => event.event === 'kernel.notice')
     expect(notices.map(event => event.notice)).toEqual(['admitted', 'settled'])
+    run.engine.stop()
+    expect((await run.engine.stopped).outcome).toBe('clean')
+  })
+
+  test('withdraws a group an earlier run was still withdrawing, however long ago it was last affirmed', async () => {
+    const config = ConfigService.from(combinedEnvironment)
+    const withdrawing = Object.fromEntries(
+      Object.entries(earlierRunEntries(config)).map(([id, entry]) => [
+        id,
+        {
+          ...entry,
+          state: 'revoking' as const,
+          prior: 'live' as const,
+          neutralizing: { nonce: 7 },
+          affirmedBy: 0
+        }
+      ])
+    )
+    const run = await start(withdrawing, [])
+
+    expect(run.startup()?.settled).toBe(true)
+    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(1)
     run.engine.stop()
     expect((await run.engine.stopped).outcome).toBe('clean')
   })

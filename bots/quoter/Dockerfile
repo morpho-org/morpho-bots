@@ -47,7 +47,9 @@ FROM node:24.22.3-slim
 ENV HOME=/home/node
 ENV XDG_STATE_HOME=/state
 
-RUN /usr/bin/mkdir -p /state && /usr/bin/chown node:node /state
+RUN /usr/bin/mkdir -p /state && /usr/bin/chown node:node /state \
+    && /usr/bin/rm -r /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 # The Helm chart and deploy/quoter values exec and mount under /repo/bots/quoter-bot.
 COPY --from=build --chown=0:0 --chmod=0555 /repo/bots/quoter/package.json /repo/bots/quoter-bot/package.json

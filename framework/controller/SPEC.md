@@ -512,11 +512,17 @@ be written raw instead (review).
   integer"). A `complete` or `carried` write expires no later than `validForMs` after the read
   started, keeping its own expiry when that comes first ("expires each read validForMs after the
   read started, not after it landed"; "keeps a %s read its own expiry when that comes first" for each of "complete", "carried"); a failed write is passed as is.
-  With `at: 'head'`, a read is requested at every kernel head, a newer head replaces the one still
-  waiting, so a burst of heads reads only its newest ("reads only the newest of a burst of heads,
-  past its queue bound"), and a read is skipped when the kernel's head no longer has that number
-  and hash when the read starts ("skips a queued head the kernel replaced at the same height"), so a newer head's read always lands last ("lands a newer head last even when an
-  older read is slower"). With `at: { everyMs }`, the fold `${level}.interval` emits `${level}.due`
+  With `at: 'head'`, a read is requested at every kernel head on a `latestOnly` lane: a newer head
+  replaces the one still waiting, so of the heads that arrive while a read runs only the newest is
+  read ("reads only the newest of a burst of heads, past its queue bound") and a waiting head the
+  kernel replaced at the same height is never read ("skips a queued head the kernel replaced at the
+  same height"), and a newer head's read always lands last ("lands a newer head last even when an
+  older read is slower"). A read is also skipped when the kernel's head no longer has its number
+  and hash as the read starts, a defense-in-depth backstop that no replaced head reaches, since the
+  kernel moves its head in the step that emits it (untested). Separately, where the kernel checks
+  an act's evidence, it refuses one resting on a read from a block it has since orphaned ("rests
+  on the read it was prepared from, so the kernel refuses it once that block is orphaned").
+  With `at: { everyMs }`, the fold `${level}.interval` emits `${level}.due`
   on the first head delivered once the last read landed and `everyMs` has passed since it started;
   the read then runs at the kernel's current head. Each read that lands is logged to `logger` as
   `source.read` with the source's id, the block it read at, how long it took on the runner's clock

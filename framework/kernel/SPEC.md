@@ -9,6 +9,9 @@ kernel authorizes against declared evidence".
   the reducer is wrong or the prose is. Either way it is a bug in this spec.
 - [`test/`](./test) holds the adversarial event traces as vitest tests (§16).
 - Run them with `bun run --cwd framework/kernel test` and `bun run --cwd framework/kernel typecheck`.
+- For bot authors, [`docs/framework/AUTHORING.md`](../../docs/framework/AUTHORING.md) §5 lists the
+  plan behaviors pinned here that a bot meets without seeing them in the API, each with what a bot
+  sees when it misses one.
 
 A kernel is one reducer per `(signing account, chain)`. It is the only code that signs, broadcasts, or
 releases a signature, and the only code that changes the ledger. Everything handed to it is untrusted
@@ -112,8 +115,9 @@ matches the kernel's header at that height (§8)
 trace but the observations it carried, which are applied before admission (§4.4). A plan that names
 one it `supersedes` is judged with that plan set aside, on a copy; the
 superseded plan fails only once this one is admitted, never past its commit point or while its
-current transaction occupies a nonce, and a risk-reducing plan is superseded only by another. In
-order:
+current transaction occupies a nonce. A risk-reducing plan is superseded only by another, and a
+recovery plan never is (untested). A `supersedes` that names a plan no longer executing is ignored,
+and the plan is judged as if it named none (untested). In order:
 
 1. **Idempotency.** A submission id held by an active plan or a durable record, with the same step
    digest, returns `notify(known, status)`. With a different digest it is refused as a conflict. An
@@ -154,6 +158,15 @@ risk class. Everything funds-relevant comes from validator readings. The one exc
 can only tighten: `maxSpendWei`, a fee ceiling for the plan's own candidates (§6, "Fees"). A
 non-positive ceiling is refused, and a submission id is bound to it as well as to the steps
 ("a non-positive plan ceiling is refused at admission and reserves nothing", "a submission id is bound to its fee ceiling as well as its steps").
+
+A plan's `decision` record, or an `Advance`'s for its stage, is stored with the candidates signed
+under it (§11.1), so it is bounded: at most 16 fields, each named in at most 64 UTF-16 code units
+and holding a boolean, a finite number, or a string of at most 256 code units, and with its evidence
+it fits in 4,096 code units as the ledger encodes them. A `Submit` outside these bounds is refused as
+`malformed`, and an `Advance` is answered `stalled` ("records a decision whose keys look like codec
+tags, and refuses one too wide or too large", "bounds the authority as the ledger records it, and
+restarts from one at the bound"; a 17th field, a non-finite number, a string over 256 code units
+and an `Advance` are untested).
 
 ### 4.2 Authorization of one materialized action
 
@@ -1376,7 +1389,9 @@ activity. The host declares:
   `mayAct()` asks the kernel immediately before the key signs and before the network act;
   each guard's verdict is journaled when the runner has a journal. A signer that fails once its
   guard refused is answered `SignRefused`, any other signer failure `EffectFailed` ("reads a signer
-  that fails after its guard let it sign as a failed effect"). A send that throws or times out after its guard permitted the handoff is read as `unknown`; before it, as `withheld`. Every effect but the flush
+  that fails after its guard let it sign as a failed effect"). An effect result whose conversion into
+  its event throws is read as the effect failing, so its request still settles ("settles a request
+  whose signer result it cannot read as a failed effect"). A send that throws or times out after its guard permitted the handoff is read as `unknown`; before it, as `withheld`. Every effect but the flush
   is bounded by `effectTimeoutMs`, and a send is aborted once `maxDispatchLagMs` has passed since it
   was dispatched; a flush waits for the store to settle, since a flush that timed out could still
   land ("holds a simulation requested with no tip until a fresh head, instead of failing it", "asks the

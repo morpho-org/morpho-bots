@@ -1,5 +1,6 @@
 import type { Data, Node, Runner, RunnerOptions, Source } from '@repo/engine'
 import type {
+  DurableEntry,
   Entry,
   Inclusion,
   KernelRequest,
@@ -239,7 +240,7 @@ type EngineParameters = Readonly<{
    * not it is ever included.
    */
   onStartupSent?: (hash: Hex, groups: readonly Hex[]) => void
-  dryEntries?: Readonly<Record<string, Entry>>
+  dryEntries?: Readonly<Record<string, DurableEntry>>
   stateDirectory?: string
   now?: () => number
   /** The journal file under the state directory, or a sink that replaces it; finalized if the runner cannot be created. */

@@ -1,4 +1,5 @@
 import type { KernelState } from '@repo/kernel'
+import type { SwapPlan } from '@repo/swaps'
 
 import { parseIntentId } from '@repo/controller'
 import { replay } from '@repo/engine/replay'
@@ -32,6 +33,8 @@ import {
 } from './bot'
 
 type Bot = Awaited<ReturnType<typeof startBot>>
+
+const SWAP: SwapPlan = { steps: [], expectedAmountOut: 10n ** 30n, amountOutMinimum: 1n }
 
 /** Each shutdown replays its bot's whole journal. */
 const SHUTDOWN_TIMEOUT_MS = 60_000
@@ -115,10 +118,12 @@ describe('the Midnight liquidator on the engine', () => {
         account: liquidatorAccount(config).address,
         runId: 'canary'
       }),
-      // The fake chain's markets are on the harness's Midnight, which its validator checks.
-      midnight: testSettings().midnight
+      // The fake chain's markets are on the harness's Midnight, which its validator checks, and its
+      // price table names the harness's native token.
+      midnight: testSettings().midnight,
+      nativeToken: testSettings().nativeToken
     }
-    const bot = await started({ settings })
+    const bot = await started({ settings, pricesRefreshMs: 100 })
     const position = unhealthy(0, 1)
     add(bot, position)
     bot.chain.mine(false)
@@ -292,16 +297,16 @@ describe('the Midnight liquidator on the engine', () => {
 
   it('keeps a declined position declined while what it would try is unchanged', async () => {
     const bot = await started({ markets: 2, routeCostBps: () => 9_000, unpriced: true })
-    bot.world.quotesShort = true
     bot.world.curvesAt = Date.now() - MAX_COST_LEVEL_AGE_MS + 500
     const position = unhealthy(1, 17)
+    const built = () => bot.events('plan.built').length
     add(bot, position)
     bot.chain.mine(false)
-    await until(() => curved(bot, 1) && bot.world.quotes > 0, 'a quote on the held curve')
-    const [head, quotes] = [bot.state().head!.number, bot.world.quotes]
+    await until(() => curved(bot, 1) && built() > 0, 'a preparation on the held curve')
+    const [head, preparations] = [bot.state().head!.number, built()]
     await sleep(1_000)
     expect(bot.state().head!.number).toBe(head)
-    expect(bot.world.quotes).toBe(quotes)
+    expect(built()).toBe(preparations)
   })
 
   it('orders no preparation by a price table once its fetches stop and it ages past its bound', async () => {
@@ -334,8 +339,46 @@ describe('the Midnight liquidator on the engine', () => {
     )
     expect(bot.events('pricing.expired').at(-1)?.fields).toMatchObject({
       id: keyOf(position),
-      prices: 1
+      prices: 2
     })
+  })
+
+  it('drops a liquidation whose prices expire while its quote is held, and sends it once they load', async () => {
+    let held = true
+    const bot = await started({
+      pricesRefreshMs: 100,
+      pricesValidMs: 1_000,
+      quote: async () => {
+        if (held) {
+          bot.world.pricesDown = true
+          await sleep(1_200)
+          held = false
+        }
+        return { kind: 'swap', plan: SWAP, firmCalls: 1 }
+      }
+    })
+    await until(
+      () => Object.keys(bot.runner.read(bot.nodes.prices)?.keys ?? {}).length > 0,
+      'the first prices'
+    )
+    const position = unhealthy(0, 19)
+    const settled = () =>
+      bot.lines.find(
+        line =>
+          (line.event === 'act.submitted' || line.event === 'act.dropped') &&
+          line.fields.id === keyOf(position)
+      )
+    add(bot, position)
+    bot.chain.mine(false)
+    await until(() => settled() !== undefined, 'the held liquidation settled')
+    expect(settled()).toMatchObject({
+      event: 'act.dropped',
+      fields: { reason: 'preparation_expired' }
+    })
+    expect(bot.chain.signed).toStrictEqual([])
+
+    bot.world.pricesDown = false
+    await until(() => bot.chain.signed.length > 0, 'the liquidation once its prices load')
   })
 
   it('liquidates on gross while its curve sweep never settles', async () => {
@@ -393,6 +436,10 @@ describe('the Midnight liquidator on the engine', () => {
 
   it('withdraws a held position at once when its market is delisted, before it is signed', async () => {
     const bot = await started()
+    await until(
+      () => Object.keys(bot.runner.read(bot.nodes.prices)?.keys ?? {}).length > 0,
+      'the first prices'
+    )
     const signing = bot.chain.holdSigning()
     const position = unhealthy(0, 4)
     add(bot, position)

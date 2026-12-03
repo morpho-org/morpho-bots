@@ -4,14 +4,14 @@ import type { Address, Hex } from 'viem'
 // imports, so an encoder can `import type { Swap }` from here without creating a runtime cycle.
 
 /** A swap venue the operator can route a collateral through. */
-export type Venue = 'uniswap-v3' | '0x' | '1inch' | 'lifi' | 'liquidswap'
+export type Venue = 'uniswap-v3' | '0x' | '1inch' | 'lifi' | 'liquidswap' | 'rialto'
 
 /**
- * `tokenIn` (collateral) decimals — needed ONLY by decimal-denominated venues (LiquidSwap, whose API
- * takes a human-readable `amountIn`). Base-unit venues (uniswap-v3/0x/1inch/LiFi) ignore it. Optional
- * so those venues and their callers/tests are unaffected; a venue that requires it fails loud.
+ * Reads `tokenIn` decimals. Only decimal-denominated venues call it (LiquidSwap and Rialto, whose APIs
+ * take a human-readable sell amount), so a base-unit venue never waits on the read. A venue that needs
+ * it and finds it absent fails loud.
  */
-type TokenInDecimals = { tokenInDecimals?: number }
+type TokenInDecimals = { tokenInDecimals?: () => Promise<number> }
 
 /**
  * Input to a venue's quote. Raw integer token units throughout — the protocol oracle price converts

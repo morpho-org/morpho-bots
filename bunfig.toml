@@ -56,7 +56,7 @@ bun = false
 # - solc>tmp: GHSA-ph9p-34f9-6g65, GHSA-52f5-9888-hmc6. solc (pinned, see catalog) pins tmp 0.0.33
 #   exactly. solc-js moved to tmp 0.2.6 in solc 0.8.37; 0.2.7 also fixes GHSA-7c78-jf6q-g5cm in
 #   0.2.6. Drop this once solc is bumped past a release that ships a fixed tmp.
-# - viem>ws: viem 2.57.19 (catalog) pins ws 8.21.0 exactly; this keeps ws >= 8.23.0 to clear
+# - viem>ws: viem 2.58.8 (catalog) pins ws 8.21.0 exactly; this keeps ws >= 8.23.0 to clear
 #   AIKIDO-2026-844803. Drop this once the catalog's viem pins ws >= 8.23.0 on its own.
 # - @slack/socket-mode>ws: keeps ws >= 8.23.0 to clear AIKIDO-2026-844803. Drop this once socket-mode
 #   resolves ws >= 8.23.0 on its own.

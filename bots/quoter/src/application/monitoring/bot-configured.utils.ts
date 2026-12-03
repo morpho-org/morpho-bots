@@ -13,6 +13,7 @@ type ConfiguredMarkets = {
     targetRate: TargetRateStrategyConfig
   }[]
   bootstrapIntervalSeconds: number
+  referenceLookbackSeconds: number
 }
 
 const configuredMarketIds = (configured: ConfiguredMarkets) => [
@@ -33,7 +34,8 @@ const referenceMode = (
 
 /**
  * Projects the startup manifest describing what this process is configured to quote.
- * @param configured - Validated market allowlist, loan asset, mode, cadences, and rate strategies.
+ * @param configured - Validated market allowlist, loan asset, mode, cadences, reference window, and
+ * rate strategies.
  * @returns One process-wide `bot.configured` record followed by one `market.configured` record per
  * configured market, across both the ladder and bootstrap strategies.
  * @remarks Every absence alert is scoped by these records: without them a consumer cannot know which
@@ -52,6 +54,7 @@ export const botConfiguredEvents = (configured: ConfiguredMarkets): readonly Mon
     bootstrapIntervalSeconds: configured.bootstrapIntervalSeconds,
     loanAsset: configured.loanAsset,
     referenceMode: referenceMode([...configured.bootstrap, ...configured.ladder]),
+    referenceLookbackSeconds: configured.referenceLookbackSeconds,
     readOnly: configured.readOnly
   },
   ...configuredMarketIds(configured).map((marketId): MonitoringEvent => {

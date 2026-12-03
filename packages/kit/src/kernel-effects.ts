@@ -9,7 +9,7 @@ import type { Logger } from './logger'
 import type { Signer } from './signer'
 
 import { BLOCK_TIME_MS } from './block-time'
-import { FeeLimitError, SignWithdrawnError } from './errors'
+import { FeeLimitError, NoTypedSignerError, SignWithdrawnError } from './errors'
 import { bumpFees, feeCeiling, initialFees, stepCap } from './fee-policy'
 import { callAt } from './kernel-chain'
 import { NONCE_FILL_MAX_GAS } from './policy'
@@ -116,7 +116,7 @@ const refusedAdmission = (error: unknown) =>
 export const createKernelEffects = (options: {
   client: Client
   signer: Signer
-  /** Signs the kernel's typed data; the account the signer sends from when omitted. */
+  /** Signs the kernel's typed data; when omitted, the effects sign transactions only. */
   typedSigner?: LocalAccount
   /** The bot's policy ceiling on one gas unit. */
   maxFeePerGasWei: bigint
@@ -126,9 +126,8 @@ export const createKernelEffects = (options: {
   logger?: Logger
   materialize: KernelEffects['materialize']
 }): KernelEffects => {
-  const { client, signer } = options
+  const { client, signer, typedSigner } = options
   const from = signer.account.address
-  const typedSigner = options.typedSigner ?? (signer.account as LocalAccount)
   const marketTip = createMarketTip(client, options.logger)
 
   return {
@@ -188,6 +187,7 @@ export const createKernelEffects = (options: {
       return { hash: txHash, raw, bid: signed }
     },
     signTyped: async (payload, guard) => {
+      if (!typedSigner) throw new NoTypedSignerError()
       if (!guard.mayAct()) throw new SignWithdrawnError()
       return typedSigner.signTypedData(payload as unknown as TypedDataDefinition)
     },

@@ -36,9 +36,9 @@ liquidation. Around them:
 - The generic **Executor** singleton deployed on each chain the bot runs on
   (`bun run --cwd packages/contracts deploy:executor`). The bot derives its CREATE2 address and
   refuses to start if it holds no code.
-- At least one enabled **swap venue** — a `ZEROX_API_KEY` / `ONEINCH_API_KEY` / `LIFI_API_KEY`, or
-  `ENABLE_LIFI=true` (LiFi routes keyless; its key only raises rate limits). A venue-less deployment
-  must opt into detection-only mode explicitly (`ALLOW_DETECTION_ONLY=true`).
+- At least one enabled **swap venue** — a `ZEROX_API_KEY` / `ONEINCH_API_KEY` / `LIFI_API_KEY` /
+  `RIALTO_API_KEY`, or `ENABLE_LIFI=true` (LiFi routes keyless; its key only raises rate limits). A
+  venue-less deployment must opt into detection-only mode explicitly (`ALLOW_DETECTION_ONLY=true`).
 
 ## Configuration
 
@@ -61,6 +61,7 @@ Env vars (fail-loud on a missing required var, an unknown chain, or a malformed 
 | `LIQUIDATION_CANDIDATES_API_URL`                                    | no       | partner API     | Borrower-discovery endpoint override                                                                                                                                                                                                                                                                                                             |
 | `HEALTH_FACTOR_LTE`                                                 | no       | `1.02`          | Discovery health-factor cutoff (min `1.0` — throws below)                                                                                                                                                                                                                                                                                        |
 | `ZEROX_API_KEY` / `ONEINCH_API_KEY` / `LIFI_API_KEY`                | no       | —               | Each key **enables** its venue; LiFi also via `ENABLE_LIFI` (keyless)                                                                                                                                                                                                                                                                            |
+| `RIALTO_API_KEY`                                                    | no       | —               | Enables Rialto on Robinhood (`4663`); set on Base, the bot refuses to start                                                                                                                                                                                                                                                                      |
 | `ENABLE_LIFI`                                                       | no       | `false`         | Enable LiFi without a key                                                                                                                                                                                                                                                                                                                        |
 | `ALLOW_DETECTION_ONLY`                                              | no       | `false`         | Opt-in: boot with zero venues (discover + log only, skip every liquidation). Without it, zero venues is a startup error                                                                                                                                                                                                                          |
 | `EXCLUDE_COLLATERALS`                                               | no       | —               | Comma-separated collateral deny-list (skipped with `config.no_swap_path`)                                                                                                                                                                                                                                                                        |
@@ -70,7 +71,7 @@ Env vars (fail-loud on a missing required var, an unknown chain, or a malformed 
 | `MAX_ROUTE_IMPACT_BPS`                                              | no       | `500`           | Reject aggregator routes this far below the oracle ref                                                                                                                                                                                                                                                                                           |
 | `PENDLE_SLIPPAGE_BPS`                                               | no       | `50`            | Slippage for the Pendle PT → underlying unwrap hop (before the downstream venue sells)                                                                                                                                                                                                                                                           |
 | `QUOTE_TIMEOUT_MS` / `HTTP_RPS` / `HTTP_BURST` / `HTTP_MAX_RETRIES` | no       | see `config.ts` | Aggregator HTTP tunables                                                                                                                                                                                                                                                                                                                         |
-| `BACKOFF_BASE_BLOCKS` / `BACKOFF_MAX_BLOCKS`                        | no       | `2` / `64`      | Per-position failure backoff                                                                                                                                                                                                                                                                                                                     |
+| `BACKOFF_BASE_BLOCKS` / `BACKOFF_MAX_BLOCKS`                        | no       | chain-dependent | Per-position failure backoff, in blocks. The defaults are 4 s and 128 s in the chain's blocks: `20` / `640` on Base, `40` / `1280` on Robinhood                                                                                                                                                                                                  |
 | `BETTERSTACK_SOURCE_TOKEN` / `BETTERSTACK_INGESTING_HOST`           | no       | —               | Opt-in log shipping; when both are set the bot's in-process loglayer transport ships structured logs to BetterStack (inert otherwise)                                                                                                                                                                                                            |
 | `BETTERSTACK_HEARTBEAT_URL`                                         | no       | —               | Optional Better Stack Uptime heartbeat URL, pinged every minute; failures only log a warning and never interrupt liquidations                                                                                                                                                                                                                    |
 | `CPU_PROFILE`                                                       | no       | —               | Opt-in CPU profiling: `on` records a 10 s CPU profile every 15 minutes, and when the event loop stalls 200 ms or more, at most once per 5 minutes, and logs its top functions by self time as `process.profile`. Unset, nothing is profiled; any other value logs `health.misconfigured`. The bot logs `process.health` every minute either way. |
@@ -83,8 +84,8 @@ container the runtime env remains unsuffixed because each service runs exactly o
 ### Venues
 
 There is no per-collateral routing file. Venues are **enabled by key presence** (`ZEROX_API_KEY`,
-`ONEINCH_API_KEY`, `LIFI_API_KEY` — or `ENABLE_LIFI=true` for keyless LiFi), and for each
-liquidatable position a background probe cache ranks the enabled venues best-first for the
+`ONEINCH_API_KEY`, `LIFI_API_KEY`, `RIALTO_API_KEY` — or `ENABLE_LIFI=true` for keyless LiFi), and
+for each liquidatable position a background probe cache ranks the enabled venues best-first for the
 `(collateral, loan)` pair (log-scaled indicative quotes on an isolated rate budget, interpolated at
 the seize size — see `PROBE_LADDER`/`PROBE_STALE_MS`/`PROBE_HTTP_RPS`; ladder sizes are whole
 collateral tokens here, since this bot wires no USD price source). The firm quote goes to the top
@@ -92,6 +93,12 @@ venue and falls through to the next on failure, so a transient venue outage cost
 correctness. The curve also predicts that venue's own output to set the quote's min-out denominator,
 but only while it is fresher than the package's prediction-age ceiling — well under this bot's
 ten-minute `PROBE_STALE_MS`, so an older curve simply pays the two-pass derivation's extra call.
+
+Rialto is accepted only on the router pinned for the chain in `@repo/swaps` (`RIALTO_ROUTER`). When
+Rialto rotates its router, every Rialto probe and quote fails as `api_error` and the walk falls
+through to the next venue, so a deployment with Rialto as its only venue stops liquidating. To
+recover, read the new router from Rialto's RouterRegistry (feature `2`, `ownerOf(2)`), update the
+pin, and redeploy.
 Collateral that wraps an ERC-4626 vault or a Pendle PT is auto-unwrapped before the venue swap.
 `EXCLUDE_COLLATERALS` is the operator's deny-list for collaterals the bot must never seize/hold.
 
@@ -189,8 +196,9 @@ unsuffixed keys:
   other than the partner API.
 - `LIQUIDATOR_PRIVATE_KEY`. Each release holds its own account: two releases that share a key are
   two signers with two ledgers.
-- The venue keys: `ZEROX_API_KEY`, `ONEINCH_API_KEY`, `LIFI_API_KEY`. Each one enables its venue. A
-  release with none sets `ALLOW_DETECTION_ONLY=true` in `env`, or the bot refuses to start.
+- The venue keys: `ZEROX_API_KEY`, `ONEINCH_API_KEY`, `LIFI_API_KEY`, `RIALTO_API_KEY`. Each one
+  enables its venue. A release with none sets `ALLOW_DETECTION_ONLY=true` in `env`, or the bot
+  refuses to start.
 - `BETTERSTACK_SOURCE_TOKEN` and `BETTERSTACK_INGESTING_HOST`, and optionally
   `BETTERSTACK_HEARTBEAT_URL`.
 
@@ -397,8 +405,8 @@ against whatever the cache already holds, so a cold pair costs the preparation n
 configured order. The sweep itself runs on the separate probe client at `PROBE_HTTP_RPS`, worst case
 roughly ladder points per venue. It takes the best-first venue order
 (enabled-but-unranked venues appended so a probe hiccup can't hide a venue), and fetches **one**
-executable quote from the top venue — `0x` / `1inch` / `lifi` (one rate-limited API call,
-route-bound fixed sell amount; LiFi routes keyless) — falling through to the next venue on failure.
+executable quote from the top venue — `0x` / `1inch` / `lifi` / `rialto` (one rate-limited API
+call, route-bound fixed sell amount; LiFi routes keyless) — falling through to the next venue on failure.
 A free oracle-based route-quality check (against the full-path oracle reference) rejects any route
 more than `MAX_ROUTE_IMPACT_BPS` below it. Quotes are made only for the small liquidatable set, and
 never for a position that is backed off. A failed quote (a venue error or timeout, no acceptable

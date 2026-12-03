@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..')
-const FRAMEWORK = 'framework'
+const SPEC_ROOTS = ['framework', 'bots']
 const ENFORCE_EVIDENCE = true
 
 const EXEMPT_SECTIONS = new Set(['What is deliberately left out', 'Residual risks', 'Traces'])
@@ -431,21 +432,41 @@ export const specFindings = (spec: string, testSources: readonly string[]) => {
 }
 
 const sourcesUnder = (dir: string): string[] =>
-  readdirSync(dir, { withFileTypes: true, recursive: true })
-    .filter(entry => entry.isFile() && TEST_SOURCE.test(entry.name))
-    .map(entry => readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
+  existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true, recursive: true })
+        .filter(entry => entry.isFile() && TEST_SOURCE.test(entry.name))
+        .map(entry => readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
+    : []
+
+const specFiles = () =>
+  execFileSync(
+    'git',
+    [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '--',
+      ...SPEC_ROOTS.map(root => `:(glob)${root}/**/SPEC.md`)
+    ],
+    { cwd: REPO_ROOT, encoding: 'utf8' }
+  )
+    .split('\0')
+    .filter(file => file !== '' && existsSync(path.join(REPO_ROOT, file)))
+
+const packageOf = (file: string): string => {
+  const dir = path.dirname(file)
+  return existsSync(path.join(REPO_ROOT, dir, 'package.json')) ? dir : packageOf(dir)
+}
 
 if (import.meta.main) {
   let unresolvedCount = 0
   let unevidencedCount = 0
-  const framework = path.join(REPO_ROOT, FRAMEWORK)
-  const packages = existsSync(framework) ? readdirSync(framework).toSorted() : []
-  for (const pkg of packages) {
-    const spec = path.join(FRAMEWORK, pkg, 'SPEC.md')
-    if (!existsSync(path.join(REPO_ROOT, spec))) continue
+  for (const spec of specFiles()) {
     const { unresolved, unevidenced } = specFindings(
       readFileSync(path.join(REPO_ROOT, spec), 'utf8'),
-      sourcesUnder(path.join(REPO_ROOT, FRAMEWORK, pkg, 'test'))
+      sourcesUnder(path.join(REPO_ROOT, packageOf(spec), 'test'))
     )
     for (const { line, quote } of unresolved)
       console.error(`${spec}:${line}  spec-citation: "${quote}" names no test title`)

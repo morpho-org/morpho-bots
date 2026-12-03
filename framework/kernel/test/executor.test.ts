@@ -2,7 +2,7 @@ import { createGraph, createRunner, every, lane, sourceWrite } from '@repo/engin
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { KernelEffects, GuardVerdict } from '../src/executor'
+import type { KernelEffects, GuardVerdict, SignedTx } from '../src/executor'
 import type { Command, KernelEvent, KernelState, Plan } from '../src/types'
 
 import { createExecutor } from '../src/executor'
@@ -223,6 +223,44 @@ describe('the executor', () => {
       stop: () => {}
     })
     expect(written).toStrictEqual([{ type: 'EffectFailed', request: command!.request }])
+  })
+
+  it('settles a request whose signer result it cannot read as a failed effect', async () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    const [command] = h.pending('sign')
+    const written: KernelEvent[] = []
+    const errors: string[] = []
+    const executor = createExecutor({
+      config: h.config,
+      kernel: createKernel(h.config),
+      store: { read: () => Promise.resolve(null), write: () => Promise.resolve() },
+      effects: {
+        signTx: (_payload, _candidate, guard) => {
+          guard.mayAct()
+          return Promise.resolve(undefined as unknown as SignedTx)
+        }
+      } as KernelEffects,
+      effectTimeoutMs: 1_000,
+      onError: source => void errors.push(source)
+    })
+    await executor.execute(command!, {
+      signal: new AbortController().signal,
+      emittedAt: 0,
+      now: () => h.now,
+      write: event => void written.push(event),
+      note: () => {},
+      state: () => h.state,
+      stop: () => {}
+    })
+    expect(written).toStrictEqual([{ type: 'EffectFailed', request: command!.request }])
+    expect(errors).toStrictEqual(['effect'])
+    const next = written.flatMap(event => h.send(event))
+    expect(next.filter(c => c.type === 'sign' || c.type === 'broadcast')).toStrictEqual([])
+    expect(h.state.outstanding[command!.request]).toBeUndefined()
+    expect(h.state.slot).toBeUndefined()
+    expect(h.lastReason('liq')).toBe('sign failed')
   })
 
   it.each([

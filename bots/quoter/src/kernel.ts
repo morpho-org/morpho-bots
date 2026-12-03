@@ -1,6 +1,6 @@
 import type {
+  DurableEntry,
   DurableLedger,
-  Entry,
   KernelActivity,
   KernelChain,
   KernelConfig,
@@ -27,6 +27,7 @@ import {
   createKernelEffects,
   createKeystoreAccount,
   createKmsAccount,
+  kernelLedgerName,
   type KeystoreDependencies,
   type KmsSigner,
   type Logger,
@@ -119,7 +120,7 @@ const AFFIRMATION_CYCLES = 3
 
 /** The ledger file for one chain and signer, beside the strategy state. */
 const kernelLedgerPath = (chainId: number, signer: Address, directory?: string) =>
-  join(strategyStateDirectory(directory), `kernel-${chainId}-${signer.toLowerCase()}.json`)
+  join(strategyStateDirectory(directory), kernelLedgerName(chainId, signer))
 
 const operationRules = (config: ConfigService): PolicyRule[] => {
   const policy = config.writePolicy!
@@ -395,37 +396,28 @@ export const createKernelLog =
     }
   }
 
-/** How a ledger read from disk is handed to a dry kernel: every entry, with no candidate open. */
+/**
+ * How a ledger read from disk is handed to a dry kernel: every entry as stored, with no candidate
+ * open. A revoking entry is handed back to its prior state, as the kernel hands back a withdrawal
+ * no nonce owns, since the dry ledger holds no nonce for it to name. It counts as affirmed now, so
+ * the dry run's own startup withdrawal ends it rather than the stale-offer guard, which a revoking
+ * entry never meets.
+ */
 const dryLedger = (
   config: ConfigService,
-  entries: Readonly<Record<string, Entry>>
+  entries: Readonly<Record<string, DurableEntry>>
 ): DurableLedger | undefined => {
-  const kept = Object.entries(entries).flatMap(([id, entry]) =>
-    entry.state === 'exposed' || entry.state === 'live' || entry.state === 'revoking'
-      ? [
-          [
-            id,
-            {
-              spec: entry.spec,
-              state: entry.state,
-              intentId: entry.intentId,
-              validator: entry.validator,
-              creators: entry.creators,
-              deadCreators: entry.deadCreators,
-              origin: entry.origin!,
-              consumedFinal: entry.consumedFinal,
-              compensate: entry.compensate,
-              affirmedBy: entry.affirmedAt
-            }
-          ] as const
-        ]
-      : []
-  )
-  if (kept.length === 0) return undefined
+  if (Object.keys(entries).length === 0) return undefined
   return {
     header: { format: LEDGER_FORMAT, chainId: config.chainId, account: config.setup.maker, seq: 1 },
     nextNonce: null,
-    entries: Object.fromEntries(kept),
+    entries: Object.fromEntries(
+      Object.entries(entries).map(([id, entry]) => {
+        if (entry.state !== 'revoking') return [id, entry]
+        const { neutralizing: _, ...rest } = entry
+        return [id, { ...rest, state: entry.prior ?? 'exposed', affirmedBy: Date.now() }]
+      })
+    ),
     nonces: {},
     submissions: {},
     watermarks: {},
@@ -518,13 +510,14 @@ export const followedChain = (
  * A kernel that signs and sends nothing, starting from what an earlier run's ledgers hold: the real
  * reducer on a dry world whose receipts emit what the quoter's transactions would.
  * @param config - Validated runtime config.
- * @param entries - The maker's entries the ledgers on disk record, for a read-only run.
+ * @param entries - The maker's entries as the ledgers on disk record them, for a read-only run; a
+ * revoking one starts handed back to its prior state, affirmed as of now.
  * @returns The dry kernel hosting.
  * @remarks Without a chain to follow, the dry kernel fabricates every block.
  */
 export const dryHosting = (
   config: ConfigService,
-  entries: Readonly<Record<string, Entry>> = {},
+  entries: Readonly<Record<string, DurableEntry>> = {},
   {
     writeEvent,
     follow

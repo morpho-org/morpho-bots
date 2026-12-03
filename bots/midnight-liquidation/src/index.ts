@@ -125,9 +125,9 @@ async function main() {
   })
   await tryCatch(listedMarkets.refresh())
 
-  // Token USD prices order positions and denominate the probe ladder, and fail open on both counts:
-  // an unpriced token ranks last and its ladder falls back to whole collateral tokens. They share the
-  // candidates endpoint's base URL, so pointing the bot at a staging host moves both.
+  // Token USD prices order positions and denominate the probe ladder, failing open, and bound a
+  // liquidation's gas, failing closed. They share the candidates endpoint's base URL, so pointing
+  // the bot at a staging host moves both.
   const tokenPrices = createTokenPriceSource({
     apiUrl: config.discovery.apiUrl,
     apiKey: config.morphoApiKey,

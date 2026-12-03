@@ -1,13 +1,23 @@
 import type { Hex } from 'viem'
 
+import {
+  MarketParams,
+  MarketUtils,
+  MAX_CONTINUOUS_FEE,
+  midnightAbi
+} from '@morpho-org/midnight-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
-import { encodeAbiParameters } from 'viem'
+import { createClient, custom, encodeAbiParameters, getAbiItem, zeroAddress } from 'viem'
+import { base } from 'viem/chains'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { ConfigService } from '../../../src/config/config.service'
 
 import { createWorldReads } from '../../../src/infrastructure/engine/world-reads'
-import { createReadClients } from '../../../src/infrastructure/provider/read-clients'
+import {
+  createReadClients,
+  type ReadClient
+} from '../../../src/infrastructure/provider/read-clients'
 
 const CHAIN_ID = 8453
 const maker: Hex = '0x1111111111111111111111111111111111111111'
@@ -61,6 +71,83 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+const [marketTuple] = getAbiItem({ abi: midnightAbi, name: 'toMarket' }).outputs
+
+/** The batched lens read's answer, `(Output[] results, uint256[] skipped)`, as viem decodes it. */
+const lensAnswer = [
+  {
+    type: 'tuple[]',
+    components: [
+      { ...marketTuple, name: 'market' },
+      {
+        name: 'state',
+        type: 'tuple',
+        components: getAbiItem({ abi: midnightAbi, name: 'marketState' }).outputs
+      },
+      {
+        name: 'position',
+        type: 'tuple',
+        components: getAbiItem({ abi: midnightAbi, name: 'position' }).outputs
+      },
+      { name: 'collateral', type: 'uint128[]' }
+    ]
+  },
+  { type: 'uint256[]' }
+] as const
+
+const lensParams = {
+  chainId: BigInt(CHAIN_ID),
+  midnight: config.setup.midnight,
+  loanToken: config.setup.loanAsset,
+  collateralParams: [
+    {
+      token: '0x4200000000000000000000000000000000000006',
+      lltv: 860_000_000_000_000_000n,
+      liquidationCursor: 300_000_000_000_000_000n,
+      oracle: '0x663BECd10daE6C4A3Dcd89F1d76c1174199639B9'
+    }
+  ],
+  maturity: 2_000n,
+  rcfThreshold: 0n,
+  enterGate: zeroAddress,
+  liquidatorGate: zeroAddress
+} as const
+const lensMarketId = MarketUtils.toId(new MarketParams(lensParams))
+
+const lensRead = (continuousFee: number) =>
+  encodeAbiParameters(lensAnswer, [
+    [
+      {
+        market: lensParams,
+        state: {
+          totalUnits: 0n,
+          lossFactor: 0n,
+          withdrawable: 0n,
+          continuousFeeCredit: 0n,
+          settlementFeeCbp0: 0,
+          settlementFeeCbp1: 0,
+          settlementFeeCbp2: 0,
+          settlementFeeCbp3: 0,
+          settlementFeeCbp4: 0,
+          settlementFeeCbp5: 0,
+          settlementFeeCbp6: 0,
+          continuousFee,
+          tickSpacing: 1
+        },
+        position: {
+          credit: 0n,
+          pendingFee: 0n,
+          lastLossFactor: 0n,
+          lastAccrual: 1_000n,
+          debt: 0n,
+          collateralBitmap: 0n
+        },
+        collateral: [0n]
+      }
+    ],
+    []
+  ])
+
 describe('the production world reads', () => {
   test('read each chain value at the block they are pinned to by hash', async () => {
     const blocks = node()
@@ -88,5 +175,24 @@ describe('the production world reads', () => {
     expect(blocks.length).toBeGreaterThanOrEqual(5)
     for (const pinned of blocks)
       expect(pinned).toEqual({ blockHash: REORGED, requireCanonical: true })
+  })
+
+  test('refuse an encoded continuous fee Midnight cannot hold, for the market and its position', async () => {
+    const answer = lensRead(Number(MAX_CONTINUOUS_FEE) + 1)
+    const client = createClient({
+      chain: base,
+      transport: custom({ request: async () => answer })
+    }) as unknown as ReadClient
+    const reads = createWorldReads(config, client)
+    const block = blockOf(HELD)
+    const refused = expect.objectContaining({
+      name: 'LadderAdapterError',
+      operation: 'market-continuous-fee'
+    })
+
+    await expect(reads.readMarket(lensMarketId, block)).rejects.toThrow(refused)
+    expect(await reads.readPositions([lensMarketId], block, block.timestamp)).toEqual([
+      { status: 'rejected', reason: refused }
+    ])
   })
 })

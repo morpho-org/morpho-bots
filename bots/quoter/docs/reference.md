@@ -452,7 +452,8 @@ Every `*Assets` field is an unsigned raw smallest-unit amount of the configured 
 `*Bps` field is an integer basis-point value (`100` = one percentage point). Both serialize as
 decimal strings, because the kit logger flattens `bigint` before loglayer sees it. Counts
 (`omittedRungs`, `clearedRungs`, `configuredRungs`, `fundedRungs`, `rungs`)
-and the cadence fields (`ladderIntervalSeconds`, `bootstrapIntervalSeconds`) are plain numbers, and
+and the cadence and window fields (`ladderIntervalSeconds`, `bootstrapIntervalSeconds`,
+`referenceLookbackSeconds`) are plain numbers, and
 `maturityTimestamp` is a Unix-seconds `bigint`. The bot never reads token decimals, so nothing is
 human-scaled: a consumer resolves decimals from the `loanAsset` address shipped in `bot.configured`.
 
@@ -460,7 +461,7 @@ human-scaled: a consumer resolves decimals from the `loanAsset` address shipped 
 
 | Event                            | Fires when                                                                                                                                                                  | Fields                                                                                                                                                                                                                                                                 |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bot.configured`                 | Once per process start, from the validated configuration                                                                                                                    | `bootstrapIntervalSeconds`, `loanAsset`, `referenceMode` (`static` \| `variable` \| `mixed`), `readOnly`                                                                                                                                                               |
+| `bot.configured`                 | Once per process start, from the validated configuration                                                                                                                    | `bootstrapIntervalSeconds`, `loanAsset`, `referenceMode` (`static` \| `variable` \| `mixed`), `referenceLookbackSeconds` (the window `variable_rate_avg` averages the reference market over; unused when `referenceMode` is `static`), `readOnly`                      |
 | `market.configured`              | Once per configured market, immediately after `bot.configured`                                                                                                              | `marketId`, `ladder`, `bootstrap` (which workflows the market is configured for), `ladderIntervalSeconds?` (that market's own `loopIntervalSeconds`; absent for a bootstrap-only market, whose cadence is `bootstrapIntervalSeconds`)                                  |
 | `bot.failed`                     | A terminal failure stops the process; one per process                                                                                                                       | `workflow?` (`setup-check` \| `bootstrap` \| `ladder`; absent on the process-level record), `reason`, `errorName?`                                                                                                                                                     |
 | `cycle.completed`                | Once per market per bootstrap/ladder cycle, and once per setup check                                                                                                        | `workflow` (`setup-check` \| `bootstrap` \| `ladder`), `marketId?` (absent for `setup-check`), `status` (`ready` \| `failed` for `setup-check`), `stage?`, `action?`, `reason?`, `errorName?`, `adapterOperation?`                                                     |
@@ -557,8 +558,9 @@ missing a cycle from one that never configured that workflow. Both manifest reco
 `bootstrap` and `ladder` commands are operator tools and emit no manifest, so absence scoping applies
 to the deployed `start` process.
 One process-wide shortest interval made slower markets look overdue. `bot.configured` scopes the
-process-wide `bootstrapIntervalSeconds` and identifies the loan asset and mode. Both are re-emitted
-on every process start, so the scope follows configuration changes across a redeploy.
+process-wide `bootstrapIntervalSeconds` and identifies the loan asset, mode, and reference window.
+Both are re-emitted on every process start, so the scope follows configuration changes across a
+redeploy.
 
 `bot.failed` covers the two incidents no cycle record can describe: a readiness check that fails
 during startup, before any market may act, and a halt, where one workflow's failure stops the whole

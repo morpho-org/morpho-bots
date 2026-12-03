@@ -153,6 +153,26 @@ describe('images', () => {
     expect(rootImages).toEqual([])
   })
 
+  it('ship without npm, npx or corepack', () => {
+    const bundled = [
+      '/usr/local/lib/node_modules/npm',
+      '/usr/local/lib/node_modules/corepack',
+      '/usr/local/bin/npm',
+      '/usr/local/bin/npx',
+      '/usr/local/bin/corepack'
+    ]
+    for (const file of dockerfiles) {
+      const stage = finalStage(file).replace(/\\\r?\n[ \t]*/g, ' ')
+      const run = /^RUN\b.*\brm -r\b.*$/m.exec(stage)?.[0] ?? ''
+      const removal = run
+        .split('&&')
+        .map(command => command.trim())
+        .find(command => /^(\S*\/)?rm -r /.test(command))
+      expect(run, file).not.toMatch(/[|;]/)
+      expect(removal?.split(/\s+/).slice(2), file).toEqual(bundled)
+    }
+  })
+
   it('use the Node version in .nvmrc', () => {
     const tags = dockerfiles.flatMap(file =>
       [...read(file).matchAll(/^FROM node:(\S+)/gm)].map(([, tag]) => ({ file, tag }))

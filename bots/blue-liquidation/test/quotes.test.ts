@@ -85,6 +85,7 @@ function fakeSelector(
         clamped: options.clamped ?? false,
         ageMs: 0
       })),
+    decimalsOf: async () => 18,
     curveOf: () => undefined,
     snapshot: () => []
   }

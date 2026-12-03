@@ -1,3 +1,4 @@
+import type { DurableEntry } from '@repo/kernel'
 import type { Address } from 'viem'
 
 import { Offer, Tree } from '@morpho-org/midnight-sdk'
@@ -11,8 +12,11 @@ import { join } from 'node:path'
 import { zeroAddress } from 'viem'
 import { describe, expect, test } from 'vitest'
 
-import { LedgerRefusedError } from '../../../src/errors'
-import { readLedgerGroups } from '../../../src/infrastructure/kernel/quoter-ownership'
+import { LedgerRefusedError, StrategyStateVersionError } from '../../../src/errors'
+import {
+  readLedgerEntries,
+  readLedgerGroups
+} from '../../../src/infrastructure/kernel/quoter-ownership'
 import { ledgerText } from '../../fixtures/kernel-ledger'
 
 const CHAIN = 8453
@@ -143,4 +147,36 @@ describe('readLedgerGroups', () => {
       )
     }
   )
+})
+
+describe('readLedgerEntries', () => {
+  test('returns each entry exactly as its ledger stores it, skipping files that are no ledger on the chain', async () => {
+    const ledger = decodeLedger(ledgerOf(makerA, signerA).text)
+    const [[id, entry]] = Object.entries(ledger.entries) as [[string, DurableEntry]]
+    const stored = {
+      ...ledger,
+      entries: { [id]: { ...entry, prior: 'exposed' as const, affirmedBy: 1_234 } }
+    }
+    await withLedgers(
+      {
+        [`kernel-${CHAIN}-${signerA.toLowerCase()}.json`]: encodeLedger(stored),
+        [`kernel-1-${signerA.toLowerCase()}.json`]: 'not a ledger',
+        'notes.json': 'not a ledger'
+      },
+      async directory => {
+        expect(await readLedgerEntries(CHAIN, makerA, directory)).toStrictEqual(stored.entries)
+      }
+    )
+  })
+
+  test('refuses a file named as a ledger on the chain that names no address', async () => {
+    await withLedgers(
+      { [`kernel-${CHAIN}-0x1234.json`]: ledgerOf(makerA, signerA).text },
+      async directory => {
+        await expect(readLedgerEntries(CHAIN, makerA, directory)).rejects.toBeInstanceOf(
+          StrategyStateVersionError
+        )
+      }
+    )
+  })
 })

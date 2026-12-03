@@ -90,20 +90,23 @@ describe('liquidatorKernel', () => {
         maxEvidenceAgeBlocks: config.maxEvidenceAgeBlocks,
         maxSimLagBlocks: config.maxSimLagBlocks,
         stuckBlocks: config.stuckBlocks,
-        reorgDepth
+        reorgDepth,
+        backoff: settings.backoff
       }
     }
     expect(windows(8453)).toEqual({
       maxEvidenceAgeBlocks: 340,
       maxSimLagBlocks: 30,
       stuckBlocks: 40,
-      reorgDepth: 3_000
+      reorgDepth: 3_000,
+      backoff: { baseBlocks: 20, maxBlocks: 640 }
     })
     expect(windows(4663)).toEqual({
       maxEvidenceAgeBlocks: 680,
       maxSimLagBlocks: 60,
       stuckBlocks: 80,
-      reorgDepth: 6_000
+      reorgDepth: 6_000,
+      backoff: { baseBlocks: 40, maxBlocks: 1_280 }
     })
   })
 

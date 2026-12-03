@@ -1,4 +1,11 @@
-import type { Command, KernelActivity, KernelEvent, KernelState } from '@repo/kernel'
+import type {
+  Command,
+  DurableEntry,
+  DurableLedger,
+  KernelActivity,
+  KernelEvent,
+  KernelState
+} from '@repo/kernel'
 import type { AddressInfo } from 'node:net'
 import type { Address, Hex, PrivateKeyAccount, TransactionSerialized } from 'viem'
 
@@ -11,7 +18,7 @@ import {
   Tree
 } from '@morpho-org/midnight-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
-import { createKernel } from '@repo/kernel'
+import { createKernel, validateLedger } from '@repo/kernel'
 import { FakeChain, MemoryStore, startKernel } from '@repo/kernel/testing'
 import { NONCE_FILL_MAX_GAS } from '@repo/kit'
 import {
@@ -242,6 +249,45 @@ describe('quoter kernel reorg window', () => {
       }
     }
   )
+})
+
+describe('quoter dry kernel', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const NO_CALL = { kind: 'tx', to: zeroAddress, data: '0x', value: 0n } as const
+  const stored = (id: string, held: Partial<DurableEntry> = {}): DurableEntry => ({
+    spec: { id, exposure: 'inclusion', resources: {}, cap: 0n, expiry: 0n, neutralizer: NO_CALL },
+    state: 'live',
+    intentId: 'ladder:publish:1',
+    validator: 'test@1',
+    creators: [4],
+    deadCreators: [],
+    origin: { payload: NO_CALL },
+    consumedFinal: 5n,
+    compensate: true,
+    affirmedBy: 1_234,
+    ...held
+  })
+
+  test('starts from every stored entry as stored, and one being withdrawn handed back to its prior state, affirmed now', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(9_000_000)
+    const config = ConfigService.from(environment('ecrecoverRatifier'))
+    const live = stored('live', { prior: 'exposed' })
+    const revoking = stored('revoking', {
+      state: 'revoking',
+      prior: 'live',
+      neutralizing: { nonce: 3 }
+    })
+
+    const ledger = await dryHosting(config, { live, revoking }).store.read()
+
+    expect(validateLedger(ledger, quoterKernelConfig(config, maker.address))).toBe(ledger)
+    const { neutralizing: _, ...handedBack } = revoking
+    expect((ledger as DurableLedger).entries).toStrictEqual({
+      live,
+      revoking: { ...handedBack, state: 'live', affirmedBy: 9_000_000 }
+    })
+  })
 })
 
 describe('quoter kernel plans', () => {

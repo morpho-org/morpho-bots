@@ -1,7 +1,7 @@
 import type { BatchLensTransportType } from '@repo/utils'
 import type { Address, Client, ContractFunctionReturnType, Hex, Transport } from 'viem'
 
-import { AccrualPosition, Market } from '@morpho-org/midnight-sdk'
+import { AccrualPosition, Market, MAX_CONTINUOUS_FEE } from '@morpho-org/midnight-sdk'
 import { blockTagAt } from '@repo/kit'
 import { readDeploylessBatchLens } from '@repo/utils'
 import { sol, solFile } from 'soltag'
@@ -111,7 +111,9 @@ export const readMarketLens = (
  * @param expected - The market ID it was read for, and the chain and Midnight singleton it must name.
  * @returns The market, its collateral params normalized by the SDK.
  * @throws `LadderAdapterError('position-unavailable')` for a declined element or one naming another
- * market, chain, or singleton; the SDK's own error for params it rejects.
+ * market, chain, or singleton; `LadderAdapterError('market-continuous-fee')` for a continuous fee
+ * Midnight cannot hold, which every offer would otherwise sign as its fee cap; the SDK's own error
+ * for params it rejects.
  */
 export const lensMarket = (
   outputs: ReadonlyMap<Hex, MarketLensOutput>,
@@ -144,6 +146,9 @@ export const lensMarket = (
     market.id.toLowerCase() !== expected.marketId.toLowerCase()
   )
     throw new LadderAdapterError('position-unavailable')
+  const { continuousFee } = market
+  if (!Number.isInteger(continuousFee) || continuousFee < 0 || continuousFee > MAX_CONTINUOUS_FEE)
+    throw new LadderAdapterError('market-continuous-fee')
   return market
 }
 

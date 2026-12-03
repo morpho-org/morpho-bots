@@ -34,6 +34,7 @@ const VENUE_AUTH: Record<HttpVenue, (key: string | undefined) => Record<string, 
   lifi: (key): Record<string, string> => (key ? { 'x-lifi-api-key': key } : {}),
   // LiquidSwap (liqd.ag) is keyless — no auth header.
   liquidswap: () => ({}),
+  rialto: key => ({ Authorization: `Bearer ${key ?? ''}` }),
   // Pendle's hosted SDK is keyless — no auth header.
   pendle: () => ({})
 }
@@ -49,6 +50,9 @@ const VENUE_NO_ROUTE: Record<HttpVenue, (status: number, body: unknown) => boole
   '0x': () => false,
   liquidswap: () => false,
   pendle: () => false,
+  // Rialto answers no route, an unsupported token and a bad parameter alike: 400 with a free-text
+  // `error`. Nothing in the body tells them apart, so every 4xx stays a refused request.
+  rialto: () => false,
   // https://api.business.1inch.com/swagger-docs/swap/swagger/ethereum-json: 400 with a `code`.
   '1inch': (status, body) =>
     status === 400 &&

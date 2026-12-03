@@ -1,4 +1,4 @@
-import type { KernelState } from '@repo/kernel'
+import type { Entry, KernelState } from '@repo/kernel'
 import type { Hex } from 'viem'
 
 import { MarketUtils } from '@morpho-org/midnight-sdk'
@@ -36,9 +36,20 @@ export type QuoterOwnership = Readonly<{
   withdrawnGroupIds: () => readonly Hex[]
 }>
 
+/** What ownership reads of the kernel's state, so the ledgers on disk can stand in for it. */
+type OwnedState = Readonly<{
+  entries: Readonly<
+    Record<
+      string,
+      Pick<Entry, 'spec' | 'state' | 'intentId' | 'origin' | 'compensate' | 'retireEvidence'>
+    >
+  >
+  plans: KernelState['plans']
+}>
+
 const lower = (groupId: string) => groupId.toLowerCase() as Hex
 
-const groupsOf = (state: KernelState | undefined, cache: GroupCache) => {
+const groupsOf = (state: OwnedState | undefined, cache: GroupCache) => {
   const entries = state?.entries ?? {}
   retainGroups(cache, entries)
   return kernelGroups(Object.values(entries), cache)
@@ -64,7 +75,7 @@ const retiredUnitsCapped = (group: KernelGroup) => {
 }
 
 /** A kept group's state; a group no entry holds yet is only kept while its plan executes. */
-const ladderGroupState = (state: KernelState | undefined, groupId: Hex): LadderGroupState => {
+const ladderGroupState = (state: OwnedState | undefined, groupId: Hex): LadderGroupState => {
   const entry = state?.entries[midnightCommitmentId(groupId)]
   if (entry?.state === 'revoking')
     return entry.retireEvidence === undefined ? 'withdrawing' : 'cancelled'
@@ -84,7 +95,7 @@ const ladderGroupState = (state: KernelState | undefined, groupId: Hex): LadderG
  * @returns The maker's ownership as world reads and preparations consume it.
  */
 export const holdingsOf = (
-  state: KernelState | undefined,
+  state: OwnedState | undefined,
   publications: readonly Publication[],
   {
     v0GroupIds,
@@ -159,7 +170,7 @@ export const holdingsOf = (
  * @returns Live accessors.
  */
 export const createQuoterOwnership = (
-  state: () => KernelState | undefined,
+  state: () => OwnedState | undefined,
   publications: () => readonly Publication[],
   {
     v0GroupIds,

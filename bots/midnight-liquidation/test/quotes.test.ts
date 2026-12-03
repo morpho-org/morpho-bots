@@ -94,7 +94,7 @@ function fakeSelector(
   options: { onRefresh?: () => Promise<void>; clamped?: boolean } = {}
 ) {
   const refreshed: VenuePair[] = []
-  const selector: Pick<VenueSelector, 'refresh' | 'select'> = {
+  const selector: Pick<VenueSelector, 'refresh' | 'select' | 'decimalsOf'> = {
     refresh: async pair => {
       refreshed.push(pair)
       if (options.onRefresh) await options.onRefresh()
@@ -107,7 +107,8 @@ function fakeSelector(
         costBpsRaw: null,
         clamped: options.clamped ?? false,
         ageMs: 0
-      }))
+      })),
+    decimalsOf: async () => 18
   }
   return { selector, refreshed }
 }
@@ -140,7 +141,7 @@ const unwrapsToLoan = (): Unwrapper & { resolved: () => number } => {
 }
 
 function compose(
-  selector: Pick<VenueSelector, 'refresh' | 'select'>,
+  selector: Pick<VenueSelector, 'refresh' | 'select' | 'decimalsOf'>,
   overrides: {
     venues?: ('0x' | '1inch')[]
     excludeCollaterals?: Address[]

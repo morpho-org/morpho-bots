@@ -42,7 +42,7 @@ const candidateOf = (plan: LiquidationPlan) => ({
  */
 export function composeQuoting(deps: {
   httpClient: RateLimitedClient
-  selector: Pick<VenueSelector, 'refresh' | 'select'>
+  selector: Pick<VenueSelector, 'refresh' | 'select' | 'decimalsOf'>
   chainId: number
   executor: Address
   venues: readonly Venue[]
@@ -77,6 +77,7 @@ export function composeQuoting(deps: {
     // tradable underlying, not an exotic collateral the venues can't quote.
     refresh: selector.refresh,
     select: selector.select,
+    decimalsOf: selector.decimalsOf,
     logger
   })
 

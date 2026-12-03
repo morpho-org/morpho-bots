@@ -3,7 +3,7 @@ import type { Logger, SimulateResult } from '@repo/kit'
 import type { QuoteOutcome, SwapPlan } from '@repo/swaps'
 import type { Address, Hex } from 'viem'
 
-import { formatUnits } from 'viem'
+import { formatUnits, getAddress } from 'viem'
 
 import type { Market } from './execution/encode-call'
 import type { PositionReading, Pricing, Readings, Sizing, SizingOptions } from './liquidation'
@@ -72,6 +72,7 @@ type Candidate = Readonly<{ plan: LiquidationPlan; surplus: bigint; surplusUsd: 
 type Verdict =
   | Readonly<{ kind: 'sent'; data: Hex; maxSpendWei?: bigint }>
   | Readonly<{ kind: 'retry' }>
+  | Readonly<{ kind: 'unpriced' }>
   | Readonly<{ kind: 'backoff'; reason?: 'gas_unaffordable' }>
   | Readonly<{ kind: 'skip'; reason: 'no_swap_path' | 'no_surplus' | 'reverted' }>
 
@@ -134,7 +135,10 @@ const expiredIn = <T>(readings: Readings<T>, now: number) =>
  * any price, route or curve past its expiry as absent, and works down that order
  * through quote, profitability and simulation, answering with the first that passes. A failed quote
  * or simulation backs the position off unless another alternative was only short of its ramping
- * incentive; a write-off's own revert never does, since it sells nothing.
+ * incentive; a write-off's own revert never does, since it sells nothing. While its loan or native
+ * token is unpriced, a liquidation is declined before any quote, without backing off, so the price
+ * write that completes its pricing prepares it again; once priced, its send holds no longer than
+ * the first of those two prices, which its spend bound rests on.
  */
 export const preparePosition = async (
   request: PrepareRequest<PositionReading>,
@@ -189,6 +193,12 @@ export const preparePosition = async (
   let skipped: 'no_swap_path' | 'no_surplus' | 'reverted' = 'no_swap_path'
   const weiOf = (units: bigint) =>
     nativeValueAt(pricing, { token: sizing.loanToken, units, native: deps.nativeToken }, now)
+  const pricedUntil = Math.min(
+    ...[sizing.loanToken, deps.nativeToken].map(token => {
+      const reading = pricing.prices[getAddress(token)]
+      return reading?.status === 'present' ? (reading.expiry ?? now) : now
+    })
+  )
   for (const { candidate, rank, attempted, attempts } of window) {
     const { plan } = candidate
     if (!attempted) {
@@ -220,10 +230,12 @@ export const preparePosition = async (
       context: { borrower, label, fields, weiOf },
       deps
     })
-    if (verdict.kind === 'sent')
+    if (verdict.kind === 'sent') {
+      const quotedUntil = deps.now() + deps.validForMs
       return {
         ok: true,
-        validUntil: deps.now() + deps.validForMs,
+        validUntil:
+          verdict.maxSpendWei === undefined ? quotedUntil : Math.min(quotedUntil, pricedUntil),
         ...(onRamp(plan) && { exemptFromBackoff: RAMP_EXEMPT }),
         ...(verdict.maxSpendWei !== undefined && { maxSpendWei: verdict.maxSpendWei }),
         steps: [
@@ -233,6 +245,8 @@ export const preparePosition = async (
           }
         ]
       }
+    }
+    if (verdict.kind === 'unpriced') return decline('unpriced', false)
     if (verdict.kind === 'backoff' && backoff !== 'failed') backoff = verdict.reason ?? 'failed'
     if (verdict.kind === 'retry') retry = true
     if (verdict.kind === 'skip' && skipped !== 'reverted') skipped = verdict.reason
@@ -259,9 +273,9 @@ type AttemptContext = Readonly<{
 
 /**
  * The fee ceiling of a simulated alternative expected to clear `profit` loan units: that profit in
- * wei less its L1 data fee, or none while it cannot be priced, which leaves the policy ceiling. A
- * ceiling whose first bid cannot keep its whole gas limit or meet the current base fee backs the
- * position off instead, unless the plan is on the ramp, whose profit grows by the block.
+ * wei less its L1 data fee; an unpriced profit declines. A ceiling whose first bid cannot keep its
+ * whole gas limit or meet the current base fee backs the position off instead, unless the plan is on
+ * the ramp, whose profit grows by the block.
  */
 const spendFor = async (
   plan: LiquidationPlan,
@@ -273,10 +287,7 @@ const spendFor = async (
   }: { data: Hex; context: AttemptContext; deps: PrepareDeps }
 ): Promise<Verdict> => {
   const profitWei = weiOf(profit)
-  if (profitWei === null) {
-    deps.logger.warn('gas.unpriced', fields)
-    return { kind: 'sent', data }
-  }
+  if (profitWei === null) return { kind: 'unpriced' }
   const fees = await deps.feesFor(data)
   const maxSpendWei = profitWei - fees.l1Data
   const bid = fees.firstBid(maxSpendWei)
@@ -311,6 +322,10 @@ const attempt = async (
   let swap: SwapPlan | null = null
   let profit = surplus
   if (!writeOff) {
+    if (context.weiOf(surplus) === null) {
+      deps.logger.warn('gas.unpriced', fields)
+      return { kind: 'unpriced' }
+    }
     const quote = await deps.quoteFor(plan, out, label)
     deps.stats.add(
       quote.firmCalls === undefined ? { firmCallsUnknown: 1 } : { firmCalls: quote.firmCalls }

@@ -1,4 +1,3 @@
-import type { KernelState } from '@repo/kernel'
 import type { Logger } from '@repo/kit'
 
 import type { MonitoringEvent } from './application/monitoring/monitoring-event'
@@ -165,7 +164,7 @@ export const createApplication = (
   /** Ownership read from the ledgers on disk, for a command that runs no kernel. */
   const ledgerOwnership = async (config: ConfigService) => {
     const entries = await readLedgerEntries(config.chainId, config.setup.maker)
-    const state = { entries, plans: {} } as unknown as KernelState
+    const state = { entries, plans: {} }
     return createQuoterOwnership(
       () => state,
       () => [],
@@ -366,7 +365,8 @@ export const createApplication = (
           readOnly: config.readOnly,
           bootstrap: config.bootstrap,
           ladder: config.ladder,
-          bootstrapIntervalSeconds: BOOTSTRAP_MONITOR_INTERVAL_MS / 1_000
+          bootstrapIntervalSeconds: BOOTSTRAP_MONITOR_INTERVAL_MS / 1_000,
+          referenceLookbackSeconds: Number(config.referenceLookbackSeconds)
         })) {
           await options.writeEvent?.(event)
         }

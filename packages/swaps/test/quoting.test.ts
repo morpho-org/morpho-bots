@@ -8,7 +8,7 @@ import type { QuoteLogger, QuoteRequest } from '../src/quoting'
 import type { QuoteOutcome, Swap, Venue } from '../src/types'
 import type { Unwrapper } from '../src/unwrappers/resolve'
 
-import { ONEINCH_ROUTER, ZEROX_ALLOWANCE_HOLDER } from '../src/constants'
+import { ONEINCH_ROUTER, RIALTO_ROUTER, ZEROX_ALLOWANCE_HOLDER } from '../src/constants'
 import { routeCostBps } from '../src/cost-bps.utils'
 import { InvalidProbeLadderError, QuoteError } from '../src/errors'
 import {
@@ -142,6 +142,24 @@ function liquidSwapBody(amountOut: string) {
   }
 }
 
+const RIALTO_CHAIN_ID = 4663
+const RIALTO_TARGET = RIALTO_ROUTER[RIALTO_CHAIN_ID]!
+
+// A Rialto-shaped allowance-settled quote body for REQUEST's 1000-unit sell on Robinhood.
+function rialtoBody(buyAmount: string, sellToken: Address = COLLATERAL) {
+  return {
+    chain_id: RIALTO_CHAIN_ID,
+    sell_token: sellToken,
+    buy_token: LOAN,
+    taker: EXECUTOR,
+    settlement: 'allowance',
+    sell_amount: '1000',
+    buy_amount: buyAmount,
+    min_buy_amount: buyAmount,
+    tx: { to: RIALTO_TARGET, data: '0x0def0000', value: '0' }
+  }
+}
+
 /**
  * A 0x stub that behaves like the real thing: it applies the slippage WE send to ITS OWN quote. That
  * is precisely why deriving the percentage against the oracle reference put the floor too low, so a
@@ -188,6 +206,10 @@ function composeMulti(
       swapFreeWithoutVenues?: boolean
       /** Runs after the pair is recorded, so a suite can hang, reject, or throw the sweep itself. */
       refresh?: (pair: { collateral: Address; loan: Address }) => Promise<void>
+      /** The sold token's decimals; 18 when absent. */
+      decimalsOf?: (token: Address) => Promise<number>
+      /** Base (8453) when absent. */
+      chainId?: number
     }
   }
 ) {
@@ -197,6 +219,7 @@ function composeMulti(
     amountIn: bigint
     referenceAmountOut?: bigint
   }[] = []
+  const decimalsRead: Address[] = []
   const events: { event: string; fields: Record<string, unknown> }[] = []
   const logger: QuoteLogger = {
     info: (event, fields = {}) => events.push({ event, fields }),
@@ -204,7 +227,7 @@ function composeMulti(
   }
   const quoting = composeMultiVenueQuoting({
     httpClient,
-    chainId: 8453,
+    chainId: options.chainId ?? 8453,
     executor: EXECUTOR,
     venues,
     baseUrls: {},
@@ -231,9 +254,13 @@ function composeMulti(
         }
       })
     },
+    decimalsOf: token => {
+      decimalsRead.push(token)
+      return options.decimalsOf?.(token) ?? Promise.resolve(18)
+    },
     logger
   })
-  return { ...quoting, refreshed, selected, events }
+  return { ...quoting, refreshed, selected, decimalsRead, events }
 }
 
 describe('composeMultiVenueQuoting', () => {
@@ -243,7 +270,7 @@ describe('composeMultiVenueQuoting', () => {
   })
 
   it('quotes the top-ranked venue when it passes route quality', async () => {
-    const { quoteFor } = composeMulti(
+    const { quoteFor, decimalsRead } = composeMulti(
       ['0x', '1inch'],
       [
         { venue: '0x', expectedOut: 1000n },
@@ -255,6 +282,8 @@ describe('composeMultiVenueQuoting', () => {
     expect(outcome.kind).toBe('swap')
     // 0x's AllowanceHolder spender proves the 0x arm won (not 1inch's router).
     expect(finalSpender(outcome)).toBe(ZEROX_ALLOWANCE_HOLDER)
+    // Base-unit venues never wait on a decimals read.
+    expect(decimalsRead).toEqual([])
   })
 
   it('falls through to the runner-up venue when the top one fails route quality', async () => {
@@ -359,23 +388,25 @@ describe('composeMultiVenueQuoting', () => {
     })
   })
 
-  it('drops the request tokenInDecimals after an unwrap (they described the raw collateral)', async () => {
+  it('denominates the sell in the post-unwrap token, which is what the venue sells', async () => {
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: UNDERLYING, out: 1000n })
-    // LiquidSwap requires tokenInDecimals; the post-unwrap quote must NOT reuse the share token's,
-    // so its adapter throws api_error and the (single-venue) run fails.
-    const { quoteFor } = composeMulti(
-      ['liquidswap'],
-      [{ venue: 'liquidswap', expectedOut: 1000n }],
-      {
-        httpClient: multiHttp({ liquidswap: liquidSwapBody('1000') }),
-        options: { unwrappers: [unwrapper] }
+    const sent: (Record<string, string> | undefined)[] = []
+    const httpClient: RateLimitedClient = {
+      getJson: async <T>(args: { searchParams?: Record<string, string> }) => {
+        sent.push(args.searchParams)
+        return rialtoBody('1000', UNDERLYING) as T
       }
-    )
-    expect(await quoteFor({ ...REQUEST, tokenInDecimals: 18 })).toEqual({
-      kind: 'failed',
-      reason: 'api_error',
-      firmCalls: 0
+    }
+    const { quoteFor } = composeMulti(['rialto'], [{ venue: 'rialto', expectedOut: 1000n }], {
+      httpClient,
+      options: {
+        unwrappers: [unwrapper],
+        decimalsOf: async token => (isAddressEqual(token, UNDERLYING) ? 6 : 18),
+        chainId: RIALTO_CHAIN_ID
+      }
     })
+    expect((await quoteFor(REQUEST)).kind).toBe('swap')
+    expect(sent[0]).toMatchObject({ sell_token: UNDERLYING, sell_amount: '0.001' })
   })
 
   it('quotes the lifi arm (approvalAddress spender) when it is ranked top', async () => {
@@ -393,7 +424,7 @@ describe('composeMultiVenueQuoting', () => {
     expect(finalSpender(outcome)).toBe(LIFI_SPENDER)
   })
 
-  it('quotes the liquidswap arm (execution.to spender) when ranked top, with tokenInDecimals', async () => {
+  it('quotes the liquidswap arm (execution.to spender) when ranked top', async () => {
     const { quoteFor } = composeMulti(
       ['liquidswap', '0x'],
       [
@@ -402,13 +433,29 @@ describe('composeMultiVenueQuoting', () => {
       ],
       { httpClient: multiHttp({ liquidswap: liquidSwapBody('1000'), '0x': zeroxBody('980') }) }
     )
-    // tokenInDecimals is required for liquidswap to denominate amountIn.
-    const outcome = await quoteFor({ ...REQUEST, tokenInDecimals: 6 })
+    const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
     expect(finalSpender(outcome)).toBe(LIQUIDSWAP_TARGET)
   })
 
-  it('falls through liquidswap (fails, no escape) when the request omits tokenInDecimals', async () => {
+  it('quotes the rialto arm (tx.to spender) when ranked top', async () => {
+    const { quoteFor } = composeMulti(
+      ['rialto', '0x'],
+      [
+        { venue: 'rialto', expectedOut: 1000n },
+        { venue: '0x', expectedOut: 980n }
+      ],
+      {
+        httpClient: multiHttp({ rialto: rialtoBody('1000'), '0x': zeroxBody('980') }),
+        options: { chainId: RIALTO_CHAIN_ID }
+      }
+    )
+    const outcome = await quoteFor(REQUEST)
+    expect(outcome.kind).toBe('swap')
+    expect(finalSpender(outcome)).toBe(RIALTO_TARGET)
+  })
+
+  it('falls through liquidswap (fails, no escape) when the decimals read fails', async () => {
     const { quoteFor } = composeMulti(
       ['liquidswap', '0x'],
       [
@@ -417,10 +464,15 @@ describe('composeMultiVenueQuoting', () => {
       ],
       {
         httpClient: multiHttp({ liquidswap: liquidSwapBody('1000'), '0x': zeroxBody('1000') }),
-        options: { clamped: true }
+        options: {
+          clamped: true,
+          decimalsOf: async () => {
+            throw new Error('decimals read failed')
+          }
+        }
       }
     )
-    // No tokenInDecimals → liquidswap throws api_error → coverage-first fall-through to 0x.
+    // No decimals → liquidswap throws api_error → coverage-first fall-through to 0x.
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
     expect(finalSpender(outcome)).toBe(ZEROX_ALLOWANCE_HOLDER)
@@ -950,6 +1002,70 @@ describe('curve-predicted min-out denominator', () => {
     expect(outcome.firmCalls).toBe(2)
   })
 
+  it("sends Rialto its 1000 bps cap once, skipping a second pass the cap can't lower", async () => {
+    // Break-even 20% under a 10000 quote needs about 2000 bps, past Rialto's cap. Both passes would
+    // send 1000, so the floor stays at 9000 and a second request only spends the rate limit.
+    const sent: (Record<string, string> | undefined)[] = []
+    const client: RateLimitedClient = {
+      getJson: async <T>(args: { searchParams?: Record<string, string> }) => {
+        sent.push(args.searchParams)
+        const bps = BigInt(args.searchParams?.slippage_bps ?? '0')
+        const minOut = (10_000n * (10_000n - bps)) / 10_000n
+        return { ...rialtoBody('10000'), min_buy_amount: minOut.toString() } as T
+      }
+    }
+    const outcome = await composeMulti(['rialto'], [{ venue: 'rialto', expectedOut: 10_000n }], {
+      httpClient: client,
+      options: { chainId: RIALTO_CHAIN_ID }
+    }).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: 8_000n })
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.slippage_bps).toBe('1000')
+    expect(outcome.kind).toBe('swap')
+    if (outcome.kind !== 'swap') return
+    expect(outcome.plan.amountOutMinimum).toBe(9_000n)
+    expect(outcome.firmCalls).toBe(1)
+  })
+
+  it('still re-asks Rialto at its cap when the first minimum misses break-even', async () => {
+    const answers = [
+      { ...rialtoBody('10000'), min_buy_amount: '7999' },
+      { ...rialtoBody('10000'), min_buy_amount: '9000' }
+    ]
+    let calls = 0
+    const client: RateLimitedClient = {
+      getJson: async <T>() => answers[calls++] as T
+    }
+    const outcome = await composeMulti(['rialto'], [{ venue: 'rialto', expectedOut: 10_000n }], {
+      httpClient: client,
+      options: { chainId: RIALTO_CHAIN_ID }
+    }).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: 8_000n })
+
+    expect(calls).toBe(2)
+    expect(outcome.kind).toBe('swap')
+    if (outcome.kind !== 'swap') return
+    expect(outcome.plan.amountOutMinimum).toBe(9_000n)
+  })
+
+  it('re-asks an uncapped venue at unchanged slippage when its own minimum overshoots', async () => {
+    // LiFi reports its own minimum, so the retry can move the floor even when it sends the same
+    // 1000 bps the first pass did.
+    const answers = [lifiBody('10000', '9500'), lifiBody('10000', '9000')]
+    let calls = 0
+    const client: RateLimitedClient = {
+      getJson: async <T>() => answers[calls++] as T
+    }
+    const outcome = await composeMulti(['lifi'], [{ venue: 'lifi', expectedOut: 10_000n }], {
+      httpClient: client,
+      options: { clamped: true }
+    }).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: 9_000n })
+
+    expect(calls).toBe(2)
+    expect(outcome.kind).toBe('swap')
+    if (outcome.kind !== 'swap') return
+    expect(outcome.plan.amountOutMinimum).toBe(9_000n)
+  })
+
   it('falls back to the second pass on an OVER-estimate, and still clears the floor', async () => {
     // Curve 9900 → prediction 9890, above the venue's real 9700: 313bps lands the minimum at 9396,
     // 184 units UNDER break-even. The postcondition refuses it and pass 2 re-derives against 9700.
@@ -1139,7 +1255,8 @@ describe('priceByVenue', () => {
     '0x': 'https://zerox.test',
     '1inch': 'https://oneinch.test',
     lifi: 'https://lifi.test',
-    liquidswap: 'https://liquidswap.test'
+    liquidswap: 'https://liquidswap.test',
+    rialto: 'https://rialto.test'
   } as const
 
   it.each(Object.entries(BASE_URLS))('probes %s at its own base URL', async (venue, baseUrl) => {
@@ -1154,11 +1271,11 @@ describe('priceByVenue', () => {
       venue: venue as Venue,
       baseUrls: BASE_URLS,
       params: {
-        chainId: 8453,
+        chainId: RIALTO_CHAIN_ID,
         tokenIn: '0x7777777777777777777777777777777777777777',
         tokenOut: '0x6666666666666666666666666666666666666666',
         amountIn: 100n,
-        tokenInDecimals: 18
+        tokenInDecimals: async () => 18
       }
     }).catch(() => undefined)
     expect(urls).toHaveLength(1)

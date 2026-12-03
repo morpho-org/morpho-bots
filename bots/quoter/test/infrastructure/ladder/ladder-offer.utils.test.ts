@@ -742,6 +742,20 @@ describe('ladder offer caps', () => {
       ])
     }
   )
+
+  test("sign the market's continuous fee as every offer's fee cap", () => {
+    const { tree } = buildLadderTree({
+      quote: quote('shared-rung'),
+      market: { ...market, continuousFee: 17 },
+      maker,
+      ratifier,
+      now,
+      minimumRateBps: 1n,
+      maximumRateBps: 10_000n
+    })
+
+    expect(tree.offers.map(offer => offer.continuousFeeCap)).toEqual([17n, 17n, 17n, 17n])
+  })
 })
 
 describe('face acquired by a fully taken ladder', () => {

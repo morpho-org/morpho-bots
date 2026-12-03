@@ -47,6 +47,7 @@ type MonitoringRecord =
       bootstrapIntervalSeconds: number
       loanAsset: Address
       referenceMode: 'static' | 'variable' | 'mixed'
+      referenceLookbackSeconds: number
       readOnly: boolean
     }
   | {

@@ -4,6 +4,7 @@ import type { Address, Chain, Client, Hex, LocalAccount } from 'viem'
 import {
   blocksFor,
   createHttpTransport,
+  createMarketTip,
   EXECUTOR_SELECTOR,
   feeCeiling,
   firstBid,
@@ -98,29 +99,37 @@ export const liquidatorKernel = (
   })
 }
 
-/** What sending one call costs on the chain now: its gas, the base fee, and any L1 data fee. */
+/**
+ * What sending one call costs on the chain now: its gas, the base fee, any L1 data fee, and the
+ * market tip, so the preflight quotes the first bid the kernel signer signs from the same reads.
+ * Without `tip`, the quote tips the most a first bid may, as the signer does when it reads none.
+ */
 export type FeeReads = (
   call: Readonly<{ account: Address; to: Address; data: Hex }>
-) => Promise<Readonly<{ estimatedGas: bigint; baseFeePerGas: bigint | null; l1Data: bigint }>>
+) => Promise<
+  Readonly<{ estimatedGas: bigint; baseFeePerGas: bigint | null; l1Data: bigint; tip?: bigint }>
+>
 
 /** {@link FeeReads} from `client`, with an L1 data fee only on a chain that charges one. */
-export const chainFeeReads =
-  (client: Client, chain: Chain): FeeReads =>
-  async call => {
-    const [estimatedGas, { baseFeePerGas }, l1Data] = await Promise.all([
+export const chainFeeReads = (client: Client, chain: Chain): FeeReads => {
+  const marketTip = createMarketTip(client, undefined)
+  return async call => {
+    const [estimatedGas, { baseFeePerGas }, l1Data, tip] = await Promise.all([
       estimateGas(client, call),
       getBlock(client, { blockTag: 'latest' }),
-      chain.contracts?.gasPriceOracle ? estimateL1Fee(client, { ...call, chain }) : 0n
+      chain.contracts?.gasPriceOracle ? estimateL1Fee(client, { ...call, chain }) : 0n,
+      marketTip()
     ])
-    return { estimatedGas, baseFeePerGas, l1Data }
+    return { estimatedGas, baseFeePerGas, l1Data, tip }
   }
+}
 
 /** {@link PrepareDeps.feesFor} for an Executor call from the settings' account, as the kernel signs it. */
 export const liquidationFees =
   (settings: LiquidatorSettings, reads: FeeReads): PrepareDeps['feesFor'] =>
   async data => {
     const { maxFeePerGasWei, maxGasLimit, maxSpendWei } = settings.kernel
-    const { estimatedGas, baseFeePerGas, l1Data } = await reads({
+    const { estimatedGas, baseFeePerGas, l1Data, tip } = await reads({
       account: settings.account,
       to: settings.executor,
       data
@@ -138,7 +147,8 @@ export const liquidationFees =
           estimatedGas,
           baseFee: baseFeePerGas,
           maxFeePerGas,
-          gasLimit
+          gasLimit,
+          tip
         })
     }
   }

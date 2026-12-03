@@ -1,6 +1,6 @@
 import type { Address, Hex } from 'viem'
 
-import { Market, MarketParams, MarketUtils } from '@morpho-org/midnight-sdk'
+import { Market, MarketParams, MarketUtils, MAX_CONTINUOUS_FEE } from '@morpho-org/midnight-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
 import { zeroAddress } from 'viem'
 import { describe, expect, test } from 'vitest'
@@ -117,6 +117,32 @@ describe('lensMarket', () => {
     expect(() => lensMarket(read, { ...expected, ...override })).toThrow(unavailable)
     expect(() => lensMarket(read, { ...expected, ...override })).toThrow(LadderAdapterError)
   })
+
+  const withContinuousFee = (continuousFee: number | undefined) =>
+    readAt(
+      marketId,
+      output({ state: { ...baseOutput().state, continuousFee: continuousFee as number } })
+    )
+
+  test('accepts the protocol maximum continuous fee', () => {
+    const fee = Number(MAX_CONTINUOUS_FEE)
+    expect(lensMarket(withContinuousFee(fee), expected).continuousFee).toBe(fee)
+  })
+
+  test.each([undefined, Number.NaN, -1, 1.5, Number(MAX_CONTINUOUS_FEE) + 1])(
+    'fails closed for a continuous fee Midnight cannot hold, for the market and the position: %s',
+    continuousFee => {
+      const read = withContinuousFee(continuousFee)
+      const refused = expect.objectContaining({
+        name: 'LadderAdapterError',
+        operation: 'market-continuous-fee'
+      })
+      expect(() => lensMarket(read, expected)).toThrow(refused)
+      expect(() =>
+        lensPosition(read, { ...expected, user: maker, timestamp: T0, redeemBy: T0 })
+      ).toThrow(refused)
+    }
+  )
 })
 
 describe('lensPosition', () => {

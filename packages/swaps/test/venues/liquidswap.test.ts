@@ -22,7 +22,7 @@ const params: QuoteParameters = {
   executor: EXECUTOR,
   referenceAmountOut: 3_000_000_000n,
   minAcceptableAmountOut: 0n,
-  tokenInDecimals: 18
+  tokenInDecimals: async () => 18
 }
 
 // A fake client that returns a fixed JSON body and records the request args.
@@ -130,7 +130,7 @@ describe('priceLiquidSwap', () => {
     tokenIn: COLLATERAL,
     tokenOut: LOAN,
     amountIn: 1_500_000_000_000_000_000n,
-    tokenInDecimals: 18
+    tokenInDecimals: async () => 18
   }
 
   it('probes /route (no slippage) and returns the parsed amountOut', async () => {

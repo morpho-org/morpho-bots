@@ -13,10 +13,7 @@ import {
   bootstrapGroupRateBps,
   strategyBootstrapGroups
 } from '../../infrastructure/bootstrap/bootstrap-groups.utils'
-import {
-  bootstrapContinuousFeeCap,
-  bootstrapRateWindowIsEmpty
-} from '../../infrastructure/bootstrap/bootstrap-offer.utils'
+import { bootstrapRateWindowIsEmpty } from '../../infrastructure/bootstrap/bootstrap-offer.utils'
 import { spendableCash } from './exposure'
 import { derive, strategyRead, valueOf } from './world'
 
@@ -117,7 +114,7 @@ const bootstrapPosition = (input: {
   const marketRead = world.positions[marketId]
   if (!marketRead) throw new BootstrapAdapterError('position-unavailable')
   const market = valueOf(strategyRead(marketRead, 'bootstrap'))
-  const marketContinuousFeeCap = bootstrapContinuousFeeCap(market)
+  const marketContinuousFeeCap = BigInt(market.continuousFee)
   const terms = { params: { maturity: market.maturity }, tickSpacing: market.tickSpacing }
   const position = snapshot.positions.find(item => item.marketId === marketId)
   if (!position) throw new BootstrapAdapterError('position-unavailable')

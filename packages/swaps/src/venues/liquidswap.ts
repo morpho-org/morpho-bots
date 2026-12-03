@@ -22,14 +22,14 @@ type LiquidSwapRoute = {
 // liqd.ag is decimal-denominated: `amountIn` is a human-readable token amount, not base units. Our
 // params carry base units + tokenIn decimals, so convert with viem's `formatUnits` (full precision —
 // the API accepts arbitrary decimal strings, so there is no rounding loss).
-function amountInDecimalString(params: QuoteParameters | PriceParameters): string {
+async function amountInDecimalString(params: QuoteParameters | PriceParameters): Promise<string> {
   if (params.tokenInDecimals === undefined) {
     throw new QuoteError(
       'api_error',
       'liquidswap: tokenInDecimals is required to denominate amountIn'
     )
   }
-  return formatUnits(params.amountIn, params.tokenInDecimals)
+  return formatUnits(params.amountIn, await params.tokenInDecimals())
 }
 
 /**
@@ -46,7 +46,7 @@ export async function quoteLiquidSwap(
 ): Promise<Swap> {
   // Fail loud BEFORE the HTTP call if the caller didn't supply decimals — a misconfigured firm quote
   // must not burn an API request.
-  const amountIn = amountInDecimalString(params)
+  const amountIn = await amountInDecimalString(params)
 
   const json = await client.getJson<LiquidSwapRoute>({
     venue: 'liquidswap',
@@ -104,7 +104,7 @@ export async function priceLiquidSwap(
   entry: LiquidSwapEntry,
   params: PriceParameters
 ): Promise<PriceQuote> {
-  const amountIn = amountInDecimalString(params)
+  const amountIn = await amountInDecimalString(params)
 
   const json = await client.getJson<LiquidSwapRoute>({
     venue: 'liquidswap',

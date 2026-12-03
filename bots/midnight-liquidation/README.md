@@ -206,13 +206,17 @@ USD prices, less Base's L1 data fee, which is charged outside the gas price. Tha
 `MAX_SPEND_ETH`, and so can lower the first tip's cap, a quarter of the per-gas cap. Recovery fills still
 price at `MAX_SPEND_ETH`. A preparation logs `gas.unaffordable` and backs its position off when the
 ceiling cannot fund a first bid at the current base fee: the node's gas estimate with the kit's 20%
-headroom, bid at twice the base fee plus the largest tip it may take, priced by the signer's own
-`firstBid` in `@repo/kit`, so a tight ceiling never shrinks the gas limit to the bare estimate. It
+headroom, bid at twice the base fee plus the first tip the signer would take, priced by its own
+`firstBid` in `@repo/kit`, so a quote it accepts keeps the whole gas limit, though the signer re-reads gas and fees and may sign a smaller one. It
 also refuses a bid the step cap prices under the current base fee, which no block would include. A
 post-maturity swap's profit grows with its ramp, so its refusal holds the position only to the next
 head. It logs `plan.no_surplus` without quoting
 an alternative whose oracle surplus is worth nothing. While either USD price is unknown or expired,
-it logs `gas.unpriced` and sends under `MAX_SPEND_ETH` alone. A bad-debt write-off earns nothing and
+it logs `gas.unpriced` and declines the position before quoting it, without backing off, so the
+price write that completes its pricing prepares it again: after a restart, nothing is sent until the
+first prices load. A ceiling holds no longer than the two price readings it was priced at, so a
+liquidation still unsent when one of them expires is dropped or cancelled; a later price table that
+omits a token does not withdraw it. A bad-debt write-off earns nothing and
 is always sent under `MAX_SPEND_ETH`.
 
 `MIN_SURPLUS_BPS` is deliberately **not** per-chain: it stays at pure break-even (`0`) on both, where
@@ -621,7 +625,7 @@ nothing awaits ([src/routes.ts](./src/routes.ts)):
   sweep that throws or leaves no venue's curve writes `failed`, never an empty curve.
 
 A price, route or curve past its expiry reads as absent wherever it is used, which falls open to
-gross or unpriced ranking, and to the `MAX_SPEND_ETH` fee ceiling with no gas check (see
+gross or unpriced ranking, but closed at the gas check, which declines a position it cannot price (see
 [Fee bounds](#fee-bounds)). A preparation that finds any of its position's
 readings expired logs `pricing.expired` with how many of each (`prices`, `routes`, `curves`).
 
@@ -677,18 +681,20 @@ last-known-good. It has **two consumers**:
 - the **probe ladder's denomination** ([src/index.ts](./src/index.ts)), which converts the USD
   `PROBE_LADDER` rungs into the collateral's base units.
 
-It still fails **open**, but the behaviour is worth stating exactly, because "unpriced" now degrades
-two things and gates one bound. An unpriced **loan** token leaves that position's route cost unknown,
-so its candidates keep their gross-surplus score, sort last, and — because the
-`MAX_PRESELECTED_CANDIDATES_PER_POSITION` fall-through bound is applied only to a position whose route
-costs are all known — get the **full** unbounded fall-through rather than a cutoff over an untrusted
-ordering. An unpriced **collateral** token falls that pair's ladder back to whole collateral tokens for
-one TTL. A total outage is therefore the pre-curve behaviour throughout: discovery-order ranking, no
-cutoff, whole-token ladders. It never decides that a liquidation is not attempted.
+It fails **open** for ordering and **closed** for sending, and the behaviour is worth stating exactly.
+An unpriced **loan** token leaves that position's route cost unknown, so its candidates keep their
+gross-surplus score and sort last. An unpriced loan or native token leaves the profit unpriced in gas,
+so the position is declined before any quote until both prices load (see [Fee bounds](#fee-bounds)).
+An unpriced **collateral** token falls that pair's ladder back to whole collateral tokens for one TTL.
+A total outage therefore orders by discovery with whole-token ladders, and sends no liquidation, only
+bad-debt write-offs, until prices return.
 
 Watch `prices.tokens` for the snapshot size and the `unpriced` counter on `tick.end` — a persistently
-high `unpriced` means the snapshot is not covering the loan tokens actually being liquidated. Note the
-endpoint prices plain assets but not Midnight's synthetic collateral wrappers, so an exotic collateral
+high `unpriced` means the snapshot is not covering the loan tokens actually being liquidated, whose
+positions are declined until it does. That counter sees loan tokens only. The gas check logs
+`gas.unpriced` for each position it declines for a missing loan or native price, so watch it too: a
+missing native price never shows in `unpriced`, yet stops every liquidation until the snapshot covers
+the native token again. Note the endpoint prices plain assets but not Midnight's synthetic collateral wrappers, so an exotic collateral
 is expected to read as unpriced.
 
 ### State lens
@@ -835,7 +841,8 @@ market tokens and every approved token to the account — or a bad-debt write-of
 pays the account, and calls nothing back. It then simulates the exact bytes at its head, signs
 through `@repo/kit`'s kernel signer, re-bids a transaction stuck for 8s at a higher fee, and records
 every nonce in its ledger before it acts. A liquidation rests on its position's fact and holds no
-longer than its send life, since its quote was priced when it was prepared: past it, or once the fact
+longer than its send life, since its quote was priced when it was prepared, nor than the loan and
+native prices its spend ceiling was priced at: past either, or once the fact
 goes absent and either its last read expires or a re-bid checks it, the kernel cancels the
 liquidation and fills its nonce if it is still unmined. When no bid fits under `MAX_FEE_GWEI`, the bot
 stays live but lands nothing new until fees fall, and `tick.end` reports `pendingAtCeiling` and

@@ -145,6 +145,8 @@ export type VenueSelector = {
    * for selection and the caller must fall back to its pre-curve behaviour.
    */
   select: (pair: VenuePair, amountIn: bigint, referenceAmountOut?: bigint) => VenueCostEstimate[]
+  /** A token's decimals, read once and memoized — the same reads the ladder uses. */
+  decimalsOf: (token: Address) => Promise<number>
   /** The pair's curve as the last completed sweep left it, or `undefined` before one. */
   curveOf: (pair: VenuePair) => PairCurve | undefined
   /** Per-pair cache ages + current winner per bucket, for periodic / shutdown observability. */
@@ -300,18 +302,20 @@ export function createVenueSelector(deps: {
 }): VenueSelector {
   const now = deps.now ?? (() => Date.now())
   const cache = new Map<string, PairCache>()
-  const decimalsCache = new Map<string, number>()
+  const decimalsCache = new Map<string, Promise<number>>()
   const inflight = new Set<string>()
 
   const keyFor = (pair: VenuePair) => `${deps.chainId}:${venuePairKey(pair)}`
 
-  const decimalsFor = async (token: Address): Promise<number> => {
+  // Concurrent callers share one read, and a failed read is evicted so the next caller retries it.
+  const decimalsFor = (token: Address): Promise<number> => {
     const key = getAddress(token)
     const cached = decimalsCache.get(key)
-    if (cached !== undefined) return cached
-    const decimals = await deps.getDecimals(token)
-    decimalsCache.set(key, decimals)
-    return decimals
+    if (cached) return cached
+    const read = deps.getDecimals(token)
+    decimalsCache.set(key, read)
+    void read.catch(() => decimalsCache.delete(key))
+    return read
   }
 
   // Reject invalid configured sizes, but drop rungs below one base unit for this collateral.
@@ -350,7 +354,7 @@ export function createVenueSelector(deps: {
           tokenIn: pair.collateral,
           tokenOut: pair.loan,
           amountIn,
-          tokenInDecimals: collateralDecimals
+          tokenInDecimals: () => Promise.resolve(collateralDecimals)
         })
       )
       if (error) {
@@ -383,7 +387,7 @@ export function createVenueSelector(deps: {
     inflight.add(key)
     try {
       // Collateral decimals: for the ladder, and passed to the probe so decimal-denominated venues
-      // (LiquidSwap) can convert base units → a human-readable amountIn.
+      // (LiquidSwap, Rialto) can convert base units → a human-readable amountIn.
       const collateralDecimals = await decimalsFor(pair.collateral)
       const ladder = await ladderFor(pair.collateral, collateralDecimals)
       // Venues run CONCURRENTLY: they hold separate token buckets, so serializing them multiplied the
@@ -450,5 +454,5 @@ export function createVenueSelector(deps: {
       winners: entry.ladder.map((_, index) => winnerAt(entry.curves, index))
     }))
 
-  return { refresh, select, curveOf, snapshot }
+  return { refresh, select, decimalsOf: decimalsFor, curveOf, snapshot }
 }

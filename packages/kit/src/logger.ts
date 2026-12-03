@@ -4,6 +4,7 @@ import { BetterStackTransport } from '@loglayer/transport-betterstack'
 import { HttpTransportError, LogSizeError, RateLimitError } from '@loglayer/transport-http'
 import { BlankTransport, LogLayer } from 'loglayer'
 
+import { rpcFailureCode } from './rpc-failure'
 import { classifyShippingConfig } from './shipping-config'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
@@ -13,7 +14,8 @@ export type Logger = Record<LogLevel, (event: string, fields?: Record<string, un
 /**
  * What {@link createLogger} returns: the event-shaped facade, plus the underlying `LogLayer` for the
  * one consumer that needs it — viem-dlc's `withLogging`, which emits its own wide events through a
- * logger you hand it rather than through our `(event, fields)` shape.
+ * logger you hand it rather than through our `(event, fields)` shape. The layer logs an error as its
+ * {@link rpcFailureCode} under `code`, never the error's fields or text.
  *
  * Test doubles can stay plain {@link Logger}; only a caller reaching for `layer` needs this.
  */
@@ -135,7 +137,21 @@ export function createLogger(
     ? [stderrTransport(), betterStack]
     : [stderrTransport()]
 
-  const layer = new LogLayer({ transport: transports })
+  const layer = new LogLayer({
+    transport: transports,
+    errorFieldName: 'code',
+    errorSerializer: rpcFailureCode,
+    // viem-dlc's failover records each failed branch's error name and message, which carry the
+    // endpoint's URL and its response (APPS-2582).
+    plugins: [
+      {
+        onContextCalled: context =>
+          Object.fromEntries(
+            Object.entries(context).filter(([key]) => !key.endsWith('.branch_errors'))
+          )
+      }
+    ]
+  })
   // The facade below enforces `minLevel` itself, but viem-dlc is handed the raw layer and calls
   // `.info()` on it directly — so the threshold has to live on the layer too, or wide events would
   // ignore LOG_LEVEL entirely.

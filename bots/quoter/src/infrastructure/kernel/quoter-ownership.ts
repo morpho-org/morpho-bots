@@ -4,11 +4,12 @@ import type { Address, Hex } from 'viem'
 import { type Offer, Tree } from '@morpho-org/midnight-sdk'
 import { parseIntentId } from '@repo/controller'
 import { decodeLedger, validateLedger } from '@repo/kernel'
+import { kernelLedgerAccount } from '@repo/kit'
 import { midnightCommitmentGroup, midnightCommitmentId } from '@repo/validators'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { getAddress, isAddressEqual } from 'viem'
+import { isAddressEqual } from 'viem'
 
 import type { KernelGroup, QuoterWorkflow } from '../../kernel'
 
@@ -97,7 +98,7 @@ export const readLedgerEntries = async (
   chainId: number,
   maker: Address,
   directory?: string
-): Promise<Record<string, Entry>> => {
+): Promise<Record<string, DurableEntry>> => {
   const root = strategyStateDirectory(directory)
   let names: string[]
   try {
@@ -106,13 +107,12 @@ export const readLedgerEntries = async (
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw new StrategyStateVersionError()
   }
-  const prefix = `kernel-${chainId}-`
-  const ledgers = names.filter(name => name.startsWith(prefix) && name.endsWith('.json'))
   const stored: DurableEntry[] = []
-  for (const name of ledgers) {
+  for (const name of names) {
     let ledger: ReturnType<typeof validateLedger>
     try {
-      const account = getAddress(name.slice(prefix.length, -'.json'.length))
+      const account = kernelLedgerAccount(chainId, name)
+      if (account === undefined) continue
       ledger = validateLedger(decodeLedger(await readFile(join(root, name), 'utf8')), {
         chainId,
         account
@@ -123,9 +123,8 @@ export const readLedgerEntries = async (
     if (typeof ledger === 'string') throw new LedgerRefusedError(ledger)
     stored.push(...Object.values(ledger.entries))
   }
-  const entries: Record<string, Entry> = {}
-  for (const { affirmedBy, ...rest } of stored) {
-    const entry: Entry = { ...rest, recoveryAttempts: 0, stuck: false, affirmedAt: affirmedBy }
+  const entries: Record<string, DurableEntry> = {}
+  for (const entry of stored) {
     try {
       const [group] = kernelGroups([entry])
       if (group?.offers.some(offer => isAddressEqual(offer.maker, maker)))

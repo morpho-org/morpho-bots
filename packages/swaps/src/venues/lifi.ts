@@ -3,7 +3,7 @@ import { getAddress, isHex } from 'viem'
 import type { RateLimitedClient } from '../http-client'
 import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../types'
 
-import { BPS, LIFI_BASE_URL, LIFI_INTEGRATOR } from '../constants'
+import { BPS, LIFI_BASE_URL, LIFI_INTEGRATOR, PROBE_TAKER } from '../constants'
 import { QuoteError } from '../errors'
 
 /** The LiFi arm of the per-collateral swap config. */
@@ -15,11 +15,6 @@ type LiFiQuote = {
   estimate?: { approvalAddress?: string; toAmount?: string; toAmountMin?: string }
   transactionRequest?: { to?: string; data?: string; value?: string }
 }
-
-// A non-zero placeholder `fromAddress` for the indicative probe: LiFi's `/quote` requires a sender,
-// but a PriceParameters probe has no executor and never mints executable calldata. A zero address can
-// be rejected by some routing paths even with `skipSimulation`, so we send a stable non-zero EOA.
-const LIFI_PROBE_ADDRESS = getAddress('0x000000000000000000000000000000000000dEaD')
 
 /**
  * Quotes LiFi via the one-step `/quote` endpoint, which returns ready-to-use `transactionRequest`
@@ -99,7 +94,7 @@ export async function priceLifi(
       fromToken: params.tokenIn,
       toToken: params.tokenOut,
       fromAmount: params.amountIn.toString(),
-      fromAddress: LIFI_PROBE_ADDRESS,
+      fromAddress: PROBE_TAKER,
       slippage: '0',
       skipSimulation: 'true',
       integrator: LIFI_INTEGRATOR

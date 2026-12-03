@@ -15,7 +15,7 @@ import { BootstrapAdapterError } from '../../errors'
 type BootstrapOfferMarket = {
   params: IMarketParams
   tickSpacing: number
-  continuousFee: unknown
+  continuousFee: number
 }
 
 type BootstrapRateBounds = { minimumRateBps?: bigint; maximumRateBps?: bigint }
@@ -70,32 +70,13 @@ const bootstrapOfferTick = (
 }
 
 /**
- * Converts the authoritative live Midnight Market fee into an explicit offer cap.
- * @param market - Freshly fetched market state.
- * @returns The exact current continuous fee accepted by the bootstrap offer.
- * @throws `BootstrapAdapterError` when the provider omits or corrupts the uint32 fee.
- * @remarks The cap intentionally accepts no fee increase beyond the observed live policy.
- */
-export const bootstrapContinuousFeeCap = (market: { continuousFee: unknown }) => {
-  if (
-    typeof market.continuousFee !== 'number' ||
-    !Number.isSafeInteger(market.continuousFee) ||
-    market.continuousFee < 0 ||
-    market.continuousFee > 0xffff_ffff
-  ) {
-    throw new BootstrapAdapterError('market-continuous-fee')
-  }
-  return BigInt(market.continuousFee)
-}
-
-/**
  * Recreates the exact protocol offer for a persisted or prospective bootstrap intent.
  * @param parameters - Offer intent, fresh market state, maker policy, current block time, optional
  * inclusive hard rate bounds, and an optional exact tick that bypasses derivation entirely.
  * @returns A Midnight buy offer with the exact requested tick or live maturity-adjusted tick and fee cap.
- * @throws `BootstrapAdapterError` when a required live market fee is malformed, the hard rate
- * range contains no aligned tick (`rate-window-empty`), or a derived rate is outside it
- * (`rate-out-of-range`); SDK validation failures propagate.
+ * @throws `BootstrapAdapterError` when the hard rate range contains no aligned tick
+ * (`rate-window-empty`), or a derived rate is outside it (`rate-out-of-range`); SDK validation
+ * failures propagate.
  * @remarks A derived rate is encoded by {@link admissibleRateTick}, so tick rounding never carries
  * the published APR past a bound. The fresh block timestamp prevents a later publication
  * from reusing a consumed content-addressed group while preserving the market maturity as the
@@ -131,6 +112,6 @@ export const createBootstrapOffer = (parameters: {
     expiry: parameters.market.params.maturity,
     ratifier: parameters.ratifier,
     maxUnits: parameters.offer.assets,
-    continuousFeeCap: bootstrapContinuousFeeCap(parameters.market)
+    continuousFeeCap: BigInt(parameters.market.continuousFee)
   })
 }

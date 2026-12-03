@@ -8,6 +8,14 @@ export class NoCommitmentsError extends Error {
   }
 }
 
+/** Effects built without a typed signer were asked to sign typed data; they sign transactions only. */
+export class NoTypedSignerError extends Error {
+  constructor() {
+    super('this kernel signs transactions only, so it refuses typed data')
+    this.name = 'NoTypedSignerError'
+  }
+}
+
 /** Raised when a prepared transaction fails the default-deny policy — an upstream bug, never sent. */
 export class PolicyViolationError extends Error {
   readonly code = 'policy_violation'

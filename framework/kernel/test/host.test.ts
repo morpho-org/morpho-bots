@@ -1,4 +1,4 @@
-import type { JournalEntry, Keyed, KeyedWrite, RunnerOptions, State } from '@repo/engine'
+import type { JournalEntry, Keyed, KeyedWrite, Runner, RunnerOptions, State } from '@repo/engine'
 
 import {
   createGraph,
@@ -15,7 +15,7 @@ import {
 import { replay } from '@repo/engine/replay'
 import { layoutOf } from '@repo/engine/testing'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 
 import type {
   Block,
@@ -166,11 +166,23 @@ const journal = (append: (entry: JournalEntry) => Promise<void>, capacityBytes =
   capacityBytes
 })
 
+/**
+ * Abandons `runner` when the running test ends, however it ends, even if it finishes starting later.
+ * It neither waits on that shutdown nor reports its error: a passing test asserts its own.
+ */
+const abandonAfterTest = (runner: Runner | Promise<Runner>) => {
+  const ended = Promise.withResolvers<void>()
+  onTestFinished(() => ended.resolve())
+  void Promise.all([runner, ended.promise])
+    .then(([started]) => started.abandon())
+    .catch(() => undefined)
+}
+
 const start = async (
   overrides: Partial<KernelHostOptions> & Pick<RunnerOptions, 'journal'> = {}
 ) => {
   const alarms: string[] = []
-  const { runner, nodes, stopped } = await startKernel({
+  const starting = startKernel({
     config: makeConfig({ maxDispatchLagMs: 5_000 }),
     store: new MemoryStore(),
     chain: new FakeChain(),
@@ -187,6 +199,8 @@ const start = async (
       overrides.onActivity?.(activity)
     }
   })
+  abandonAfterTest(starting.then(started => started.runner))
+  const { runner, nodes, stopped } = await starting
   return {
     send: (event: RawRequest) => runner.push(unauthored(nodes.requests), event),
     state: () => structuredClone(runner.read(nodes.state)!),
@@ -1089,12 +1103,15 @@ describe('the kernel hosted on the engine', () => {
     ])
   })
 
-  it('links only a bounded window on the start after the run ended past its window, and resolves what it left open', async () => {
+  it('links only a bounded window on the start after the run ended past its window, and resolves what it left open', async ({
+    signal
+  }) => {
     const { chain, store, driver } = await resolvedAtTwelve()
     chain.height = 1_012
     await driver.stopped
     chain.finalized = 1_000
     const reads = readsOf(chain)
+    signal.throwIfAborted()
     const restarted = await start({
       chain,
       store,
@@ -1108,13 +1125,16 @@ describe('the kernel hosted on the engine', () => {
     await restarted.abandon()
   })
 
-  it("ages a record left open by a crash from the restart's own head, not the window below it", async () => {
+  it("ages a record left open by a crash from the restart's own head, not the window below it", async ({
+    signal
+  }) => {
     const { chain, store, driver } = await resolvedAtTwelve()
     await driver.abandon()
     chain.height = 24
     chain.finalized = 9
     const config = makeConfig({ maxDispatchLagMs: 5_000 })
     expect(24 - 9).toBeGreaterThan(config.latchBoundBlocks)
+    signal.throwIfAborted()
     const restarted = await start({ chain, store, enrollment: 'enrolled', config })
     await until(() => restarted.state().nonces[0]?.resolution !== undefined, 'the receipt')
     const restored = restarted.state().nonces[0]?.candidates.find(c => c.hash === '0xexec')
@@ -1713,7 +1733,7 @@ describe('the kernel on the engine', () => {
 
   it('keeps recovering through a burst of 500 submissions', async () => {
     const sent: string[] = []
-    const { runner, nodes } = await startKernel({
+    const starting = startKernel({
       config: makeConfig({ maxDispatchLagMs: 5_000 }),
       store: new MemoryStore(),
       chain: new FakeChain(),
@@ -1734,6 +1754,8 @@ describe('the kernel on the engine', () => {
         }
       })
     })
+    abandonAfterTest(starting.then(started => started.runner))
+    const { runner, nodes } = await starting
     const state = () => runner.read(nodes.state)!
     await until(() => state().lifecycle.kind === 'running', 'running')
     runner.push(unauthored(nodes.requests), { type: 'Submit', plan: ecrecoverPlan('q', T) })
@@ -1794,6 +1816,7 @@ describe('kernels in one process', () => {
     const g = createGraph('bot')
     const kernel = declareKernel(g, options(new FakeChain()))
     const runner = createRunner(g.build(), { now: () => 0 })
+    abandonAfterTest(runner)
 
     await expect(kernel.start(runner)).rejects.toBeInstanceOf(KernelJournalRequiredError)
     expect(runner.read(kernel.nodes.state)?.lifecycle.kind).toBe('idle')
@@ -1844,6 +1867,7 @@ describe('kernels in one process', () => {
         now: () => 0,
         journal: journal(async () => undefined)
       })
+      abandonAfterTest(runner)
       await kernel.start(runner)
 
       const error = await runner.stopped.catch((value: unknown) => value)
@@ -1906,7 +1930,7 @@ describe('kernels in one process', () => {
     })
   })
 
-  it('both attach paths route a key holding / to its registered fact node', async () => {
+  it('both attach paths route a key holding / to its registered fact node', async ({ signal }) => {
     const run = async (split: boolean) => {
       const g = createGraph('bot')
       const writes = g.occurrences<KeyedWrite<{ open: boolean }>>('positions.writes')
@@ -1946,6 +1970,7 @@ describe('kernels in one process', () => {
           capacityBytes: 1_000_000
         }
       })
+      abandonAfterTest(runner)
       await kernel.start(runner)
       const state = () => runner.read(kernel.nodes.state)!
       await until(() => state().lifecycle.kind === 'running', 'running')
@@ -1970,6 +1995,7 @@ describe('kernels in one process', () => {
       return { graph, journal, notices, effects: layoutOf(graph).effects.map(effect => effect.id) }
     }
     const whole = await run(false)
+    signal.throwIfAborted()
     const split = await run(true)
     expect(split.notices).toStrictEqual(whole.notices)
     expect(split.effects).toStrictEqual(whole.effects)
@@ -2035,6 +2061,7 @@ describe('kernels in one process', () => {
         capacityBytes: 1_000_000
       }
     })
+    abandonAfterTest(runner)
     await kernel.start(runner)
     const state = () => runner.read(kernel.nodes.state)!
     await until(() => state().lifecycle.kind === 'running', 'running')
@@ -2078,6 +2105,7 @@ describe('kernels in one process', () => {
       now: () => 0,
       journal: journal(async () => undefined)
     })
+    abandonAfterTest(runner)
     await kernel.start(runner)
     const state = () => runner.read(kernel.nodes.state)!
     await until(() => state().lifecycle.kind === 'running', 'running')
@@ -2155,6 +2183,7 @@ describe('kernels in one process', () => {
         capacityBytes: 1_000_000
       }
     })
+    abandonAfterTest(runner)
     await kernel.start(runner)
     const state = () => runner.read(kernel.nodes.state)!
     await until(() => state().lifecycle.kind === 'running', 'running')
@@ -2211,6 +2240,7 @@ describe('kernels in one process', () => {
       now: () => 0,
       journal: journal(async () => undefined)
     })
+    abandonAfterTest(runner)
     await kernel.start(runner)
     const state = () => runner.read(kernel.nodes.state)!
     await until(() => state().lifecycle.kind === 'running', 'running')
@@ -2255,6 +2285,7 @@ describe('kernels in one process', () => {
       now: () => 0,
       journal: journal(async () => undefined)
     })
+    abandonAfterTest(runner)
     const basis = { block: 1, blockHash: '0x1A' }
     const early = factId('positions', 'early')
     runner.push(unauthored(kernel.nodes.requests), {
@@ -2350,6 +2381,7 @@ describe('kernels in one process', () => {
           capacityBytes: 1_000_000
         }
       })
+      abandonAfterTest(runner)
       const stopped = runner.stopped.catch((error: unknown) => error)
       await kernel.start(runner)
       const state = () => runner.read(kernel.nodes.state)!
@@ -2376,6 +2408,7 @@ describe('kernels in one process', () => {
         now: () => 0,
         journal: journal(async () => undefined)
       })
+      abandonAfterTest(runner)
       return { kernel, runner, state: () => runner.read(kernel.nodes.state)! }
     }
     const a = run(first, { onActivity: onNotices(({ notice }) => void settled.push(notice)) })

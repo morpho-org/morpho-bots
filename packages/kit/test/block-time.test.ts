@@ -7,10 +7,13 @@ import { MissingBlockTimeError } from '../src/errors'
 const robinhood = { id: 4663 }
 
 describe('blocksFor', () => {
-  it("converts a time to whole blocks of kit's block time, not viem's", () => {
-    expect(base.blockTime).toBe(2_000)
+  it("converts a time to whole blocks of kit's block time, whatever viem declares", () => {
+    const baseAt2s = { ...base, blockTime: 2_000 }
+    const mainnetAt1s = { ...mainnet, blockTime: 1_000 }
     expect(blocksFor(8_000, base)).toBe(40)
+    expect(blocksFor(8_000, baseAt2s)).toBe(40)
     expect(blocksFor(8_000, mainnet)).toBe(1)
+    expect(blocksFor(8_000, mainnetAt1s)).toBe(1)
     expect(blocksFor(8_000, robinhood)).toBe(80)
   })
 

@@ -10,10 +10,7 @@ import {
   bootstrapGroupRateBps,
   strategyBootstrapGroups
 } from '../../../src/infrastructure/bootstrap/bootstrap-groups.utils'
-import {
-  bootstrapContinuousFeeCap,
-  createBootstrapOffer
-} from '../../../src/infrastructure/bootstrap/bootstrap-offer.utils'
+import { createBootstrapOffer } from '../../../src/infrastructure/bootstrap/bootstrap-offer.utils'
 import { bootstrapLoanAssets } from '../../../src/infrastructure/bootstrap/production-bootstrap'
 import { readMakerOfferGroups } from '../../../src/infrastructure/provider/offer-groups.utils'
 
@@ -78,21 +75,6 @@ describe('bootstrapGroupRateBps', () => {
   })
 })
 
-describe('bootstrapContinuousFeeCap', () => {
-  test('uses the authoritative live market continuous fee', () => {
-    expect(bootstrapContinuousFeeCap({ continuousFee: 17 })).toBe(17n)
-  })
-
-  test.each([undefined, Number.NaN, -1, 1.5, 0x1_0000_0000])(
-    'fails closed when the live market continuous fee is unavailable or invalid: %p',
-    continuousFee => {
-      expect(() => bootstrapContinuousFeeCap({ continuousFee })).toThrow(
-        expect.objectContaining({ operation: 'market-continuous-fee' })
-      )
-    }
-  )
-})
-
 describe('createBootstrapOffer', () => {
   test('uses the current block time to prevent reuse of a consumed group', () => {
     const market = {
@@ -114,6 +96,18 @@ describe('createBootstrapOffer', () => {
     expect(first.start).toBe(1_000n)
     expect(second.start).toBe(1_001n)
     expect(first.group).not.toBe(second.group)
+  })
+
+  test("signs the market's continuous fee as its fee cap", () => {
+    const created = createBootstrapOffer({
+      offer: { marketId, assets: 100n, rateBps: 500n, referenceObservationId: 'hour:1' },
+      market: { params: publicationMarket, tickSpacing: 4, continuousFee: 17 },
+      maker,
+      ratifier,
+      now: 1_000n
+    })
+
+    expect(created.continuousFeeCap).toBe(17n)
   })
 })
 

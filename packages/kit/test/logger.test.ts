@@ -1,8 +1,14 @@
+import { readDeploylessBatchLens } from '@repo/utils'
+import { HttpRequestError, zeroAddress } from 'viem'
+import { base } from 'viem/chains'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Logger } from '../src/logger'
 
+import { createDeploylessClient } from '../src/client'
+import { withLogging } from '../src/index'
 import { createLogger } from '../src/logger'
+import { LEAK_URL, poisoned, SECRET } from '../src/testing'
 
 /** `07-21 16:42:35` — the UTC stamp every stderr line must carry. */
 const TIME_SHAPE = /^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
@@ -263,9 +269,6 @@ describe('createLogger BetterStack path', () => {
 })
 
 describe('createLogger BetterStack shipping failures', () => {
-  const SECRET = 'canary-credential-0123'
-  const LEAK_URL = 'https://rpc.example/v2/abcdef'
-
   const leaky = (Base: new (message: string) => Error) => {
     const name = `${LEAK_URL}${SECRET}`
     const Leaky = { [name]: class extends Base {} }[name]
@@ -328,4 +331,74 @@ describe('createLogger BetterStack shipping failures', () => {
     expect(JSON.stringify(failures)).not.toContain(SECRET)
     expect(JSON.stringify(failures)).not.toContain('rpc.example')
   })
+})
+
+describe('createLogger viem-dlc wide events', () => {
+  const FALLBACK_URL = `https://fallback.example/v3/${SECRET}`
+  const RESPONSE = 'response-body-canary'
+  const PRICE_OF = [
+    {
+      type: 'function',
+      name: 'priceOf',
+      stateMutability: 'view',
+      inputs: [{ name: 'oracle', type: 'address' }],
+      outputs: [{ type: 'uint256' }]
+    }
+  ] as const
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each([
+    [
+      'answers with an error status',
+      () => Promise.resolve(new Response(RESPONSE, { status: 500 }))
+    ],
+    [
+      'throws a poisoned HttpRequestError',
+      () =>
+        Promise.reject(
+          poisoned(
+            new HttpRequestError({ url: LEAK_URL, body: {}, details: RESPONSE, status: 500 })
+          )
+        )
+    ]
+  ])(
+    'logs a failed lens read as a fixed code and no error text when each endpoint %s',
+    async (_, respond) => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(respond)
+      const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const logger = createLogger('info', { env: {} })
+      const client = createDeploylessClient({
+        chain: base,
+        rpcUrl: LEAK_URL,
+        rpcUrlFallback: FALLBACK_URL,
+        env: {}
+      })
+
+      const read = withLogging(
+        () =>
+          readDeploylessBatchLens({
+            client,
+            parameters: {
+              abi: PRICE_OF,
+              address: zeroAddress,
+              factory: zeroAddress,
+              factoryData: '0x',
+              functionName: 'priceOf',
+              args: [zeroAddress]
+            },
+            key: oracle => oracle,
+            value: (_oracle, price) => price
+          }),
+        { logger: logger.layer, lens: 'prices' }
+      )
+      await expect(read).rejects.toThrow()
+
+      const output = err.mock.calls.map(call => String(call[0])).join('\n')
+      for (const leak of [SECRET, RESPONSE, 'rpc.example', 'fallback.example']) {
+        expect(output).not.toContain(leak)
+      }
+      expect(output).toContain('rpc_failed')
+    }
+  )
 })

@@ -30,6 +30,9 @@ const lifiVenue = z
 const liquidSwapVenue = z
   .object({ venue: z.literal('liquidswap'), baseUrl: z.string().url().optional(), slippageBps })
   .strict()
+const rialtoVenue = z
+  .object({ venue: z.literal('rialto'), baseUrl: z.string().url().optional(), slippageBps })
+  .strict()
 
 // A pre-venue entry ({ router, fee, slippageBps }, no `venue`) defaults to uniswap-v3, so existing
 // configs keep parsing byte-identically.
@@ -43,7 +46,8 @@ const swapParamsSchema = z.preprocess(
     zeroxVenue,
     oneInchVenue,
     lifiVenue,
-    liquidSwapVenue
+    liquidSwapVenue,
+    rialtoVenue
   ])
 )
 
