@@ -72,24 +72,32 @@ export const declareReallocator = defineBot('vault-v1-reallocation', (b, o: Real
   })
   const vaults = world.level
   // Each vault's strategy, run purely on its read.
-  const assessments = b.derive('vaults.plans', vaults, reading => ({
-    reading,
-    decision: decide(reading, o.strategy, o.eoa)
-  }))
+  const assessments = b.derive('vaults.plans', {
+    over: vaults,
+    project: ({ value: reading }) => ({ reading, decision: decide(reading, o.strategy, o.eoa) })
+  })
   // The markets and directions a reallocation moves: the evidence its act rests on.
-  const reallocationFacts = b.fact('vaults.reallocation', assessments, ({ reading, decision }) =>
-    decision.allocations ? { legs: legsOf(reading, decision.allocations) } : undefined
-  )
+  const reallocationFacts = b.fact('vaults.reallocation', {
+    over: assessments,
+    project: ({ value: { reading, decision } }) =>
+      decision.allocations ? { legs: legsOf(reading, decision.allocations) } : undefined
+  })
   // What the preparer encodes and simulates for a vault that wants a reallocation.
-  const inputs = b.derive('vaults.inputs', assessments, ({ reading, decision }) =>
-    decision.allocations ? { reading, allocations: decision.allocations } : undefined
-  )
+  const inputs = b.derive('vaults.inputs', {
+    over: assessments,
+    project: ({ value: { reading, decision } }) =>
+      decision.allocations ? { reading, allocations: decision.allocations } : undefined
+  })
   // The vaults that want an act now, all at the same bid.
-  const candidates = b.derive('reallocations.candidates', assessments, ({ decision }) =>
-    decision.allocations ? { bid: 1n } : undefined
-  )
+  const candidates = b.derive('reallocations.candidates', {
+    over: assessments,
+    project: ({ value: { decision } }) => (decision.allocations ? { bid: 1n } : undefined)
+  })
   // Every vault's decision, for the per-read report.
-  const decisions = b.derive('vaults.decisions', assessments, assessment => assessment.decision)
+  const decisions = b.derive('vaults.decisions', {
+    over: assessments,
+    project: ({ value: { decision } }) => decision
+  })
   // One act per vault: prepare it (encode, simulate), hand it to the kernel, back off on failure.
   const reallocations = tasks.each(b, 'reallocations', {
     kernel,

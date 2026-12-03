@@ -1,11 +1,13 @@
-import type { Hex } from 'viem'
+import type { Address, Hex } from 'viem'
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
+import { stringify } from 'yaml'
 
 import { ConfigService } from '../../src/config/config.service'
+import { ladderCollateralMarketIds, ladderConfigsValue } from '../../src/config/market-collections'
 import { ConfigValidationError } from '../../src/errors'
 
 const marketId: Hex = `0x${'55'.repeat(32)}`
@@ -231,25 +233,31 @@ describe('ladder configuration loading', () => {
   test.each([
     [
       'a capped premium that can never lift the lower rung inside',
-      '400',
-      { shape: 'linear', premiumPerYearBps: '200', maximumPremiumBps: '50' },
-      'lower rung is outside the configured hard range'
+      {
+        hardcodedRateBps: '400',
+        maturityPremium: { shape: 'linear', premiumPerYearBps: '200', maximumPremiumBps: '50' },
+        message: 'lower rung is outside the configured hard range'
+      }
     ],
     [
       'a base higher rung already above the maximum at every maturity',
-      '700',
-      { shape: 'linear', premiumPerYearBps: '200' },
-      'higher rung is outside the configured hard range'
+      {
+        hardcodedRateBps: '700',
+        maturityPremium: { shape: 'linear', premiumPerYearBps: '200' },
+        message: 'higher rung is outside the configured hard range'
+      }
     ],
     [
       'an uncapped slope too shallow to lift the lower rung within the protocol horizon',
-      '300',
-      { shape: 'linear', premiumPerYearBps: '1' },
-      'lower rung is outside the configured hard range'
+      {
+        hardcodedRateBps: '300',
+        maturityPremium: { shape: 'linear', premiumPerYearBps: '1' },
+        message: 'lower rung is outside the configured hard range'
+      }
     ]
   ])(
     'rejects a hardcoded ladder shape pinned outside the bounds at every maturity: %s',
-    (_name, hardcodedRateBps, maturityPremium, message) => {
+    (_name, { hardcodedRateBps, maturityPremium, message }) => {
       expect(() =>
         ConfigService.from({
           ...baseEnvironment,
@@ -267,71 +275,87 @@ describe('ladder configuration loading', () => {
   test.each([
     [
       'BOOTSTRAP_MARKETS',
-      bootstrapItem,
-      { strategy: 'hardcoded' },
-      'bootstrap[0].targetRate.hardcodedRateBps',
-      'missing',
-      'bootstrap[0].targetRate.hardcodedRateBps is required'
+      {
+        makeItem: bootstrapItem,
+        targetRate: { strategy: 'hardcoded' },
+        expectedField: 'bootstrap[0].targetRate.hardcodedRateBps',
+        reason: 'missing',
+        message: 'bootstrap[0].targetRate.hardcodedRateBps is required'
+      }
     ],
     [
       'LADDER_MARKETS',
-      item,
-      { strategy: 'hardcoded', hardcodedRateBps: '1e2' },
-      'ladder[0].targetRate.hardcodedRateBps',
-      'invalid-integer',
-      'ladder[0].targetRate.hardcodedRateBps must be an integer'
+      {
+        makeItem: item,
+        targetRate: { strategy: 'hardcoded', hardcodedRateBps: '1e2' },
+        expectedField: 'ladder[0].targetRate.hardcodedRateBps',
+        reason: 'invalid-integer',
+        message: 'ladder[0].targetRate.hardcodedRateBps must be an integer'
+      }
     ],
     [
       'BOOTSTRAP_MARKETS',
-      bootstrapItem,
-      { strategy: 'hardcoded', hardcodedRateBps: 400 },
-      'bootstrap[0].targetRate.hardcodedRateBps',
-      'invalid-integer',
-      'bootstrap[0].targetRate.hardcodedRateBps must be an integer'
+      {
+        makeItem: bootstrapItem,
+        targetRate: { strategy: 'hardcoded', hardcodedRateBps: 400 },
+        expectedField: 'bootstrap[0].targetRate.hardcodedRateBps',
+        reason: 'invalid-integer',
+        message: 'bootstrap[0].targetRate.hardcodedRateBps must be an integer'
+      }
     ],
     [
       'LADDER_MARKETS',
-      item,
-      { strategy: 'hardcoded', hardcodedRateBps: '0' },
-      'ladder[0].targetRate.hardcodedRateBps',
-      'out-of-range',
-      'ladder[0].targetRate.hardcodedRateBps must be positive'
+      {
+        makeItem: item,
+        targetRate: { strategy: 'hardcoded', hardcodedRateBps: '0' },
+        expectedField: 'ladder[0].targetRate.hardcodedRateBps',
+        reason: 'out-of-range',
+        message: 'ladder[0].targetRate.hardcodedRateBps must be positive'
+      }
     ],
     [
       'BOOTSTRAP_MARKETS',
-      bootstrapItem,
-      { strategy: 'hardcoded', hardcodedRateBps: '-1' },
-      'bootstrap[0].targetRate.hardcodedRateBps',
-      'invalid-integer',
-      'bootstrap[0].targetRate.hardcodedRateBps must be an integer'
+      {
+        makeItem: bootstrapItem,
+        targetRate: { strategy: 'hardcoded', hardcodedRateBps: '-1' },
+        expectedField: 'bootstrap[0].targetRate.hardcodedRateBps',
+        reason: 'invalid-integer',
+        message: 'bootstrap[0].targetRate.hardcodedRateBps must be an integer'
+      }
     ],
     [
       'BOOTSTRAP_MARKETS',
-      bootstrapItem,
-      { strategy: 'unsupported' },
-      'bootstrap[0].targetRate.strategy',
-      'invalid-strategy',
-      'bootstrap[0].targetRate.strategy must be variable_rate_avg or hardcoded'
+      {
+        makeItem: bootstrapItem,
+        targetRate: { strategy: 'unsupported' },
+        expectedField: 'bootstrap[0].targetRate.strategy',
+        reason: 'invalid-strategy',
+        message: 'bootstrap[0].targetRate.strategy must be variable_rate_avg or hardcoded'
+      }
     ],
     [
       'LADDER_MARKETS',
-      item,
-      { strategy: 'variable_rate_avg', hardcodedRateBps: '400' },
-      'ladder[0].targetRate',
-      'unknown-key',
-      'ladder[0].targetRate contains an unsupported key'
+      {
+        makeItem: item,
+        targetRate: { strategy: 'variable_rate_avg', hardcodedRateBps: '400' },
+        expectedField: 'ladder[0].targetRate',
+        reason: 'unknown-key',
+        message: 'ladder[0].targetRate contains an unsupported key'
+      }
     ],
     [
       'BOOTSTRAP_MARKETS',
-      bootstrapItem,
-      { strategy: 'hardcoded', hardcodedRateBps: '400', unsupported: true },
-      'bootstrap[0].targetRate',
-      'unknown-key',
-      'bootstrap[0].targetRate contains an unsupported key'
+      {
+        makeItem: bootstrapItem,
+        targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400', unsupported: true },
+        expectedField: 'bootstrap[0].targetRate',
+        reason: 'unknown-key',
+        message: 'bootstrap[0].targetRate contains an unsupported key'
+      }
     ]
   ])(
     'rejects invalid %s target-rate configuration %#',
-    (field, makeItem, targetRate, expectedField, reason, message) => {
+    (field, { makeItem, targetRate, expectedField, reason, message }) => {
       let error: unknown
       try {
         ConfigService.from({
@@ -645,5 +669,580 @@ describe('ladder configuration loading', () => {
 
     expect(config.bootstrap[0]?.minimumRateBps).toBe(200n)
     expect(config.ladder[0]?.minimumRateBps).toBe(200n)
+  })
+})
+
+describe('shared ladder', () => {
+  const { marketId: _, ...sharedFields } = item()
+  const twoMarkets = { ...baseEnvironment, MARKET_IDS: `${marketId},${secondMarketId}` }
+  const load = (ladder: unknown) =>
+    ConfigService.from({ ...twoMarkets, LADDER_MARKETS: JSON.stringify(ladder) })
+  const loadYaml = async (ladder: unknown) => {
+    const directory = await mkdtemp(join(tmpdir(), 'shared-ladder-'))
+    directories.push(directory)
+    const path = join(directory, 'quoter-bot.yaml')
+    await writeFile(path, stringify({ ladder }))
+    return ConfigService.load(twoMarkets, { configPath: path })
+  }
+
+  test('gives every listed market the shared fields, each replaceable per market', async () => {
+    const config = await loadYaml({
+      ...sharedFields,
+      markets: [{ marketId }, { marketId: secondMarketId, targetMarketExposureAssets: '1' }]
+    })
+
+    expect(config.ladder.map(market => market.marketId)).toEqual([marketId, secondMarketId])
+    expect(config.ladder.map(market => market.spreadBps)).toEqual([200n, 200n])
+    expect(config.ladder.map(market => market.targetMarketExposureAssets)).toEqual([20n, 1n])
+  })
+
+  test('derives a default from the merged entry, not the shared fields', () => {
+    const config = load({
+      ...sharedFields,
+      markets: [{ marketId }, { marketId: secondMarketId, loopIntervalSeconds: '60' }]
+    })
+
+    expect(config.ladder.map(market => market.bookCrossedCooldownSeconds)).toEqual([10_800, 180])
+  })
+
+  test('quotes only the listed markets, not the whole allowlist', () => {
+    const config = load({ ...sharedFields, markets: [{ marketId: secondMarketId }] })
+
+    expect(config.ladder.map(market => market.marketId)).toEqual([secondMarketId])
+  })
+
+  test('replaces every inherited rate component with centerRateBps', () => {
+    const config = load({
+      ...sharedFields,
+      quotePremiumBps: '25',
+      maturityPremium: { shape: 'linear', premiumPerYearBps: '50' },
+      markets: [{ marketId }, { marketId: secondMarketId, centerRateBps: '500' }]
+    })
+
+    expect(config.ladder[0]).toMatchObject({
+      targetRate: { strategy: 'variable_rate_avg' },
+      quotePremiumBps: 25n,
+      maturityPremium: { premiumPerYearBps: 50n }
+    })
+    expect(config.ladder[1]?.targetRate).toEqual({ strategy: 'hardcoded', hardcodedRateBps: 500n })
+    expect(config.ladder[1]?.quotePremiumBps).toBe(0n)
+    expect(config.ladder[1]?.maturityPremium).toBeUndefined()
+  })
+
+  test('accepts centerRateBps on a list entry', () => {
+    const { quotePremiumBps: _premium, ...entry } = item({ centerRateBps: '500' })
+    const config = load([entry])
+
+    expect(config.ladder[0]?.targetRate).toEqual({ strategy: 'hardcoded', hardcodedRateBps: 500n })
+  })
+
+  test('rejects centerRateBps beside a rate field it replaces', () => {
+    for (const field of ['targetRate', 'quotePremiumBps', 'maturityPremium'] as const) {
+      const value = {
+        targetRate: { strategy: 'variable_rate_avg' },
+        quotePremiumBps: '0',
+        maturityPremium: { shape: 'linear', premiumPerYearBps: '50' }
+      }[field]
+      expect(() =>
+        load({ ...sharedFields, markets: [{ marketId, centerRateBps: '480', [field]: value }] })
+      ).toThrow(`ladder.markets[0].${field} cannot be set with centerRateBps`)
+    }
+  })
+
+  test('rejects a non-positive centerRateBps at its own path', () => {
+    expect(() => load({ ...sharedFields, markets: [{ marketId, centerRateBps: '0' }] })).toThrow(
+      'ladder.markets[0].centerRateBps must be positive'
+    )
+  })
+
+  test('rejects per-market fields at the shared level', () => {
+    for (const [field, value] of [
+      ['marketId', marketId],
+      ['inventorySkew', { unitsPerStep: '10' }],
+      ['debt', { maximumDebtUnits: '10', stopBorrowingBeforeMaturitySeconds: '0' }],
+      ['centerRateBps', '480']
+    ] as const) {
+      expect(() => load({ ...sharedFields, [field]: value, markets: [{ marketId }] })).toThrow(
+        new ConfigValidationError(
+          'ladder',
+          'unknown-key',
+          'ladder contains a key that is not a shared ladder field'
+        )
+      )
+    }
+  })
+
+  test('names no unknown shared key, which could carry a credential', () => {
+    const key = 'https://user:secret@rpc.example'
+    expect(() => load({ ...sharedFields, [key]: '1', markets: [{ marketId }] })).toThrow(
+      expect.objectContaining({ field: 'ladder', message: expect.not.stringContaining('secret') })
+    )
+  })
+
+  test('requires a markets list', () => {
+    expect(() => load(sharedFields)).toThrow('ladder.markets must be a list')
+  })
+
+  test('names a field an entry still lacks after inheriting', () => {
+    const { spreadBps: _spread, ...withoutSpread } = sharedFields
+    expect(() => load({ ...withoutSpread, markets: [{ marketId }] })).toThrow(
+      'ladder.markets[0].spreadBps is required'
+    )
+  })
+
+  test('loads a YAML ladder entry with a debt block', async () => {
+    const debt = { maximumDebtUnits: '5000', stopBorrowingBeforeMaturitySeconds: '86400' }
+    const config = await loadYaml({ ...sharedFields, markets: [{ marketId, debt }] })
+
+    expect(config.ladder[0]?.debt).toStrictEqual({
+      maximumDebtUnits: 5000n,
+      stopBorrowingBeforeMaturitySeconds: 86_400
+    })
+  })
+})
+
+describe('shared lend budget', () => {
+  const { marketId: _, ...sharedFields } = item()
+  const thirdMarketId: Hex = `0x${'88'.repeat(32)}`
+  const threeMarkets = {
+    ...baseEnvironment,
+    MARKET_IDS: `${marketId},${secondMarketId},${thirdMarketId}`
+  }
+  const load = (ladder: unknown) =>
+    ConfigService.from({ ...threeMarkets, LADDER_MARKETS: JSON.stringify(ladder) })
+  const loadYaml = async (text: string) => {
+    const directory = await mkdtemp(join(tmpdir(), 'shared-lend-budget-'))
+    directories.push(directory)
+    const path = join(directory, 'quoter-bot.yaml')
+    await writeFile(path, text)
+    return ConfigService.load(threeMarkets, { configPath: path })
+  }
+  const block = (sharedLendBudget: string, entry = '') =>
+    stringify({ ladder: { ...sharedFields, markets: [] } }).replace(
+      'markets: []',
+      `sharedLendBudget: ${sharedLendBudget}\n  markets:\n    - marketId: "${marketId}"${entry}\n    - marketId: "${secondMarketId}"\n    - marketId: "${thirdMarketId}"`
+    )
+
+  test('marks every member and leaves an opted-out entry an ordinary ladder', () => {
+    const config = load({
+      ...sharedFields,
+      sharedLendBudget: true,
+      markets: [
+        { marketId },
+        { marketId: secondMarketId },
+        { marketId: thirdMarketId, sharedLendBudget: false }
+      ]
+    })
+
+    expect(config.ladder.map(market => market.sharedLendBudget)).toEqual([true, true, undefined])
+    expect(Object.keys(config.ladder[2]!)).not.toContain('sharedLendBudget')
+  })
+
+  test('lets entries opt in on their own', () => {
+    const config = load({
+      ...sharedFields,
+      markets: [
+        { marketId, sharedLendBudget: true },
+        { marketId: secondMarketId, sharedLendBudget: true },
+        { marketId: thirdMarketId }
+      ]
+    })
+
+    expect(config.ladder.map(market => market.sharedLendBudget)).toEqual([true, true, undefined])
+  })
+
+  test('counts the shared budget once in the required allowance', () => {
+    const shared = load({
+      ...sharedFields,
+      sharedLendBudget: true,
+      markets: [{ marketId }, { marketId: secondMarketId }]
+    })
+    const separate = load({
+      ...sharedFields,
+      markets: [{ marketId }, { marketId: secondMarketId }]
+    })
+
+    expect(shared.setup.requiredAllowance).toBe(10n)
+    expect(separate.setup.requiredAllowance).toBe(20n)
+  })
+
+  test('refuses it in the list form', () => {
+    expect(() => load([item({ sharedLendBudget: true })])).toThrow(
+      new ConfigValidationError(
+        'ladder[0].sharedLendBudget',
+        'list-form',
+        'ladder[0].sharedLendBudget is only allowed when ladder is a mapping of shared fields'
+      )
+    )
+    expect(() => load([item({ sharedLendBudget: false })])).toThrow(
+      'ladder[0].sharedLendBudget is only allowed'
+    )
+  })
+
+  test('refuses a non-boolean at the path that set it', () => {
+    expect(() =>
+      load({ ...sharedFields, sharedLendBudget: 'true', markets: [{ marketId }] })
+    ).toThrow('ladder.sharedLendBudget must be a boolean')
+    expect(() => load({ ...sharedFields, markets: [{ marketId, sharedLendBudget: 1 }] })).toThrow(
+      'ladder.markets[0].sharedLendBudget must be a boolean'
+    )
+  })
+
+  test('refuses a non-boolean block value even when every entry replaces it', () => {
+    expect(() =>
+      load({
+        ...sharedFields,
+        sharedLendBudget: 'true',
+        markets: [
+          { marketId, sharedLendBudget: true },
+          { marketId: secondMarketId, sharedLendBudget: true }
+        ]
+      })
+    ).toThrow('ladder.sharedLendBudget must be a boolean')
+  })
+
+  test('refuses a block that enables it with no member left', () => {
+    expect(() =>
+      load({
+        ...sharedFields,
+        sharedLendBudget: true,
+        markets: [{ marketId, sharedLendBudget: false }]
+      })
+    ).toThrow('ladder.markets must have at least two sharedLendBudget members')
+    expect(() => load({ ...sharedFields, sharedLendBudget: true, markets: [] })).toThrow(
+      'ladder.markets must have at least two sharedLendBudget members'
+    )
+  })
+
+  test('refuses fewer than two members', () => {
+    expect(() =>
+      load({
+        ...sharedFields,
+        markets: [{ marketId, sharedLendBudget: true }, { marketId: secondMarketId }]
+      })
+    ).toThrow('ladder.markets must have at least two sharedLendBudget members')
+  })
+
+  test.each([
+    ['rungCount', '2'],
+    ['sizeSkewBps', '100'],
+    ['higherRateBudgetAssets', '11'],
+    ['minimumOfferAssets', '2'],
+    ['maximumTotalExposureAssets', '21']
+  ])('refuses members that disagree on %s', (field, value) => {
+    expect(() =>
+      load({
+        ...sharedFields,
+        sharedLendBudget: true,
+        markets: [{ marketId }, { marketId: secondMarketId, [field]: value }]
+      })
+    ).toThrow(
+      new ConfigValidationError(
+        `ladder.markets[1].${field}`,
+        'member-disagrees',
+        `ladder.markets[1].${field} must equal ladder.markets[0].${field}, since both share one lend budget`
+      )
+    )
+  })
+
+  test('lets members differ on per-market fields', () => {
+    const config = load({
+      ...sharedFields,
+      sharedLendBudget: true,
+      markets: [
+        { marketId, lowerRateBudgetAssets: '5', centerRateBps: '500' },
+        { marketId: secondMarketId, targetMarketExposureAssets: '15', spreadBps: '100' }
+      ]
+    })
+
+    expect(config.ladder.map(market => market.sharedLendBudget)).toEqual([true, true])
+  })
+
+  test('refuses a member with per-book groups or a debt block', () => {
+    expect(() =>
+      load({
+        ...sharedFields,
+        sharedLendBudget: true,
+        markets: [{ marketId }, { marketId: secondMarketId, groupMode: 'per-book' }]
+      })
+    ).toThrow('ladder.markets[1].groupMode must be shared-rung with sharedLendBudget')
+    expect(() =>
+      load({
+        ...sharedFields,
+        sharedLendBudget: true,
+        markets: [
+          { marketId },
+          {
+            marketId: secondMarketId,
+            debt: { maximumDebtUnits: '10', stopBorrowingBeforeMaturitySeconds: '0' }
+          }
+        ]
+      })
+    ).toThrow('ladder.markets[1].debt cannot be set with sharedLendBudget')
+  })
+
+  test('accepts a debt block on an entry that opts out', () => {
+    const debt = { maximumDebtUnits: '10', stopBorrowingBeforeMaturitySeconds: '0' }
+    const config = load({
+      ...sharedFields,
+      sharedLendBudget: true,
+      markets: [
+        { marketId },
+        { marketId: secondMarketId },
+        { marketId: thirdMarketId, sharedLendBudget: false, debt }
+      ]
+    })
+
+    expect(config.ladder[2]?.debt).toBeDefined()
+  })
+
+  test('loads unquoted YAML true and false', async () => {
+    const config = await loadYaml(block('true', '\n      sharedLendBudget: false'))
+
+    expect(config.ladder.map(market => market.sharedLendBudget)).toEqual([undefined, true, true])
+    await expect(loadYaml(block('false'))).resolves.toBeDefined()
+  })
+
+  test.each([
+    ['quoted', "'true'"],
+    ['title case', 'True'],
+    ['yes', 'yes'],
+    ['integer', '1']
+  ])('rejects a %s YAML sharedLendBudget', async (_name, spelling) => {
+    await expect(loadYaml(block(spelling))).rejects.toThrow(
+      'ladder.sharedLendBudget must be a boolean'
+    )
+    await expect(loadYaml(block('true', `\n      sharedLendBudget: ${spelling}`))).rejects.toThrow(
+      'ladder.markets[0].sharedLendBudget must be a boolean'
+    )
+  })
+})
+
+describe('collateral spread', () => {
+  const { marketId: _, ...sharedFields } = item()
+  const twoMarkets = { ...baseEnvironment, MARKET_IDS: `${marketId},${secondMarketId}` }
+  const weth: Address = '0x4200000000000000000000000000000000000006'
+  const cbBtc: Address = '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf'
+  const unlisted: Address = '0x9999999999999999999999999999999999999999'
+  const collaterals = (first: readonly Address[], second: readonly Address[] = [weth]) =>
+    new Map<Hex, readonly Address[]>([
+      [marketId, first],
+      [secondMarketId, second]
+    ])
+  const parse = (ladder: unknown, marketCollaterals?: ReadonlyMap<Hex, readonly Address[]>) =>
+    ladderConfigsValue(ladder, [marketId, secondMarketId], marketCollaterals)
+  const spreads = { default: '30', [weth]: '0', [cbBtc.toLowerCase()]: '10' }
+
+  test('adds the spread of each market collateral to its quote premium', () => {
+    const configs = parse(
+      {
+        ...sharedFields,
+        quotePremiumBps: '5',
+        collateralSpreadBps: spreads,
+        markets: [{ marketId }, { marketId: secondMarketId }]
+      },
+      collaterals([cbBtc], [weth])
+    )
+
+    expect(configs.map(config => config.quotePremiumBps)).toEqual([15n, 5n])
+  })
+
+  test('takes the highest spread among a market collaterals, defaulting the unlisted', () => {
+    const configs = parse(
+      { ...sharedFields, collateralSpreadBps: spreads, markets: [{ marketId }] },
+      collaterals([weth, cbBtc, unlisted])
+    )
+
+    expect(configs[0]?.quotePremiumBps).toBe(30n)
+  })
+
+  test('accepts a negative spread', () => {
+    const configs = parse(
+      { ...sharedFields, collateralSpreadBps: { [weth]: '-10' }, markets: [{ marketId }] },
+      collaterals([weth])
+    )
+
+    expect(configs[0]?.quotePremiumBps).toBe(-10n)
+  })
+
+  test('refuses a collateral with no spread and no default', () => {
+    expect(() =>
+      parse(
+        { ...sharedFields, collateralSpreadBps: { [weth]: '0' }, markets: [{ marketId }] },
+        collaterals([unlisted])
+      )
+    ).toThrow(
+      `ladder.markets[0].collateralSpreadBps has no spread for collateral ${unlisted} and no default`
+    )
+  })
+
+  test('refuses a market whose collateral was not read', () => {
+    expect(() =>
+      parse({ ...sharedFields, collateralSpreadBps: spreads, markets: [{ marketId }] })
+    ).toThrow('ladder.markets[0].collateralSpreadBps has no collateral to price')
+  })
+
+  test('refuses a token key that is not an address, or one repeated in another case', () => {
+    expect(() =>
+      parse(
+        { ...sharedFields, collateralSpreadBps: { weth: '0' }, markets: [{ marketId }] },
+        collaterals([weth])
+      )
+    ).toThrow('keys must be collateral token addresses or default')
+    expect(() =>
+      parse(
+        {
+          ...sharedFields,
+          collateralSpreadBps: { [cbBtc]: '0', [cbBtc.toLowerCase()]: '1' },
+          markets: [{ marketId }]
+        },
+        collaterals([cbBtc])
+      )
+    ).toThrow('must not repeat a token')
+  })
+
+  test('refuses a listed token no priced market has, such as a mistyped address', () => {
+    const typo = `${weth.slice(0, -1)}7`
+    expect(() =>
+      parse(
+        {
+          ...sharedFields,
+          collateralSpreadBps: { default: '30', [typo]: '0' },
+          markets: [{ marketId }]
+        },
+        collaterals([weth])
+      )
+    ).toThrow(
+      `ladder.collateralSpreadBps lists ${typo}, which is no collateral of a market it prices`
+    )
+  })
+
+  test('checks each list entry table on its own', () => {
+    const typo = `${weth.slice(0, -1)}7`
+    const entry = (id: Hex, table: Record<string, string>) => ({
+      ...item({ marketId: id }),
+      collateralSpreadBps: table
+    })
+    expect(() =>
+      parse(
+        [
+          entry(marketId, { default: '30', [cbBtc]: '10' }),
+          entry(secondMarketId, { default: '30', [typo]: '0' })
+        ],
+        collaterals([cbBtc], [weth])
+      )
+    ).toThrow(
+      `ladder[1].collateralSpreadBps lists ${typo}, which is no collateral of a market it prices`
+    )
+  })
+
+  test('lets an entry replace the shared table', () => {
+    const configs = parse(
+      {
+        ...sharedFields,
+        collateralSpreadBps: spreads,
+        markets: [{ marketId, collateralSpreadBps: { default: '50' } }]
+      },
+      collaterals([weth])
+    )
+
+    expect(configs[0]?.quotePremiumBps).toBe(50n)
+  })
+
+  test('drops the spread and its collateral read for a centered market', () => {
+    const ladder = {
+      ...sharedFields,
+      collateralSpreadBps: { default: '30', [weth]: '0' },
+      markets: [{ marketId, centerRateBps: '500' }, { marketId: secondMarketId }]
+    }
+
+    expect(ladderCollateralMarketIds(ladder)).toEqual([secondMarketId])
+    expect(parse(ladder, new Map([[secondMarketId, [weth]]]))[0]?.quotePremiumBps).toBe(0n)
+    expect(() =>
+      parse({
+        ...ladder,
+        markets: [{ marketId, centerRateBps: '500', collateralSpreadBps: spreads }]
+      })
+    ).toThrow('ladder.markets[0].collateralSpreadBps cannot be set with centerRateBps')
+  })
+
+  test('reads collateral at load for exactly the markets a spread prices', async () => {
+    const requests: unknown[] = []
+    const config = await ConfigService.load(
+      {
+        ...twoMarkets,
+        LADDER_MARKETS: JSON.stringify({
+          ...sharedFields,
+          collateralSpreadBps: { default: '30', [cbBtc]: '10' },
+          markets: [{ marketId: secondMarketId }]
+        })
+      },
+      {
+        cwd: await mkdtemp(join(tmpdir(), 'collateral-spread-')),
+        readMarketCollaterals: async request => {
+          requests.push(request)
+          return new Map([[secondMarketId, [cbBtc]]])
+        }
+      }
+    )
+
+    expect(requests).toEqual([
+      {
+        chainId: 8453,
+        rpcUrl: 'https://rpc.example',
+        midnight: baseEnvironment.MIDNIGHT_ADDRESS,
+        requestTimeoutMs: 10_000,
+        marketIds: [secondMarketId]
+      }
+    ])
+    expect(config.ladder[0]?.quotePremiumBps).toBe(10n)
+  })
+
+  test('names an unallowlisted market before reading its collateral', async () => {
+    const stray: Hex = `0x${'88'.repeat(32)}`
+    await expect(
+      ConfigService.load(
+        {
+          ...twoMarkets,
+          LADDER_MARKETS: JSON.stringify({
+            ...sharedFields,
+            collateralSpreadBps: { default: '30' },
+            markets: [{ marketId: stray }]
+          })
+        },
+        {
+          cwd: await mkdtemp(join(tmpdir(), 'collateral-spread-')),
+          readMarketCollaterals: () => Promise.reject(new Error('unexpected read'))
+        }
+      )
+    ).rejects.toThrow('ladder.markets[0].marketId must be allowlisted')
+  })
+
+  test('reads no collateral when no spread is configured', async () => {
+    const config = await ConfigService.load(
+      {
+        ...twoMarkets,
+        LADDER_MARKETS: JSON.stringify({ ...sharedFields, markets: [{ marketId }] })
+      },
+      {
+        cwd: await mkdtemp(join(tmpdir(), 'collateral-spread-')),
+        readMarketCollaterals: () => Promise.reject(new Error('unexpected read'))
+      }
+    )
+
+    expect(config.ladder).toHaveLength(1)
+  })
+
+  test('fails loud when a spread needs collateral and no reader is wired', () => {
+    expect(() =>
+      ConfigService.from({
+        ...twoMarkets,
+        LADDER_MARKETS: JSON.stringify({
+          ...sharedFields,
+          collateralSpreadBps: spreads,
+          markets: [{ marketId }]
+        })
+      })
+    ).toThrow('ladder.markets[0].collateralSpreadBps has no collateral to price')
   })
 })

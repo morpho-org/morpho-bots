@@ -61,9 +61,11 @@ const liveEntry = () => {
       {
         kind: 'tx',
         payload: encodeCall(W.midnight, 'setConsumed', {
-          group: 'g1',
-          amount: (1n << 128n) - 1n,
-          onBehalf: W.account
+          args: {
+            group: 'g1',
+            amount: (1n << 128n) - 1n,
+            onBehalf: W.account
+          }
         })
       }
     ],
@@ -339,7 +341,7 @@ describe('conflicts and supersession', () => {
   it('sets a superseded plan aside before judging conflicts, and fails it only on admission', () => {
     const h = new Harness().start()
     submit(h, liquidation(h, 'old'))
-    const elsewhere = encodeCall('0xNowhere', 'exec', { tag: 'refused' })
+    const elsewhere = encodeCall('0xNowhere', 'exec', { args: { tag: 'refused' } })
     submit(
       h,
       liquidation(h, 'refused', { supersedes: 'old', steps: [{ kind: 'tx', payload: elsewhere }] })

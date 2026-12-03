@@ -8,10 +8,18 @@ import {
   RequestRefusedError,
   WriteRefusedError
 } from '@repo/engine'
+import { LEAK_URL, poisoned, SECRET } from '@repo/kit/testing'
+import { HttpRequestError, TimeoutError } from 'viem'
 import { describe, expect, it } from 'vitest'
 
-import { QuoteTimeoutError } from '../src/errors'
-import { describeFailure } from '../src/failure'
+import {
+  CandidatesApiRefusedError,
+  CandidatesApiResponseError,
+  CandidatesApiUnavailableError,
+  MarketParamsReadError,
+  QuoteTimeoutError
+} from '../src/errors'
+import { describeFailure, discoveryFailureCode } from '../src/failure'
 
 const LEAK = 'https://rpc.example/v2/sk_live_secret 0xabcdef'
 
@@ -40,5 +48,27 @@ describe('describing a journaled failure', () => {
     )
     expect(describeFailure(LEAK)).toBe('unknown')
     expect(describeFailure(undefined)).toBe('unknown')
+  })
+})
+
+describe('naming a failed discovery', () => {
+  it.each([
+    ['api_refused', poisoned(new CandidatesApiRefusedError(401))],
+    ['api_response_invalid', poisoned(new CandidatesApiResponseError(SECRET))],
+    [
+      'api_unavailable',
+      poisoned(
+        new CandidatesApiUnavailableError({ cause: poisoned(new Error(`refused ${SECRET}`)) })
+      )
+    ],
+    ['market_params_unread', poisoned(new MarketParamsReadError(1))],
+    [
+      'rpc_failed',
+      poisoned(new HttpRequestError({ url: LEAK_URL, body: {}, details: SECRET, status: 500 }))
+    ],
+    ['rpc_timeout', poisoned(new TimeoutError({ body: {}, url: LEAK_URL }))],
+    ['unknown', poisoned(new Error(SECRET))]
+  ])('names %s by its class alone', (code, error) => {
+    expect(discoveryFailureCode(error)).toBe(code)
   })
 })

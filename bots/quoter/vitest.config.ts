@@ -10,10 +10,8 @@ export default defineConfig({
   test: {
     name: 'quoter',
     include: ['test/**/*.test.ts'],
-    // Several cases here spawn the CLI as a real subprocess through tsx. A tsx cold start is ~1.3s
-    // against bun's ~0.1s, and with projects running in parallel the slowest of them exceeded the 5s
-    // default under CPU contention. The subprocess work is genuinely slower now, so the ceiling is
-    // raised rather than the parallelism reduced.
+    // These cases spawn the real CLI through tsx. Allow for cold starts under parallel CPU
+    // contention without reducing test parallelism.
     testTimeout: 30_000,
     // The e2e suite forks Base and reads RPC_URL_8453; see the liquidation bots' configs for why
     // loadEnv is safe when the file is absent.

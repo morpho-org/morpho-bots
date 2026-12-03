@@ -70,14 +70,14 @@ describe('resolveApyRange', () => {
 
 describe('resolveMinApyDeltaBips', () => {
   it('falls back to the caller-provided default', () => {
-    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, MARKET, 25)).toBe(25)
+    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(25)
   })
 
   it('applies market > vault precedence', () => {
     vaultMinApyDeltaBips[CHAIN_ID] = { [VAULT]: 50 }
-    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, MARKET, 25)).toBe(50)
+    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(50)
     marketMinApyDeltaBips[CHAIN_ID] = { [MARKET]: 75 }
-    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, MARKET, 25)).toBe(75)
+    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(75)
   })
 })
 

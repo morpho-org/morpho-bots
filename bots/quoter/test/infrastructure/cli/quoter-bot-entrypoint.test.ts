@@ -14,8 +14,7 @@ describe('QUOTER_BOT_ROOT_VALUE_OPTIONS', () => {
     const cli = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => ({ ready: true, checks: [] }) }),
-      () => runs(),
-      () => runs()
+      { bootstrap: () => runs(), ladder: () => runs() }
     )
     const help = String(await cli.run(['--help']))
     const options = help.slice(help.indexOf('Options:'), help.indexOf('Commands:'))

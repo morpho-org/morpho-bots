@@ -39,7 +39,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `kernel.requests` | occurrence | stream | source |  | `kernel.observe` (every) |
 | `kernel.start` | occurrence | stream | source |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
 | `kernel.state` | derived | state | fold | coalesces | `kernel.view` (latest)<br>`kernel.health` (latest)<br>`kernel.executor` (effect sample)<br>`kernel.chain` (effect sample)<br>`world` (effect sample) |
-| `kernel.tick` | clock | stream | clock, every 2000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
+| `kernel.tick` | clock | stream | clock, every 2000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request)<br>`live.log` (effect request) |
 | `kernel.view` | derived | state | map | coalesces | `routes.resolving` (watch)<br>`liquidations` (watch)<br>`curves.sweep` (effect sample)<br>`liquidations.log` (effect sample) |
 | `liquidations` | derived | state | fold | coalesces | `liquidations.projection` (sample) |
 | `liquidations.backoff` | derived | state | fold | coalesces | `routes.resolving` (watch)<br>`liquidations` (watch)<br>`curves.sweep` (effect sample)<br>`liquidations.log` (effect sample) |
@@ -234,6 +234,9 @@ In dispatch order. Omitted results mean no declared graph-result stream, not no 
   - samples `liquidatable` from `positions.liquidatable`
   - samples `sizing` from `positions.sizing`
   - policies: `finishOnStop`
+- `live.log`: lane `live.log`
+  - requests `tick` from `kernel.tick`
+  - policies: `latestOnly`
 
 ## Lanes
 
@@ -247,6 +250,7 @@ In the order the runner serves them. Effects share a lane only when they share i
 | `default` | unbounded | 1024 | none | `markets.refresh`, `prices.refresh`, `routes.resolve`, `curves.sweep`, `liquidations.log` |
 | `world` | 1 | 256 | none | `world` |
 | `venue` | 4 | 64 | 2 per 1000 ms | `liquidations.preparation` |
+| `live.log` | 1 | 1 | none | `live.log` |
 
 ## Recovery
 

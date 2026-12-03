@@ -8,7 +8,6 @@ import type { VaultReading } from './reallocation'
 import type { MarketAllocation } from './strategies'
 
 import { witnessOf } from './reallocation'
-import { revertReason } from './revert.utils'
 
 /** What a preparation builds from: the vault as read, and the reallocation its strategy found. */
 type ReallocationInput = Readonly<{
@@ -47,7 +46,7 @@ const prepareReallocation = async (
   const data = deps.encode(allocations)
   const sim = await deps.simulate(vault, data)
   if (sim.status === 'revert') {
-    deps.logger.warn('reallocation.sim_revert', { vault, reason: sim.reason })
+    deps.logger.warn('reallocation.sim_revert', { vault })
     return decline('reverted')
   }
   if (deps.dryRun) {
@@ -72,6 +71,6 @@ export const createReallocationPreparer =
   async (request: PrepareRequest<ReallocationInput>): Promise<PrepareOutcome> => {
     const answer = await tryCatch(prepareReallocation(request, deps))
     if (!answer.error) return answer.data
-    deps.logger.error('vault.error', { vault: request.key, reason: revertReason(answer.error) })
+    deps.logger.error('vault.error', { vault: request.key, reason: 'prepare_threw' })
     return { ok: false, reason: 'error', backoff: true }
   }

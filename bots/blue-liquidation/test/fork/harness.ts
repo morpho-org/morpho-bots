@@ -107,19 +107,9 @@ async function waitForRpc(url: string, timeoutMs = 30_000): Promise<void> {
   throw new Error(`anvil RPC at ${url} not ready within ${timeoutMs}ms${detail}`)
 }
 
-// Anvil port registry — vitest runs test FILES IN PARALLEL, so every fork suite in the repo must
-// claim a distinct port:
-//   8545 bots/blue-liquidation      fork/liquidation
-//   8546 bots/quoter         e2e/setup-check
-//   8547 bots/midnight-liquidation  fork/liquidation
-//   8549 bots/quoter            e2e/quoter-bot
-//   8551 packages/kit               kernel.anvil (local chain, no fork)
-//   8552 framework/kernel           host.anvil (local chain, no fork)
-//   8553 bots/quoter            e2e/market-lens.fork
-//   8554 bots/roller                fork/rehearsal
 /**
  * Boots an anvil instance forking Base at {@link FORK_BLOCK} (chain id pinned to Base so signatures match).
- * `port` is explicit so parallel fork test files never collide — see the registry above.
+ * Use a distinct port for parallel suites; see docs/CONVENTIONS.md#anvil-ports.
  * Requires the `anvil` binary on PATH (Foundry locally; foundry-toolchain in CI) and `FORK_URL`.
  */
 export async function startFork(port = 8545): Promise<{ anvil: ForkHandle; rpcUrl: string }> {
@@ -229,7 +219,7 @@ export async function seedUnhealthyPosition(test: TestClient, rpcUrl: string): P
   const lens = await readBlueLiquidationLens(
     createDeploylessClient({ chain: base, rpcUrl }),
     MORPHO,
-    [{ params: MARKET, borrower: account.address }]
+    { pairs: [{ params: MARKET, borrower: account.address }] }
   )
   const reading = lens.get(lensKey(marketId(MARKET), account.address))
   if (!reading?.valid) throw new Error('the lens did not read the seeded market')

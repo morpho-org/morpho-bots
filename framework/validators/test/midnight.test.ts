@@ -65,13 +65,14 @@ const market = {
   liquidatorGate: zeroAddress
 }
 const MARKET_ID = MarketUtils.toId(market)
+const otherMarket = { ...market, maturity: BigInt(Date.UTC(2026, 11, 1, 15) / 1000) }
+const OTHER_MARKET_ID = MarketUtils.toId(otherMarket)
 const NOW = BigInt(Date.UTC(2026, 9, 3) / 1000)
 
 const offer = (
   ratifier: Address,
   buy: boolean,
-  tick: bigint,
-  extra: Record<string, unknown> = {}
+  { tick, extra = {} }: { tick: bigint; extra?: Record<string, unknown> }
 ) => {
   const params: Parameters<typeof Offer.create>[0] = {
     market,
@@ -91,16 +92,38 @@ const offer = (
 
 /** A two-book ladder as the quoter builds it in per-book mode: one buy group, one reduce-only sell group. */
 const ladder = (ratifier: Address) => [
-  Group.create([offer(ratifier, true, 100n), offer(ratifier, true, 200n)]),
-  Group.create([offer(ratifier, false, 300n)])
+  Group.create([offer(ratifier, true, { tick: 100n }), offer(ratifier, true, { tick: 200n })]),
+  Group.create([offer(ratifier, false, { tick: 300n })])
 ]
 
 const FEE_CAP = MAX_CONTINUOUS_FEE / 2n
 
+/** One rung of a shared lend budget: the same group quoted in both markets. */
+const acrossMarkets = (buy: boolean, otherCap = 1_000_000n) => {
+  const members = [
+    offer(ECRECOVER, buy, { tick: 100n }),
+    offer(ECRECOVER, buy, {
+      tick: 200n,
+      extra: {
+        market: otherMarket,
+        expiry: otherMarket.maturity,
+        maxAssets: otherCap
+      }
+    })
+  ]
+  if (otherCap === members[0]!.maxAssets) return [Group.create(members)]
+  const id = GroupUtils.hash(members)
+  const group = Group.create([members[0]!])
+  Object.defineProperty(group, 'offers', {
+    value: members.map(o => new Offer({ ...OfferUtils.toStruct({ offer: o }), group: id }))
+  })
+  return [group]
+}
+
 const validator = midnightOffersValidator({
   chainId: CHAIN,
   maker: maker.address,
-  markets: [MARKET_ID],
+  markets: [MARKET_ID, OTHER_MARKET_ID],
   maxContinuousFeeCap: FEE_CAP
 })
 const context = { account: maker.address, chainId: CHAIN }
@@ -165,8 +188,8 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
   it('reserves a unit-capped buy at its unit cap, which bounds the loan assets any fill can pay', () => {
     const units = [
       Group.create([
-        offer(ECRECOVER, true, 100n, { maxAssets: 0n, maxUnits: 700_000n }),
-        offer(ECRECOVER, true, 200n, { maxAssets: 0n, maxUnits: 700_000n })
+        offer(ECRECOVER, true, { tick: 100n, extra: { maxAssets: 0n, maxUnits: 700_000n } }),
+        offer(ECRECOVER, true, { tick: 200n, extra: { maxAssets: 0n, maxUnits: 700_000n } })
       ])
     ]
     const reading = read(typed(Tree.create(units)), units)
@@ -193,6 +216,33 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
     ).toMatchObject({
       ok: true,
       carries: [signature.toLowerCase()]
+    })
+  })
+
+  it('reads a buy group that spans markets as one commitment reserving its loan token once at the cap', () => {
+    const entries = acrossMarkets(true)
+    expect(read(typed(Tree.create(entries)), entries)).toMatchObject({
+      ok: true,
+      creates: [
+        {
+          id: midnightCommitmentId(entries[0]!.id),
+          cap: 1_000_000n,
+          resources: { [`loan:${market.loanToken.toLowerCase()}`]: 1_000_000n },
+          expiry: market.maturity,
+          neutralizer: tx(MIDNIGHT, cancel(entries[0]!.id))
+        }
+      ]
+    })
+  })
+
+  it.each([
+    ['a sell group that spans markets', () => acrossMarkets(false)],
+    ['a buy group that spans markets with unequal caps', () => acrossMarkets(true, 999_999n)]
+  ])('refuses %s', (_, make) => {
+    const entries = make()
+    expect(read(typed(Tree.create(entries)), entries)).toEqual({
+      ok: false,
+      reason: 'offer group mixes sides, reduce-only flags, caps, tokens, or markets'
     })
   })
 
@@ -313,14 +363,15 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
     })
   })
 
-  it('accepts ledgers recorded under version 2, which reads every recorded case as version 3 does', () => {
+  it('accepts ledgers recorded under versions 2 and 3, which read every recorded case as version 4 does', () => {
     const recorded = JSON.parse(
       readFileSync(new URL('readings/midnight-offers.json', import.meta.url), 'utf8')
     ) as Record<string, Record<string, unknown>>
-    expect(validator.accepts).toEqual([2])
-    const v3 = recorded[`midnight-offers@${validator.version}`]!
-    for (const [name, reading] of Object.entries(recorded['midnight-offers@2']!))
-      expect(v3[name], name).toStrictEqual(reading)
+    expect(validator.accepts).toEqual([2, 3])
+    const current = recorded[`midnight-offers@${validator.version}`]!
+    for (const version of validator.accepts!)
+      for (const [name, reading] of Object.entries(recorded[`midnight-offers@${version}`]!))
+        expect(current[name], `${name} under version ${version}`).toStrictEqual(reading)
   })
 
   it('reads a cancel-only group as retiring nothing, and keeps the rest of the batch retiring', () => {
@@ -407,7 +458,7 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
 
     const alteredOffer = (change: Record<string, unknown>): [KernelPayload, unknown] => {
       const struct: ConstructorParameters<typeof Offer>[0] = {
-        ...OfferUtils.toStruct({ offer: offer(ECRECOVER, true, 100n) }),
+        ...OfferUtils.toStruct({ offer: offer(ECRECOVER, true, { tick: 100n }) }),
         ...change
       }
       const bad = new Offer(struct)
@@ -435,13 +486,15 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
       ],
       [
         'typed data for another tree',
-        () => [typed(Tree.create([offer(ECRECOVER, true, 996n)])), entries],
+        () => [typed(Tree.create([offer(ECRECOVER, true, { tick: 996n })])), entries],
         "typed data is not this tree's ratification"
       ],
       [
         'an offer for another maker',
         () => {
-          const others = [Group.create([offer(ECRECOVER, true, 100n, { maker: OTHER })])]
+          const others = [
+            Group.create([offer(ECRECOVER, true, { tick: 100n, extra: { maker: OTHER } })])
+          ]
           return [typed(Tree.create(others)), others]
         },
         'offer maker is not the configured maker'
@@ -451,7 +504,10 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
         () => {
           const others = [
             Group.create([
-              offer(ECRECOVER, true, 100n, { market: { ...market, rcfThreshold: 1n } })
+              offer(ECRECOVER, true, {
+                tick: 100n,
+                extra: { market: { ...market, rcfThreshold: 1n } }
+              })
             ])
           ]
           return [typed(Tree.create(others)), others]
@@ -463,9 +519,12 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
         () => {
           const sells = [
             Group.create([
-              offer(ECRECOVER, false, 100n, {
-                reduceOnly: false,
-                receiverIfMakerIsSeller: zeroAddress
+              offer(ECRECOVER, false, {
+                tick: 100n,
+                extra: {
+                  reduceOnly: false,
+                  receiverIfMakerIsSeller: zeroAddress
+                }
               })
             ])
           ]
@@ -477,7 +536,12 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
         'an offer accepting a continuous fee above the configured cap',
         () => {
           const lax = [
-            Group.create([offer(ECRECOVER, true, 100n, { continuousFeeCap: MAX_CONTINUOUS_FEE })])
+            Group.create([
+              offer(ECRECOVER, true, {
+                tick: 100n,
+                extra: { continuousFeeCap: MAX_CONTINUOUS_FEE }
+              })
+            ])
           ]
           return [typed(Tree.create(lax)), lax]
         },
@@ -487,7 +551,9 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
         'a sell paying its proceeds to someone other than the maker',
         () => {
           const sells = [
-            Group.create([offer(ECRECOVER, false, 300n, { receiverIfMakerIsSeller: OTHER })])
+            Group.create([
+              offer(ECRECOVER, false, { tick: 300n, extra: { receiverIfMakerIsSeller: OTHER } })
+            ])
           ]
           return [typed(Tree.create(sells)), sells]
         },
@@ -520,7 +586,7 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
       [
         'a payload from another tree',
         async () => {
-          const { data } = await signed(Tree.create([offer(ECRECOVER, true, 996n)]))
+          const { data } = await signed(Tree.create([offer(ECRECOVER, true, { tick: 996n })]))
           return [tx(MEMPOOL, data), entries]
         },
         "payload is not this tree's"
@@ -643,9 +709,12 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
       [
         'a group that mixes sides or caps, even from a Group the SDK never validated',
         () => {
-          const members = [offer(ECRECOVER, false, 100n), offer(ECRECOVER, true, 200n)]
+          const members = [
+            offer(ECRECOVER, false, { tick: 100n }),
+            offer(ECRECOVER, true, { tick: 200n })
+          ]
           const id = GroupUtils.hash(members)
-          const group = Group.create([offer(ECRECOVER, true, 100n)])
+          const group = Group.create([offer(ECRECOVER, true, { tick: 100n })])
           Object.defineProperty(group, 'offers', {
             value: members.map(o => new Offer({ ...OfferUtils.toStruct({ offer: o }), group: id }))
           })
@@ -656,7 +725,7 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
       [
         'an unratified payload whose offers name an unknown ratifier',
         async () => {
-          const foreign = [offer(OTHER, true, 100n)]
+          const foreign = [offer(OTHER, true, { tick: 100n })]
           const data = await Payload.encode(
             Tree.create(foreign).offers.map(o => ({ offer: o, ratifierData: '0x' as Hex }))
           )
@@ -794,8 +863,8 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
         const setterTree = Tree.create(setterEntries)
         const unitCapped = [
           Group.create([
-            offer(ECRECOVER, true, 100n, { maxAssets: 0n, maxUnits: 700_000n }),
-            offer(ECRECOVER, true, 200n, { maxAssets: 0n, maxUnits: 700_000n })
+            offer(ECRECOVER, true, { tick: 100n, extra: { maxAssets: 0n, maxUnits: 700_000n } }),
+            offer(ECRECOVER, true, { tick: 200n, extra: { maxAssets: 0n, maxUnits: 700_000n } })
           ])
         ]
         const [a, b] = entries.map(group => group.id)
@@ -860,6 +929,15 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
           'typed data for the setter ratifier': at(
             { ...typed(tree), domain: { chainId: BigInt(CHAIN), verifyingContract: SETTER } },
             entries
+          ),
+          ...Object.fromEntries(
+            (
+              [
+                ['a buy group that spans markets', acrossMarkets(true)],
+                ['a sell group that spans markets', acrossMarkets(false)],
+                ['a buy group that spans markets with unequal caps', acrossMarkets(true, 999_999n)]
+              ] as const
+            ).map(([name, groups]) => [name, at(typed(Tree.create(groups)), groups)])
           )
         }
         const refused = await Promise.all(
@@ -896,7 +974,10 @@ describe('opt-in borrowing sell groups', () => {
     maxContinuousFeeCap: FEE_CAP
   })
   const borrow = (ratifier: Address, tick: bigint, extra: Record<string, unknown> = {}) =>
-    offer(ratifier, false, tick, { maxAssets: 0n, maxUnits: 700_000n, reduceOnly: false, ...extra })
+    offer(ratifier, false, {
+      tick,
+      extra: { maxAssets: 0n, maxUnits: 700_000n, reduceOnly: false, ...extra }
+    })
 
   it.each([ECRECOVER, SETTER])(
     'reserves face debt once per group through %s ratification',
@@ -943,7 +1024,9 @@ describe('opt-in borrowing sell groups', () => {
   })
 
   it('rejects a cash-capped borrowing sell', () => {
-    const tree = Tree.create([offer(ECRECOVER, false, 100n, { reduceOnly: false })])
+    const tree = Tree.create([
+      offer(ECRECOVER, false, { tick: 100n, extra: { reduceOnly: false } })
+    ])
     expect(
       borrowingValidator.read(typed(tree), midnightWitness([{ offers: tree.offers }]), context)
     ).toEqual({ ok: false, reason: 'borrowing sell must cap units' })

@@ -26,6 +26,7 @@
     "**/node_modules/**",
     "**/helm/**/templates/**",
     "deploy/**/*.yaml",
-    "bots/*/GRAPH.md"
+    "bots/*/GRAPH.md",
+    ".github/workflows/betterstack-*.yml"
   ]
 }

@@ -339,3 +339,126 @@ describe('createMarketProjection lend halts', () => {
     expect(lendHalted(project([halted(6n)]))).toHaveLength(0)
   })
 })
+
+describe('a shared lend budget’s records', () => {
+  const memberId = `0x${'33'.repeat(32)}` as const
+  const deskId = 'ladder:0xshared'
+  const consumptionAt = (consumed: bigint) => [
+    {
+      groupId,
+      marketId,
+      side: 'higher' as const,
+      groupRateBps: 500n,
+      maxUnits: 1_000n,
+      consumed,
+      remainingUnits: 1_000n - consumed
+    }
+  ]
+  const market = {
+    lowerRateCapacityAssets: 5n,
+    higherRateCapacityAssets: 40n,
+    creditAssets: 5n,
+    maturityTimestamp: 2_000n,
+    observedTimestamp: 1_000n
+  }
+  const shared = (halted = false): MarketReport => ({
+    workflow: 'ladder',
+    marketId,
+    deskId,
+    marketIds: [marketId, memberId],
+    status: 'observed',
+    action: 'rest',
+    bindingMarketId: memberId,
+    bindingCapacityAssets: 40n,
+    memberFacts: {
+      [marketId]: {
+        bounds,
+        referenceRateBps: 500n,
+        market,
+        groupConsumption: consumptionAt(5n)
+      },
+      [memberId]: { bounds, referenceRateBps: 510n, market }
+    },
+    ...(halted && {
+      memberHalts: {
+        [memberId]: {
+          lossFactor: 7n,
+          acceptedLossFactor: 0n,
+          defaulted: true,
+          direction: 'above' as const
+        }
+      }
+    })
+  })
+
+  test('ships each member’s per-market records as an ordinary ladder’s, naming the desk', () => {
+    const project = createMarketProjection()
+    project([shared()])
+    const events = project([
+      {
+        ...shared(),
+        memberFacts: {
+          ...shared().memberFacts,
+          [marketId]: {
+            ...shared().memberFacts![marketId]!,
+            groupConsumption: consumptionAt(9n)
+          }
+        }
+      }
+    ])
+    const positions = named(events, 'position.observed')
+    expect(positions.map(event => (event as unknown as { marketId: string }).marketId)).toEqual([
+      marketId,
+      memberId
+    ])
+    expect(positions[0]).toEqual(
+      expect.objectContaining({ deskId, creditAssets: 5n, higherRateCapacityAssets: 40n })
+    )
+    expect(named(events, 'book.observed')).toHaveLength(4)
+    expect(named(events, 'book.observed').every(event => 'deskId' in event)).toBe(true)
+    expect(named(events, 'reference.observed')).toEqual([
+      expect.objectContaining({ marketId, referenceRateBps: 500n, deskId }),
+      expect.objectContaining({ marketId: memberId, referenceRateBps: 510n, deskId })
+    ])
+    expect(named(events, 'offer.consumed')).toEqual([
+      expect.objectContaining({ groupId, consumedDeltaUnits: 4n, deskId })
+    ])
+    expect(named(events, 'cycle.completed')[0]).toEqual(
+      expect.objectContaining({ deskId, bindingMarketId: memberId, bindingCapacityAssets: 40n })
+    )
+  })
+
+  test('withdraws a member’s side, and halts, under its desk', () => {
+    const events = createMarketProjection()([
+      {
+        ...shared(),
+        status: 'halted',
+        stage: 'reference-read',
+        errorName: 'stale',
+        failedMarketId: memberId,
+        memberWithdrawnSides: { [memberId]: ['higher'] }
+      }
+    ])
+    expect(named(events, 'guardrail.side-withdrawn')).toEqual([
+      {
+        event: 'guardrail.side-withdrawn',
+        workflow: 'ladder',
+        marketId: memberId,
+        side: 'higher',
+        deskId
+      }
+    ])
+    expect(named(events, 'guardrail.halted')).toEqual([
+      expect.objectContaining({ deskId, marketId, failedMarketId: memberId })
+    ])
+    expect(named(events, 'cycle.completed')).toEqual([
+      expect.objectContaining({ marketId, failedMarketId: memberId })
+    ])
+  })
+
+  test('halts lending per member, under that member and its desk', () => {
+    expect(named(createMarketProjection()([shared(true)]), 'guardrail.lend-halted')).toEqual([
+      expect.objectContaining({ marketId: memberId, deskId, lossFactor: 7n })
+    ])
+  })
+})

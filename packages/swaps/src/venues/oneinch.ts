@@ -56,14 +56,9 @@ export async function quoteOneInch(
     throw new QuoteError('api_error', '1inch: tx.data is not hex')
   }
 
-  // Pin the swap target to the statically-known AggregationRouterV6 for this chain. `tx.to` is
-  // otherwise trusted verbatim, so a compromised/misdirected API response could point the swap — and
-  // the token approval — at an arbitrary contract. `spender` is ALREADY the static `router` (never
-  // read from the response), and 1inch's contract semantics make `tx.to === spender`; asserting
-  // `tx.to === router` keeps the call target and the approval in lockstep on the same known contract.
-  // A mismatch is treated as any other invalid 1inch response: throw `QuoteError`, which the quoting
-  // layer catches and logs as `quote.failed` with both addresses in `detail` (fail the quote loudly,
-  // never past the venue seam).
+  // Require 1inch's target to match the statically configured AggregationRouterV6 spender.
+  // Otherwise an untrusted response can direct the call away from the approved contract.
+  // Treat a mismatch as an invalid quote so it never reaches execution.
   const target = getAddress(json.tx.to)
   if (!isAddressEqual(target, router)) {
     throw new QuoteError(

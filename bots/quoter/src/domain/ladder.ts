@@ -71,7 +71,21 @@ export type LadderConfig = {
   inventorySkew?: InventorySkewConfig
   /** Present only on loan-as-collateral markets whose sells may borrow. */
   debt?: LadderDebtConfig
+  /**
+   * Present only on a member of the one lend budget its ladder block shares across markets; see
+   * {@link SHARED_LEND_BUDGET_FIELDS} for what members agree on.
+   */
+  sharedLendBudget?: true
 }
+
+/** Fields every {@link LadderConfig.sharedLendBudget} member must set to the same value. */
+export const SHARED_LEND_BUDGET_FIELDS = [
+  'rungCount',
+  'sizeSkewBps',
+  'higherRateBudgetAssets',
+  'minimumOfferAssets',
+  'maximumTotalExposureAssets'
+] as const
 
 declare const validLadderConfig: unique symbol
 /** A {@link LadderConfig} that passed {@link validateLadderConfig}, its only producer. */
@@ -292,6 +306,16 @@ const assertDebtLimit = (config: LadderConfig) => {
   }
 }
 
+const assertSharedLendBudgetMember = (config: LadderConfig) => {
+  if (!config.sharedLendBudget) return
+  if (config.groupMode !== 'shared-rung') {
+    throw new LadderConfigurationError('groupMode', 'must be shared-rung with sharedLendBudget')
+  }
+  if (config.debt !== undefined) {
+    throw new LadderConfigurationError('debt', 'cannot be set with sharedLendBudget')
+  }
+}
+
 /**
  * Validates one complete static ladder shape before any provider read.
  * @param input - Untrusted strategy configuration to validate.
@@ -334,6 +358,7 @@ export const validateLadderConfig = <Config extends LadderConfig>(input: Config)
   if (config.groupMode !== 'shared-rung' && config.groupMode !== 'per-book') {
     throw new LadderConfigurationError('groupMode', 'must be shared-rung or per-book')
   }
+  assertSharedLendBudgetMember(config)
   safePositive(config.loopIntervalSeconds, 'loopIntervalSeconds')
   if (config.loopIntervalSeconds > MAX_MONITOR_INTERVAL_SECONDS) {
     throw new LadderConfigurationError(
@@ -511,8 +536,7 @@ export const inventorySkewBps = (
 const higherShapedRateBps = (
   config: LadderConfig,
   centerRateBps: bigint,
-  index: number,
-  skewBps: bigint
+  { index, skewBps }: { index: number; skewBps: bigint }
 ) => centerRateBps + config.spreadBps / 2n + BigInt(index) * config.stepBps + skewBps
 
 /**
@@ -614,7 +638,7 @@ export const generateLadderWithDiagnostics = (
       const shapedRateBps =
         side === 'lower'
           ? centerRateBps - halfSpread - BigInt(index) * config.stepBps
-          : higherShapedRateBps(config, centerRateBps, index, higherSkewBps)
+          : higherShapedRateBps(config, centerRateBps, { index, skewBps: higherSkewBps })
       const rateBps =
         side === 'lower'
           ? clearedSellRateBps(shapedRateBps, capacities.bootstrapBuyRateBps)

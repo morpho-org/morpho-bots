@@ -50,6 +50,33 @@ describe('budgetVerdict', () => {
     expect(budgetVerdict(budget)).toEqual({ ok: true })
   })
 
+  test('never charges a settled book-busy withdrawal, nor clears a quote failure, but charges one that failed', () => {
+    const withdrawn: Cycle = {
+      counted: [
+        {
+          workflow: 'ladder',
+          marketId,
+          status: 'applied',
+          action: 'publication-withdrawn',
+          reason: 'book-busy'
+        }
+      ],
+      completed: [],
+      tick: 1
+    }
+    let budget: FailureBudget = foldBudget(EMPTY_BUDGET, failed)
+    for (let poll = 2; poll < 12; poll += 1) budget = foldBudget(budget, at(withdrawn, poll))
+    expect(budget.ladder.counts).toEqual({ [marketId]: { failures: 1, charged: 1 } })
+    expect(budgetVerdict(budget)).toEqual({ ok: true })
+
+    const unsettled: Cycle = {
+      counted: [{ workflow: 'ladder', marketId, status: 'failed', stage: 'act', reason: 'failed' }],
+      completed: [],
+      tick: 12
+    }
+    expect(foldBudget(budget, unsettled).ladder.counts[marketId]?.failures).toBe(2)
+  })
+
   test('charges a failed cancellation, as a rate-out-of-range withholding sends, to the budget instead of halting at once', () => {
     const cancelFailed: Cycle = {
       counted: [

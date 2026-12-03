@@ -99,8 +99,10 @@ const declareScopedKernel = (chain: FakeChain) => {
           maxEvidenceAgeBlocks: 10
         },
         base,
-        '0x0000000000000000000000000000000000000001',
-        { id: 'test-validator' } as unknown as Validator
+        {
+          account: '0x0000000000000000000000000000000000000001',
+          validator: { id: 'test-validator' } as unknown as Validator
+        }
       ),
       store: new MemoryStore(),
       chain,
@@ -125,14 +127,14 @@ describe('createHealthMeter', () => {
     const meter = createHealthMeter({ logger, probe: process.probe, env: {}, kernel: kernelIds })
     meter.step(3.25)
     meter.step(5.5)
-    meter.write('bot.kernel.in', 10, 0.5, { type: 'Head' })
-    meter.write('bot.kernel.in', 10, 0.5, { type: 'Head' })
-    meter.write('bot.kernel.in', 8, 0.25, { type: 'Tick' })
-    meter.write('bot.kernel.state', 900, 2, kernelState)
+    meter.write({ node: 'bot.kernel.in', bytes: 10, ms: 0.5, value: { type: 'Head' } })
+    meter.write({ node: 'bot.kernel.in', bytes: 10, ms: 0.5, value: { type: 'Head' } })
+    meter.write({ node: 'bot.kernel.in', bytes: 8, ms: 0.25, value: { type: 'Tick' } })
+    meter.write({ node: 'bot.kernel.state', bytes: 900, ms: 2, value: kernelState })
     meter.operator('bot.kernel.state', 4.5, 7)
     meter.roundTrip('bot.kernel.requests', 12, 1)
-    meter.journal('queued', 50, 0.5, 50)
-    meter.journal('appended', 40, 0.5, 90)
+    meter.journal({ stage: 'queued', bytes: 50, ms: 0.5, backlogBytes: 50 })
+    meter.journal({ stage: 'appended', bytes: 40, ms: 0.5, backlogBytes: 90 })
     meter.journalSink({ bytes: 41, encodeMs: 0.75, syncMs: 6 })
     process.gc(1.5)
     process.pass(60_000, 30_000)

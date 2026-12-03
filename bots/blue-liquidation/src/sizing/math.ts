@@ -1,7 +1,5 @@
-// Fixed-point integer primitives mirroring morpho-blue's MathLib + SharesMathLib exactly, including
-// rounding direction and the virtual-share/asset offsets — all load-bearing for bit-faithful sizing.
-// Division by zero throws (native bigint), matching the EVM's divide-by-zero revert. This is the full
-// library the lens and planner reason about; it also reads as documentation of Blue's share math.
+// Match Blue's MathLib and SharesMathLib, including rounding and virtual offsets.
+// Native bigint division by zero throws like the EVM.
 
 import { mulDivDown, mulDivUp } from '@repo/utils'
 

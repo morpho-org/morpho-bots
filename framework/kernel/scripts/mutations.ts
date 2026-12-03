@@ -12,8 +12,60 @@ type Mutation = Edit & Readonly<{ id: string; file?: string; coveredBy?: Cover }
 
 export const MUTATIONS: readonly Mutation[] = [
   {
+    id: 'an incomplete transaction signature can commit',
+    find: "if (!transaction || step.kind !== 'tx')\n      return failPlan(s, out, { plan, reason: 'malformed signed transaction' })",
+    replace: ''
+  },
+  {
+    id: 'a missing typed signature can advance',
+    find: "if (typeof event.signature !== 'string')\n        return failPlan(s, out, { plan, reason: 'malformed typed signature' })",
+    replace: ''
+  },
+  {
+    id: 'a signature without a validator reading can commit',
+    find: "    if (!step?.reading)\n      return failPlan(s, out, { plan, reason: 'no validated step for the signature' })\n",
+    replace: ''
+  },
+  {
+    id: 'dispatch tries to authorize a missing materialized payload',
+    find: "    if (!step?.payload) return 'no materialized action to authorize'\n",
+    replace: ''
+  },
+  {
+    id: 'a committed plan without pending bytes does not stop unsafe',
+    find: "required(plan.pending, 'pending transaction bytes')",
+    replace: 'plan.pending'
+  },
+  {
+    id: 'dispatch uses the candidate record instead of the pending bytes',
+    find: "emit(out, { type: 'broadcast', request: s.slot, hash, raw })",
+    replace: "emit(out, { type: 'broadcast', request: s.slot, hash, raw: candidate?.raw ?? raw })"
+  },
+  {
+    id: 'an internal missing value throws instead of stopping unsafe',
+    find: 'if (!(error instanceof FrameworkInvariantError)) throw error',
+    replace: 'throw error'
+  },
+  {
+    id: 'a stopped kernel can authorize a recovery signature',
+    find: "    if (outstanding?.kind !== 'sign') return 'the request was withdrawn'\n    if (state.lifecycle.kind === 'stopped') return 'kernel stopped'",
+    replace: "    if (outstanding?.kind !== 'sign') return 'the request was withdrawn'"
+  },
+  {
+    id: 'a stopped kernel can authorize a recovery handoff',
+    find: "    if (state.lifecycle.kind === 'stopped') return 'kernel stopped'\n    if (intentId === undefined) return undefined",
+    replace: '    if (intentId === undefined) return undefined'
+  },
+  {
+    id: 'an untracked handoff bypasses the stopped kernel guard',
+    file: 'src/executor.ts',
+    find: "    const hash = outstanding?.kind === 'broadcast' ? outstanding.hash : undefined",
+    replace:
+      "    if (outstanding === undefined) return undefined\n    const hash = outstanding.kind === 'broadcast' ? outstanding.hash : undefined"
+  },
+  {
     id: 'a chain refused at start runs anyway',
-    find: "if (s.lifecycle.kind === 'starting') stop(s, out, 'refused', event.reason)",
+    find: "if (s.lifecycle.kind === 'starting')\n        stop(s, out, { outcome: 'refused', reason: event.reason })",
     replace: ''
   },
   {
@@ -109,8 +161,8 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'an Affirm reaches an inherited entry',
-    find: 'if (Object.hasOwn(s.entries, id))',
-    replace: 'if (s.entries[id])'
+    find: 'if (entry && Object.hasOwn(s.entries, id))',
+    replace: 'if (entry)'
   },
   {
     id: 'a malformed Affirm is applied',
@@ -340,9 +392,9 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a stage boundary is judged on the stage it finished before it parks',
-    find: "    if (atStageBoundary(plan)) {\n      plan.phase = 'awaiting-advance'\n      const lapsed = expired(s, plan)\n      return lapsed ? failPlan(s, out, plan, lapsed) : undefined\n    }\n    const refusal = decisionRefusal(s, plan)\n    if (refusal) return failPlan(s, out, plan, refusal)",
+    find: "    if (atStageBoundary(plan)) {\n      plan.phase = 'awaiting-advance'\n      const lapsed = expired(s, plan)\n      return lapsed ? failPlan(s, out, { plan, reason: lapsed }) : undefined\n    }\n    const refusal = decisionRefusal(s, plan)\n    if (refusal) return failPlan(s, out, { plan, reason: refusal })",
     replace:
-      "    const refusal = stillAuthorized(s, plan)\n    if (refusal) return failPlan(s, out, plan, refusal)\n    if (atStageBoundary(plan)) {\n      plan.phase = 'awaiting-advance'\n      return\n    }"
+      "    const refusal = stillAuthorized(s, plan)\n    if (refusal) return failPlan(s, out, { plan, reason: refusal })\n    if (atStageBoundary(plan)) {\n      plan.phase = 'awaiting-advance'\n      return\n    }"
   },
   {
     id: 'startup waits on its reads before recovering a foreign record',
@@ -351,17 +403,17 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a failed simulation proceeds',
-    find: "if (!event.ok) return failPlan(s, out, taken.plan, 'simulation failed', 'reverted')",
+    find: "if (!event.ok)\n      return failPlan(s, out, { plan: taken.plan, reason: 'simulation failed', code: 'reverted' })",
     replace: ''
   },
   {
     id: 'the final check at a typed signature is skipped',
-    find: '      if (refusal) return failPlan(s, out, plan, `final check: ${refusal}`)\n      plan.signatures',
+    find: '      if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })\n      plan.signatures',
     replace: '      plan.signatures'
   },
   {
     id: 'the final check at a signed transaction is skipped',
-    find: '    if (refusal) return failPlan(s, out, plan, `final check: ${refusal}`)\n    if (!simFresh',
+    find: '    if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })\n    if (!simFresh',
     replace: '    if (!simFresh'
   },
   {
@@ -381,9 +433,9 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'dispatch runs before its flush is acknowledged',
-    find: '      if (!waitsOn(plan, event.seq)) continue\n      const step = plan.steps[plan.cursor]!',
+    find: '      if (!waitsOn(plan, event.seq)) continue\n      const payload = plan.steps[plan.cursor]?.payload',
     replace:
-      "      if (plan.status !== 'executing' || plan.phase !== 'commit') continue\n      const step = plan.steps[plan.cursor]!"
+      "      if (plan.status !== 'executing' || plan.phase !== 'commit') continue\n      const payload = plan.steps[plan.cursor]?.payload"
   },
   {
     id: 'recovery ignores its time bound',
@@ -577,8 +629,9 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'an observed expiry lowers the deadline of a plan not resting on it',
-    find: '(plan.evidence ?? []).flatMap(fact => expiries.get(fact.id) ?? [])',
-    replace: '[...expiries.values()]'
+    find: "      if (plan.status !== 'executing' || plan.evidence === undefined) continue\n      const seen = plan.evidence.flatMap(fact => expiries.get(fact.id) ?? [])\n      if (seen.length === 0) continue\n      const settled = !plan.evidence.some(fact => seenTwice.has(fact.id))",
+    replace:
+      "      if (plan.status !== 'executing') continue\n      const seen = [...expiries.values()]\n      if (seen.length === 0) continue\n      const settled = !plan.evidence?.some(fact => seenTwice.has(fact.id))"
   },
   {
     id: 'an expiry that is not a safe integer is trusted',
@@ -637,17 +690,17 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a plan that parks past its deadline waits for an advance',
-    find: '      return lapsed ? failPlan(s, out, plan, lapsed) : undefined',
+    find: '      return lapsed ? failPlan(s, out, { plan, reason: lapsed }) : undefined',
     replace: '      return void lapsed',
     coveredBy: {
-      find: '      if (reason && occupiesNonce(s, plan)) cancel(s, out, plan, reason)\n',
+      find: '      if (reason && occupiesNonce(s, plan)) cancel(s, out, { plan, reason })\n',
       replace: '      if (reason && occupiesNonce(s, plan)) void 0\n',
       why: 'the clock cancels a step waiting in include at its deadline, before it can park'
     }
   },
   {
     id: 'an advance revives a plan parked past its deadline',
-    find: '    if (lapsed) return failPlan(s, out, plan!, lapsed)\n',
+    find: '    if (lapsed) return failPlan(s, out, { plan, reason: lapsed })\n',
     replace: ''
   },
   {
@@ -663,7 +716,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a batch reading a fact twice extends on its last reading',
-    find: '      const settled = !plan.evidence!.some(fact => seenTwice.has(fact.id))',
+    find: '      const settled = !plan.evidence.some(fact => seenTwice.has(fact.id))',
     replace: '      const settled = true'
   },
   {
@@ -683,7 +736,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'the clock ends no plan at its deadline',
-    find: '      if (reason && occupiesNonce(s, plan)) cancel(s, out, plan, reason)\n      else if (reason) failPlan(s, out, plan, reason)',
+    find: '      if (reason && occupiesNonce(s, plan)) cancel(s, out, { plan, reason })\n      else if (reason) failPlan(s, out, { plan, reason })',
     replace: '      void reason'
   },
   {
@@ -726,7 +779,7 @@ export const MUTATIONS: readonly Mutation[] = [
     find: 'if (plan.recovery || !biddingUncommitted(plan)) return undefined',
     replace: 'if (plan.recovery || occupiesNonce(s, plan)) return undefined',
     coveredBy: {
-      find: '      if (reason && occupiesNonce(s, plan)) cancel(s, out, plan, reason)\n',
+      find: '      if (reason && occupiesNonce(s, plan)) cancel(s, out, { plan, reason })\n',
       replace: '      if (reason && occupiesNonce(s, plan)) void 0\n',
       why: 'the clock cancels a plan out at its nonce at its deadline, before any re-bid'
     }
@@ -742,7 +795,7 @@ export const MUTATIONS: readonly Mutation[] = [
     replace:
       "if (plan.status !== 'executing' || occupiesNonce(s, plan) || lifecycleAllows(s, plan))",
     coveredBy: {
-      find: '      cancel(s, out, step, `recovering: ${s.lifecycle.reason}`)\n',
+      find: '      cancel(s, out, { plan: step, reason: `recovering: ${s.lifecycle.reason}` })\n',
       replace: '',
       why: 'a re-bid only runs at a stuck nonce, which recovery cancels the step at in the same transition'
     }
@@ -785,8 +838,8 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a step re-bids while latched',
-    find: "step.phase === 'include' && !step.terms!.capped && !latched(s)",
-    replace: "step.phase === 'include' && !step.terms!.capped",
+    find: "step.phase === 'include' && step.terms !== undefined && !step.terms.capped && !latched(s)",
+    replace: "step.phase === 'include' && step.terms !== undefined && !step.terms.capped",
     coveredBy: {
       find: "return !plan.recovery && occupiesNonce(s, plan) && latched(s) ? 'include' : undefined",
       replace: 'return undefined',
@@ -805,14 +858,14 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a step at its cap bids again',
-    find: '    plan.terms!.capped = true\n',
+    find: '    terms.capped = true\n',
     replace: ''
   },
   {
     id: 'a plan waiting in ready bids before its resolved nonce settles it',
-    find: "      if (occupiesNonce(s, plan) && s.nonces[plan.terms!.nonce]!.resolution)\n        settleByWinner(s, out, plan)\n      else if (plan.phase === 'ready') advance(s, out, plan)",
+    find: "      if (record && resolution) settleByWinner(s, out, { plan, record, resolution })\n      else if (plan.phase === 'ready') advance(s, out, plan)",
     replace:
-      "      if (plan.phase === 'ready') advance(s, out, plan)\n      else if (occupiesNonce(s, plan) && s.nonces[plan.terms!.nonce]!.resolution)\n        settleByWinner(s, out, plan)"
+      "      if (plan.phase === 'ready') advance(s, out, plan)\n      else if (record && resolution) settleByWinner(s, out, { plan, record, resolution })"
   },
   {
     id: 'hand-off ignores the deadline of a plan its evidence does not bind',
@@ -826,15 +879,15 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a compensating notice says cancelled',
-    find: "    notify(out, plan.intentId, 'compensating', reason)\n",
+    find: "    notify(out, plan.intentId, { notice: 'compensating', reason })\n",
     replace:
       "    emit(out, { type: 'notify', intentId: plan.intentId, notice: 'compensating', reason, ...(plan.cancelled && { code: 'cancelled' }) })\n"
   },
   {
     id: 'the fee ceiling fails its recovery',
-    find: "    plan.terms!.capped = true\n    plan.phase = 'include'\n    if (!plan.recovery) return\n",
+    find: '    terms.capped = true\n',
     replace:
-      "    if (plan.recovery) return failPlan(s, out, plan, 'ceiling')\n    plan.terms!.capped = true\n    plan.phase = 'include'\n"
+      "    if (plan.recovery) return failPlan(s, out, { plan, reason: 'ceiling' })\n    terms.capped = true\n"
   },
   {
     id: 'a rejected candidate re-sent at the ceiling stays rejected',
@@ -853,7 +906,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'recovery fills a step it never cancelled',
-    find: '      cancel(s, out, step, `recovering: ${s.lifecycle.reason}`)\n',
+    find: '      cancel(s, out, { plan: step, reason: `recovering: ${s.lifecycle.reason}` })\n',
     replace: ''
   },
   {

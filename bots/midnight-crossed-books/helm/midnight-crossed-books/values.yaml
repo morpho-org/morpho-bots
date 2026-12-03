@@ -10,8 +10,8 @@ serviceAccount:
   name: ''
   roleArn: ''
 
-# The extracted runtime secret must hold RPC_URL, optional RPC_URL_FALLBACK, and
-# RESOLVER_PRIVATE_KEY unless READONLY.
+# The extracted runtime secret must hold RPC_URL, optional RPC_URL_FALLBACK, optional
+# MORPHO_API_KEY, and RESOLVER_PRIVATE_KEY unless READONLY.
 runtimeSecret:
   key: ''
   refreshInterval: 5m

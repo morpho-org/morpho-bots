@@ -6,6 +6,7 @@ import type { PairCurve } from '@repo/swaps'
 
 import { defineBot, isBackedOff, isBusy, logBackoff, logTasks, tasks } from '@repo/controller'
 import { emitTo, every, keyedLevel, lane, latest, watch } from '@repo/engine'
+import { declareLiveLog, rpcFailureCode } from '@repo/kit'
 import { tryCatch } from '@repo/utils'
 
 import type { WhitelistSource } from './discovery/markets'
@@ -25,7 +26,6 @@ import { liquidationFees, liquidatorKernelConfig, PREPARE_TIMEOUT_MS } from './k
 import { liquidationTask, positionBid, pricingOf, sizePosition, taskOf } from './liquidation'
 import { preparePosition } from './prepare'
 import { createReporter } from './report'
-import { revertReason } from './revert.utils'
 import { createCurveSource, createRouteResolver, routesDue, routeWriteOf, wantedBy } from './routes'
 import { parseLiquidatorSettings } from './settings'
 import { readWorld } from './sources'
@@ -93,8 +93,7 @@ type Listing = Readonly<Record<string, number>>
 export const declareListedFacts = (
   b: Bot,
   positions: Node<Keyed<PositionReading>>,
-  markets: Node<Markets>,
-  maxAgeMs: number
+  { markets, maxAgeMs }: { markets: Node<Markets>; maxAgeMs: number }
 ) => {
   const listing = b.raw(g =>
     g.map('markets.listing', {
@@ -102,16 +101,15 @@ export const declareListedFacts = (
       compute: ({ markets: { sources, now } }): Listing => listedAt(sources, now, maxAgeMs).expiries
     })
   )
-  return b.fact(
-    'positions.liquidatable',
-    positions,
-    ({ marketId, borrower }, _key, { listing }) =>
+  return b.fact('positions.liquidatable', {
+    over: positions,
+    project: ({ value: { marketId, borrower }, inputs: { listing } }) =>
       Object.hasOwn(listing, marketId.toLowerCase()) ? { marketId, borrower } : undefined,
-    {
+    options: {
       with: { listing: latest(listing) },
-      expiry: ({ marketId }, _key, { listing }) => listing[marketId.toLowerCase()]
+      expiry: ({ value: { marketId }, inputs: { listing } }) => listing[marketId.toLowerCase()]
     }
-  )
+  })
 }
 
 /**
@@ -122,16 +120,22 @@ export const declareListedFacts = (
 const declareRefresh = <T>(
   g: GraphBuilder,
   id: 'markets' | 'prices',
-  clock: Stream<number>,
-  start: Stream<Start>,
-  spec: Readonly<{
-    everyMs: number
-    /** When the last refresh before `start` started, or `null` for none. */
-    readAt: (start: Start) => number | null
-    refresh: () => Promise<T>
-    failed: T
-    logger: Logger
-  }>
+  {
+    clock,
+    start,
+    spec
+  }: {
+    clock: Stream<number>
+    start: Stream<Start>
+    spec: Readonly<{
+      everyMs: number
+      /** When the last refresh before `start` started, or `null` for none. */
+      readAt: (start: Start) => number | null
+      refresh: () => Promise<T>
+      failed: T
+      logger: Logger
+    }>
+  }
 ) => {
   const reads = g.node<T>(`${id}.reads`)
   const due = g.node<number>(`${id}.due`)
@@ -153,7 +157,7 @@ const declareRefresh = <T>(
     handle: async (_, context) => {
       const refreshed = await tryCatch(spec.refresh())
       if (!refreshed.error) return context.write(refreshed.data)
-      spec.logger.error(`${id}.refresh_error`, { detail: revertReason(refreshed.error) })
+      spec.logger.error(`${id}.refresh_error`)
       context.write(spec.failed)
     }
   })
@@ -168,19 +172,17 @@ const declareSources = (g: GraphBuilder, { settings, deps }: Declared) => {
     value: now => now
   })
   const start = g.occurrences<Start>('sources.start')
-  const marketReads = declareRefresh<readonly WhitelistSource[] | null>(
-    g,
-    'markets',
+  const marketReads = declareRefresh<readonly WhitelistSource[] | null>(g, 'markets', {
     clock,
     start,
-    {
+    spec: {
       everyMs: settings.markets.refreshMs,
       readAt: ({ at }) => at,
       refresh: deps.refreshMarkets,
       failed: null,
       logger
     }
-  )
+  })
   const noMarkets: Markets = { sources: [], now: 0 }
   const markets = g.fold('markets', {
     reads: { sources: every(marketReads), clock: every(clock), start: every(start) },
@@ -196,12 +198,16 @@ const declareSources = (g: GraphBuilder, { settings, deps }: Declared) => {
               : { ...state, sources: input.value }
     })
   })
-  const priceReads = declareRefresh<KeyedWrite<PricedToken>>(g, 'prices', clock, start, {
-    everyMs: settings.prices.refreshMs,
-    readAt: () => null,
-    refresh: async () => priceWriteOf(await deps.refreshPrices(), settings.prices.validForMs),
-    failed: { coverage: 'failed', reason: 'prices' },
-    logger
+  const priceReads = declareRefresh<KeyedWrite<PricedToken>>(g, 'prices', {
+    clock,
+    start,
+    spec: {
+      everyMs: settings.prices.refreshMs,
+      readAt: () => null,
+      refresh: async () => priceWriteOf(await deps.refreshPrices(), settings.prices.validForMs),
+      failed: { coverage: 'failed', reason: 'prices' },
+      logger
+    }
   })
   const prices = keyedLevel(g, 'prices', priceReads)
   const now = g.fold('now', {
@@ -240,7 +246,7 @@ const readListedWorld =
       readWorld(head, whitelist, { ...deps.world, caller: settings.executor, logger })
     )
     if (read.error) {
-      logger.warn('tick.error', { reason: revertReason(read.error) })
+      logger.warn('tick.error', { code: rpcFailureCode(read.error) })
       return { coverage: 'failed', reason: 'world' }
     }
     stats.add({ pairs: read.data.pairs })
@@ -264,10 +270,14 @@ const declareWorld = (b: Bot, declared: Declared) => {
     read: readListedWorld(declared)
   })
   const positions = world.level
-  const liquidatable = declareListedFacts(b, positions, markets, settings.markets.maxAgeMs)
-  const sizing = b.derive('positions.sizing', positions, reading =>
-    sizePosition(reading, settings.sizing)
-  )
+  const liquidatable = declareListedFacts(b, positions, {
+    markets,
+    maxAgeMs: settings.markets.maxAgeMs
+  })
+  const sizing = b.derive('positions.sizing', {
+    over: positions,
+    project: ({ value: reading }) => sizePosition(reading, settings.sizing)
+  })
   const { routeWrites, routes, curveWrites, curves, pricing } = b.raw(g => {
     const routeWrites = g.node<KeyedWrite<RouteLevel>>('routes.reads')
     const routes = keyedLevel(g, 'routes', routeWrites)
@@ -284,24 +294,22 @@ const declareWorld = (b: Bot, declared: Declared) => {
     })
     return { routeWrites, routes, curveWrites, curves, pricing }
   })
-  const bids = b.derive(
-    'liquidations.bids',
-    sizing,
-    (sized, _key, { pricing: current, now: at }) =>
+  const bids = b.derive('liquidations.bids', {
+    over: sizing,
+    project: ({ value: sized, inputs: { pricing: current, now: at } }) =>
       sized.plans.length === 0
         ? undefined
         : { bid: positionBid(sized, current, at), task: taskOf(sized) },
-    { with: { pricing: latest(pricing), now: latest(now) } }
-  )
-  const priced = b.derive(
-    'positions.priced',
-    positions,
-    (reading, _key, { pricing: current }) => ({
+    options: { with: { pricing: latest(pricing), now: latest(now) } }
+  })
+  const priced = b.derive('positions.priced', {
+    over: positions,
+    project: ({ value: reading, inputs: { pricing: current } }) => ({
       reading,
       pricing: pricingOf(reading.out, current, settings.nativeToken)
     }),
-    { with: { pricing: latest(pricing) } }
-  )
+    options: { with: { pricing: latest(pricing) } }
+  })
   return {
     start,
     markets,
@@ -339,9 +347,11 @@ type ResolvingInputs = {
 const declareRouteSources = (
   g: GraphBuilder,
   world: World,
-  view: Node<KernelView>,
-  backoff: Node<Backoff>,
-  { settings, deps }: Declared
+  {
+    view,
+    backoff,
+    declared: { settings, deps }
+  }: { view: Node<KernelView>; backoff: Node<Backoff>; declared: Declared }
 ) => {
   const { logger } = deps
   const routeSources = { ...deps.routes, venues: settings.venues }
@@ -389,8 +399,14 @@ const declareRouteSources = (
     afterInputs: (state, stamp) => {
       if (!state.read) return { state }
       const { inputs } = state
-      const wanted = wantedBy(inputs.sizing, listedIdle(inputs), inputs.routes, stamp.at)
-      const due = routesDue(wanted.routes, inputs.routes, state.outstanding, stamp.at)
+      const wanted = wantedBy(inputs.sizing, listedIdle(inputs), {
+        routes: inputs.routes,
+        now: stamp.at
+      })
+      const due = routesDue(wanted.routes, inputs.routes, {
+        outstanding: state.outstanding,
+        now: stamp.at
+      })
       const issued = due.map(([key, { collateral, loan }], index) => ({
         id: state.issued + index,
         key,
@@ -431,12 +447,14 @@ const declareRouteSources = (
           view: samples.view(),
           backoff: samples.backoff()
         }),
-        samples.routes(),
-        context.now()
+        { routes: samples.routes(), now: context.now() }
       )
       if (wanted.pairs.size > 0)
         logger.info('probe.warmed', { pairs: wanted.pairs.size, candidates: wanted.alternatives })
-      await sweepCurves(wanted.pairs, samples.curves(), context.write, context.signal)
+      await sweepCurves(wanted.pairs, samples.curves(), {
+        write: context.write,
+        signal: context.signal
+      })
     }
   })
 }
@@ -477,7 +495,7 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, declared: Declared) => {
     sizing: settings.sizing,
     minSurplusBps: settings.minSurplusBps,
     quoteFor: deps.quoteFor,
-    encode: (market, borrower, plan, swap) =>
+    encode: ({ market, borrower, plan, swap }) =>
       encodeLiquidationExec({
         executor: settings.executor,
         midnight: settings.midnight,
@@ -516,16 +534,13 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, declared: Declared) => {
           preparePosition({ ...request, input: reading }, pricing, prepareDeps)
         )
         if (!answer.error) return answer.data
-        logger.warn('prepare.error', {
-          id: request.key,
-          reason: revertReason(answer.error)
-        })
+        logger.warn('prepare.error', { id: request.key, reason: 'prepare_threw' })
         return { ok: false, reason: 'error', backoff: true }
       }
     }
   })
   const { backoff } = liquidations
-  b.raw(g => declareRouteSources(g, world, kernel.view, backoff.state, declared))
+  b.raw(g => declareRouteSources(g, world, { view: kernel.view, backoff: backoff.state, declared }))
   b.sink('liquidations.log', {
     finishOnStop: true,
     on: { world: world.worldWrites, acts: liquidations.events, backoff: backoff.events },
@@ -544,6 +559,14 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, declared: Declared) => {
       logBackoff(logger, value)
     }
   })
+  const live = b.raw(g =>
+    declareLiveLog(g, {
+      on: kernel.nodes.tick,
+      show: [{ node: liquidations.phase, label: 'phase' }, kernel.health],
+      run: settings.runId,
+      logger
+    })
+  )
   return {
     kernel,
     start: world.start,
@@ -557,7 +580,8 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, declared: Declared) => {
     candidates,
     sizing,
     backoff,
-    liquidations
+    liquidations,
+    live
   }
 })
 

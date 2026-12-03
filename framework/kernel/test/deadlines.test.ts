@@ -63,11 +63,20 @@ const awaitingSigner = (h: Harness, plan: PlanInput, observations?: Observation[
 
 describe('the deadline a plan starts with', () => {
   it.each([
-    ['its own notAfter when that comes first', 2_000, 3_000, 2_000],
-    ['the expiry seeded with it when that comes first', 5_000, 3_000, 3_000],
-    ['the seeded expiry when it names no notAfter', undefined, 3_000, 3_000],
-    ['its own notAfter when no expiry is seeded', 2_000, undefined, 2_000]
-  ] as const)('is %s', (_name, notAfter, expiry, expected) => {
+    ['its own notAfter when that comes first', { notAfter: 2_000, expiry: 3_000, expected: 2_000 }],
+    [
+      'the expiry seeded with it when that comes first',
+      { notAfter: 5_000, expiry: 3_000, expected: 3_000 }
+    ],
+    [
+      'the seeded expiry when it names no notAfter',
+      { notAfter: undefined, expiry: 3_000, expected: 3_000 }
+    ],
+    [
+      'its own notAfter when no expiry is seeded',
+      { notAfter: 2_000, expiry: undefined, expected: 2_000 }
+    ]
+  ] as const)('is %s', (_name, { notAfter, expiry, expected }) => {
     const h = new Harness().start()
     submit(h, liquidation(h, 'liq', notAfter === undefined ? {} : { notAfter }), [seen(expiry)])
     expect(deadline(h, 'liq')).toBe(expected)
@@ -203,7 +212,7 @@ describe('a shortened deadline at the signer and handoff guards', () => {
       h.sign()
       expect(h.state.plans.act?.phase).toBe('commit')
       observed(h, seen(1_000))
-      expect(kernel.withholds(h.state, 'act', 1_000)).toBe('evidence expired')
+      expect(kernel.withholds(h.state, 'act', { now: 1_000 })).toBe('evidence expired')
       h.tick(1_000)
       h.flush()
       h.broadcast()
@@ -251,8 +260,8 @@ describe('a shortened deadline at the signer and handoff guards', () => {
     h.sign()
     expect(h.state.plans.act?.phase).toBe('commit')
     observed(h, seen(1_000))
-    expect(kernel.withholds(h.state, 'act', 1_000)).toBe('evidence expired')
-    expect(kernel.withholds(asRecovery(h), 'act', 1_000)).toBeUndefined()
+    expect(kernel.withholds(h.state, 'act', { now: 1_000 })).toBe('evidence expired')
+    expect(kernel.withholds(asRecovery(h), 'act', { now: 1_000 })).toBeUndefined()
   })
 
   it('ends a risk-reducing plan at the deadline its evidence fell to', () => {
@@ -271,9 +280,11 @@ describe('a shortened deadline at the signer and handoff guards', () => {
         {
           kind: 'tx',
           payload: encodeCall(W.midnight, 'setConsumed', {
-            group: 'g1',
-            amount: (1n << 128n) - 1n,
-            onBehalf: W.account
+            args: {
+              group: 'g1',
+              amount: (1n << 128n) - 1n,
+              onBehalf: W.account
+            }
           })
         }
       ],

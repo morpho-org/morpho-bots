@@ -1,15 +1,14 @@
 import type { Logger } from '@repo/kit'
 import type { Address } from 'viem'
 
+import { morphoApiClientOptions } from '@repo/kit'
 import { delay, fetchWithRetry, mulDivDown, tryCatch } from '@repo/utils'
 import createClient from 'openapi-fetch'
 import { getAddress, isAddress, parseUnits } from 'viem'
 
 import type { paths } from '../generated/markets-api'
 
-import { revertReason } from '../revert.utils'
 import { LIQUIDATION_CANDIDATES_PATH } from './borrowers'
-import { morphoApiClientOptions } from './morpho-api'
 
 /** The `fetch` shape `openapi-fetch` calls — a single `Request`. The global `fetch` satisfies it. */
 type FetchLike = (request: Request) => Promise<Response>
@@ -91,10 +90,8 @@ type TokenPriceSource = {
   snapshot: () => { source: string; tokens: number; updatedAt: number | null }
 }
 
-// A JSON-number USD price converted to 1e8 fixed point, or null when it carries no usable precision.
-// `toFixed` first so viem never sees exponential notation (which `parseUnits` rejects) and no float
-// multiply happens; a price below 1e-8 rounds to zero, which is absence of precision rather than a
-// zero valuation, so it reads as unpriced.
+// Convert via fixed decimal text so viem doesn't see exponent notation or a float
+// multiplication. A value rounded to zero is unpriced, not a zero valuation.
 const toPriceE8 = (usd: number): bigint | null => {
   if (!Number.isFinite(usd) || usd <= 0) return null
   const scaled = parseUnits(usd.toFixed(USD_PRICE_SCALE_DECIMALS), USD_PRICE_SCALE_DECIMALS)
@@ -155,7 +152,7 @@ export const createTokenPriceSource = (deps: {
           params: { query: { chain_ids: [deps.chainId] } },
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         }),
-      { label: 'tokens', sleep }
+      { label: 'tokens', sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
     )
     return Array.isArray(body.data) ? body.data : []
   }
@@ -167,8 +164,7 @@ export const createTokenPriceSource = (deps: {
     if (fetched.error) {
       deps.logger.warn('prices.refresh_failed', {
         chainId: deps.chainId,
-        source,
-        detail: revertReason(fetched.error)
+        source
       })
       return
     }

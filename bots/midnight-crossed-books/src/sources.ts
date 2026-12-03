@@ -9,8 +9,8 @@ import { tryCatch } from '@repo/utils'
 import type { ListedMarket, MarketId, TakeableBook } from './domain/order-book'
 
 import { MatchingService } from './domain/matching.service'
+import { failureCode } from './failure'
 import { ViemResolverEncoder } from './infrastructure/resolver/resolver.encoder'
-import { revertReason } from './revert.utils'
 
 /** A market whose books cross: the resolver calldata that crosses them, as simulated at one block. */
 export type Resolution = Readonly<{ data: Hex; units: bigint; profit: bigint }>
@@ -37,7 +37,7 @@ const readMarket = async (
   const { logger } = deps
   const book = await tryCatch(deps.getBook(marketId))
   if (book.error) {
-    logger.warn('books.fetch_failed', { marketId, reason: revertReason(book.error) })
+    logger.warn('books.fetch_failed', { marketId, code: failureCode(book.error) })
     return 'failed'
   }
   const matches = matching.match({ ...book.data, maxMatches: deps.maxMatches })
@@ -45,7 +45,7 @@ const readMarket = async (
   const data = encoder.encode(matches, deps.minimumProfit)
   const simulated = await tryCatch(deps.simulate(data, at))
   if (simulated.error && isCallRevert(simulated.error)) {
-    logger.info('match.not_profitable', { marketId, reason: revertReason(simulated.error) })
+    logger.info('match.not_profitable', { marketId })
     return 'absent'
   }
   if (simulated.error) throw simulated.error
@@ -68,7 +68,7 @@ export const scanBooks = async (
   const { logger } = deps
   const listed = await tryCatch(deps.listMarkets())
   if (listed.error) {
-    logger.warn('tick.error', { reason: revertReason(listed.error) })
+    logger.warn('tick.error', { code: failureCode(listed.error) })
     return { coverage: 'failed', reason: 'markets' }
   }
   const entries: Record<string, Resolution> = {}
@@ -76,7 +76,7 @@ export const scanBooks = async (
   const failed: string[] = []
   for (const { marketId } of listed.data) {
     const read = await tryCatch(readMarket(marketId, at, deps))
-    if (read.error) logger.warn('match.failed', { marketId, reason: revertReason(read.error) })
+    if (read.error) logger.warn('match.failed', { marketId, code: failureCode(read.error) })
     if (read.error || read.data === 'failed') failed.push(marketId)
     else if (read.data === 'absent') absent.push(marketId)
     else entries[marketId] = read.data

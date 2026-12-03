@@ -157,6 +157,7 @@ jobs:
           # packages resolve.
           context: .
           file: bots/quoter/Dockerfile
+          no-cache-filters: build
           push: true
           # Only the immutable commit tag: `latest` is decided after this multi-minute build, below.
           tags: ${{ vars.DOCKER_USERNAME }}/${{ vars.DOCKER_REPOSITORY }}:${{ steps.commit.outputs.sha }}

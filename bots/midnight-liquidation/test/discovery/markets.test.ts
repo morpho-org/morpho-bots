@@ -1,6 +1,7 @@
 import type { Logger } from '@repo/kit'
 import type { Hex } from 'viem'
 
+import { poisoned, recordLogs, SECRET } from '@repo/kit/testing'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -373,6 +374,30 @@ describe('createUnionListedMarketFilter', () => {
     expect(await union.refresh()).toBeUndefined()
     expect(union.current().isListed(LISTED)).toBe(true)
     expect(union.current().fresh).toBe(1)
+  })
+
+  it('logs a failed source without its error text', async () => {
+    const { lines, logger } = recordLogs()
+    const union = createUnionListedMarketFilter({
+      chainId: 8453,
+      filters: [
+        createListedMarketFilter({
+          apiUrl: API_URL,
+          apiKey: API_KEY,
+          chainId: 8453,
+          logger,
+          fetchImpl: () => Promise.reject(poisoned(new TypeError(`refused ${SECRET}`))),
+          sleep: async () => {}
+        })
+      ],
+      maxAgeMs: 1_000,
+      logger,
+      now: () => 0
+    })
+    await union.refresh()
+    expect(lines.some(line => line.event === 'markets.refresh_failed')).toBe(true)
+    expect(JSON.stringify(lines)).not.toContain(SECRET)
+    expect(JSON.stringify(lines)).not.toContain('rpc.example')
   })
 })
 

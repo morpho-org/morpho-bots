@@ -198,20 +198,15 @@ describe('reallocatorKernel', () => {
     )
   })
 
-  it('logs a kernel error by source and error name only', () => {
+  it('logs a kernel error by source and a fixed code only', () => {
     const { live, warnings } = kernel()
     live.onError('chain', new TypeError('https://secret.example/key'))
     live.onError('effect', 'opaque')
-    expect(warnings).toStrictEqual([
-      {
-        event: 'kernel.error',
-        fields: { source: 'chain', errorName: 'TypeError', reason: 'TypeError' }
-      },
-      {
-        event: 'kernel.error',
-        fields: { source: 'effect', errorName: 'UnknownError', reason: 'UnknownError' }
-      }
+    expect(warnings).toMatchObject([
+      { event: 'kernel.error', fields: { source: 'chain', code: 'unknown' } },
+      { event: 'kernel.error', fields: { source: 'effect', code: 'unknown' } }
     ])
+    expect(JSON.stringify(warnings)).not.toContain('secret')
   })
 
   it('signs a multicall to a whitelisted vault, tipping 1 gwei first and outbidding recorded fees under the step cap', async () => {
@@ -233,17 +228,28 @@ describe('reallocatorKernel', () => {
   })
 
   it.each([
-    ['a vault off the whitelist', STRANGER, MULTICALL, 100_000n, 'target'],
-    ['a direct allocate on the vault', VAULT, ALLOCATE, 100_000n, 'selector'],
-    ['gas above the ceiling', VAULT, MULTICALL, DEFAULT_MAX_GAS_LIMIT + 1n, 'gas'],
+    [
+      'a vault off the whitelist',
+      { to: STRANGER, data: MULTICALL, gas: 100_000n, check: 'target' }
+    ],
+    [
+      'a direct allocate on the vault',
+      { to: VAULT, data: ALLOCATE, gas: 100_000n, check: 'selector' }
+    ],
+    [
+      'gas above the ceiling',
+      { to: VAULT, data: MULTICALL, gas: DEFAULT_MAX_GAS_LIMIT + 1n, check: 'gas' }
+    ],
     [
       'calldata above the size ceiling',
-      VAULT,
-      `${MULTICALL}${'00'.repeat(DEFAULT_MAX_DATA_BYTES)}` as Hex,
-      100_000n,
-      'maxDataBytes'
+      {
+        to: VAULT,
+        data: `${MULTICALL}${'00'.repeat(DEFAULT_MAX_DATA_BYTES)}` as Hex,
+        gas: 100_000n,
+        check: 'maxDataBytes'
+      }
     ]
-  ])('refuses to sign %s', async (_, to, data, gas, check) => {
+  ])('refuses to sign %s', async (_, { to, data, gas, check }) => {
     mockRpc(gas)
     await expect(sign(to, data)).rejects.toMatchObject({
       constructor: PolicyViolationError,

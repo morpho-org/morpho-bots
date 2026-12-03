@@ -36,6 +36,7 @@ import {
   SignerAccountError
 } from '@repo/kit'
 import {
+  midnightCancellation,
   midnightCommitmentGroup,
   midnightCommitmentRead,
   midnightOffersValidator
@@ -48,6 +49,8 @@ import {
   getAbiItem,
   isAddressEqual,
   parseAbi,
+  size,
+  slice,
   toFunctionSelector
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -169,6 +172,53 @@ const signingPolicy = (config: ConfigService, rules: readonly PolicyRule[]): Pol
     maxDataBytes: Math.max(...rules.map(rule => rule.maxDataBytes)),
     rules
   }
+}
+
+/**
+ * Upper bounds on a cancellation's gas: the transaction and its multicall frame, then each
+ * `setConsumed` writing a cold slot from zero and emitting its event, with its calldata.
+ */
+const CANCELLATION_BASE_GAS = 30_000n
+const SET_CONSUMED_GAS = 40_000n
+
+/**
+ * Whether one transaction cancelling `groups` fits its Midnight signing rule, at a conservative gas
+ * estimate. A run without a write policy signs nothing, so every cancellation fits it.
+ * @param config - The signing limits and the Midnight address.
+ * @param groups - The groups one transaction would cancel.
+ * @returns Whether that transaction fits.
+ */
+export const cancellationFits = (config: ConfigService, groups: readonly Hex[]): boolean => {
+  if (!config.writePolicy || groups.length === 0) return true
+  const { data } = midnightCancellation(config.chainId, config.setup.maker, groups)
+  const rule = operationRules(config).find(
+    candidate =>
+      isAddressEqual(candidate.target, config.setup.midnight) &&
+      candidate.selector === slice(data as Hex, 0, 4)
+  )
+  return (
+    rule !== undefined &&
+    size(data as Hex) <= rule.maxDataBytes &&
+    CANCELLATION_BASE_GAS + BigInt(groups.length) * SET_CONSUMED_GAS <= rule.maxGasLimit
+  )
+}
+
+/**
+ * `groups` split, in order, into the fewest consecutive cancellations that each {@link cancellationFits}.
+ * @param config - The signing limits and the Midnight address.
+ * @param groups - Every group to cancel.
+ * @returns The batches, in order.
+ * @throws `QuoterTransactionError` (`oversized-cancellation`) when one group alone does not fit.
+ */
+export const cancellationBatches = (config: ConfigService, groups: readonly Hex[]): Hex[][] => {
+  const batches: Hex[][] = []
+  for (const group of groups) {
+    const last = batches.at(-1)
+    if (last && cancellationFits(config, [...last, group])) last.push(group)
+    else if (cancellationFits(config, [group])) batches.push([group])
+    else throw new QuoterTransactionError('oversized-cancellation')
+  }
+  return batches
 }
 
 /** Any positive bound lets a dry plan take a fee; at zero every transaction step is refused. */
@@ -469,15 +519,19 @@ export const followedChain = (
  * reducer on a dry world whose receipts emit what the quoter's transactions would.
  * @param config - Validated runtime config.
  * @param entries - The maker's entries the ledgers on disk record, for a read-only run.
- * @param writeEvent - Where the kernel's failed reads and effects are reported.
- * @param follow - The real chain the dry chain follows; without it every block is fabricated.
  * @returns The dry kernel hosting.
+ * @remarks Without a chain to follow, the dry kernel fabricates every block.
  */
 export const dryHosting = (
   config: ConfigService,
   entries: Readonly<Record<string, Entry>> = {},
-  writeEvent?: (event: MonitoringEvent) => void,
-  follow?: Pick<KernelChain, 'latest' | 'block' | 'safe'>
+  {
+    writeEvent,
+    follow
+  }: {
+    writeEvent?: (event: MonitoringEvent) => void
+    follow?: Pick<KernelChain, 'latest' | 'block' | 'safe'>
+  } = {}
 ): QuoterHosting => {
   const maker = config.setup.maker
   const ledger = dryLedger(config, entries)

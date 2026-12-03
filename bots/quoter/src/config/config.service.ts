@@ -36,7 +36,13 @@ import {
   unsignedBigIntValue,
   urlValue
 } from './config.utils'
-import { bootstrapConfigsValue, hexListValue, ladderConfigsValue } from './market-collections'
+import {
+  bootstrapConfigsValue,
+  hexListValue,
+  ladderCollateralMarketIds,
+  ladderConfigsValue,
+  type MarketCollaterals
+} from './market-collections'
 import { signerIdentity } from './signer-identity.utils'
 import { requiresMaxRatificationGas } from './write-policy.utils'
 
@@ -61,8 +67,7 @@ export type QuoterWritePolicy = {
 const writePolicyValue = (
   environment: Environment,
   method: Exclude<SignerIdentity, { readOnly: true }>['method'],
-  ratifier: Address,
-  chainId: SetupCheckConfig['chainId']
+  { ratifier, chainId }: { ratifier: Address; chainId: SetupCheckConfig['chainId'] }
 ): QuoterWritePolicy => {
   const maxFeePerGasWei = positiveGweiWeiValue(environment, 'MAX_FEE_GWEI')
   const maxTransactionSpendWei = positiveBigIntValue(environment, 'MAX_TRANSACTION_SPEND_WEI')
@@ -146,10 +151,42 @@ export class ConfigService {
       source.values.KEYSTORE_PASSWORD = await options.readPassword()
       source.values.KEYSTORE_INTERACTIVE = 'false'
     }
-    return ConfigService.fromSource(source, options.readOnly)
+    return ConfigService.fromSource(
+      source,
+      options.readOnly,
+      await ConfigService.ladderCollaterals(source, options.readMarketCollaterals)
+    )
   }
 
-  private static fromSource(source: ConfigurationSource, readOnly = false) {
+  private static async ladderCollaterals(
+    source: ConfigurationSource,
+    read: ConfigurationLoadOptions['readMarketCollaterals']
+  ) {
+    const environment = source.values as Environment
+    const allowlist = new Set(hexListValue(environment, 'MARKET_IDS', false))
+    const marketIds = ladderCollateralMarketIds(source.ladder).filter(id => allowlist.has(id))
+    if (marketIds.length === 0) return undefined
+    if (read === undefined) {
+      throw new ConfigValidationError(
+        'ladder.collateralSpreadBps',
+        'unavailable',
+        'ladder.collateralSpreadBps requires a market collateral reader'
+      )
+    }
+    return read({
+      chainId: chainIdValue(environment),
+      rpcUrl: urlValue(environment, 'RPC_URL'),
+      midnight: addressValue(environment, 'MIDNIGHT_ADDRESS'),
+      requestTimeoutMs: requestTimeoutValue(environment),
+      marketIds
+    })
+  }
+
+  private static fromSource(
+    source: ConfigurationSource,
+    readOnly = false,
+    marketCollaterals?: MarketCollaterals
+  ) {
     const environment = source.values as Environment
     const chainId = chainIdValue(environment)
 
@@ -171,10 +208,10 @@ export class ConfigService {
     }
     const writePolicy = identity.readOnly
       ? undefined
-      : writePolicyValue(environment, identity.method, ratifier, chainId)
+      : writePolicyValue(environment, identity.method, { ratifier, chainId })
     const marketIds = hexListValue(environment, 'MARKET_IDS', false)
     const bootstrap = bootstrapConfigsValue(source.bootstrap, marketIds)
-    const ladder = ladderConfigsValue(source.ladder, marketIds)
+    const ladder = ladderConfigsValue(source.ladder, marketIds, marketCollaterals)
 
     return new ConfigService({
       identity,

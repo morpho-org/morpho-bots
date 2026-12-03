@@ -3,13 +3,12 @@ import type { Logger } from '@repo/kit'
 import type { PairCurve, Venue, VenuePair } from '@repo/swaps'
 import type { Address } from 'viem'
 
-import { MAX_COST_LEVEL_AGE_MS, venuePairKey } from '@repo/swaps'
+import { MAX_COST_LEVEL_AGE_MS, probeFailureCode, venuePairKey } from '@repo/swaps'
 import { tryCatch } from '@repo/utils'
 
 import type { RouteLevel, Sizing } from './liquidation'
 
 import { pairOf, probedPlans, routeKeyOf, sellsNothing } from './liquidation'
-import { revertReason } from './revert.utils'
 
 /** Where route resolutions and probe curves come from; each may be slow, and nothing awaits it. */
 export type RouteSources = Readonly<{
@@ -34,8 +33,7 @@ type Wanted = Readonly<{
 export const wantedBy = (
   sizing: Keyed<Sizing> | undefined,
   listed: (position: string) => boolean,
-  routes: Keyed<RouteLevel> | undefined,
-  now: number
+  { routes, now }: { routes: Keyed<RouteLevel> | undefined; now: number }
 ): Wanted => {
   const wantedRoutes = new Map<string, { collateral: Address; loan: Address }>()
   const pairs = new Map<string, VenuePair>()
@@ -50,7 +48,7 @@ export const wantedBy = (
         collateral,
         loan: fact.value.loanToken
       })
-      const pair = pairOf(plan, fact.value, routes?.keys ?? {}, now)
+      const pair = pairOf(plan, fact.value, { routes: routes?.keys ?? {}, now })
       if (pair) pairs.set(venuePairKey(pair), pair)
     }
   }
@@ -89,8 +87,7 @@ export type RouteResolution = Readonly<{ id: number; key: string }> &
 export const routesDue = (
   wanted: Wanted['routes'],
   known: Keyed<RouteLevel> | undefined,
-  outstanding: Readonly<Record<string, unknown>>,
-  now: number
+  { outstanding, now }: { outstanding: Readonly<Record<string, unknown>>; now: number }
 ) =>
   [...wanted].filter(([key]) => {
     const held = known?.keys[key]
@@ -141,8 +138,7 @@ export const createCurveSource =
   async (
     pairs: Wanted['pairs'],
     held: Keyed<PairCurve> | undefined,
-    write: (curve: KeyedWrite<PairCurve>) => void,
-    signal: AbortSignal
+    { write, signal }: { write: (curve: KeyedWrite<PairCurve>) => void; signal: AbortSignal }
   ) => {
     const swept = [...pairs].map(async ([key, pair]) => {
       const { error } = await tryCatch((async () => sources.sweep(pair))())
@@ -150,7 +146,7 @@ export const createCurveSource =
         logger.warn('probe.warm_failed', {
           collateral: pair.collateral,
           loan: pair.loan,
-          detail: revertReason(error)
+          reason: probeFailureCode(error)
         })
         return write({ coverage: 'failed', keys: [key], reason: 'sweep' })
       }

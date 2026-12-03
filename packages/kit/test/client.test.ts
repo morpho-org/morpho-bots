@@ -99,13 +99,13 @@ describe('MAX_DEPLOYLESS_BATCH_SIZE', () => {
 describe('assertContractDeployed', () => {
   it('throws when the address holds no code', async () => {
     await expect(
-      assertContractDeployed(stubClient('0x'), ADDRESS, 'EXECUTOOOR_ADDRESS')
+      assertContractDeployed(stubClient('0x'), ADDRESS, { label: 'EXECUTOOOR_ADDRESS' })
     ).rejects.toThrow(/EXECUTOOOR_ADDRESS/)
   })
 
   it('resolves when the address holds code', async () => {
     await expect(
-      assertContractDeployed(stubClient('0x6001600101'), ADDRESS, 'EXECUTOOOR_ADDRESS')
+      assertContractDeployed(stubClient('0x6001600101'), ADDRESS, { label: 'EXECUTOOOR_ADDRESS' })
     ).resolves.toBeUndefined()
   })
 })

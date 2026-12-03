@@ -1,15 +1,8 @@
 import { sol } from 'soltag'
 
-// THE PRE-PROJECTION LENS, PRESERVED VERBATIM AS A TEST FIXTURE. Do not "fix", reformat, or point it
-// at the vendored math — its whole value is being an independent oracle for
-// `reallocation-accrual.fork.test.ts`, which diffs the production lens against it at a pinned block.
-// It calls the state-changing `Morpho.accrueInterest`, so Blue itself does the accrual and the IRM
-// advances its own `rateAtTarget`; that is precisely what production does not do.
-//
-// It stays readable on viem-dlc 0.0.19: it is `nonpayable`, so it can never travel through the
-// paginated-lens envelope (which STATICCALLs each element), but an unmarked deployless `eth_call`
-// carries no `policy` sentinel and the transport forwards it untouched. It must be read with
-// low-level `call` + encode/decode, since viem's `readContract` only accepts view/pure ABI entries.
+// Keep this lens independent: it calls real `Morpho.accrueInterest`, not the vendored math.
+// Use unmarked low-level `eth_call`; viem's view-only reads and viem-dlc's paginated
+// STATICCALL envelope cannot call this nonpayable lens.
 export const VaultV1AccrualReferenceLens = sol('VaultV1AccrualReferenceLens')`
 // SPDX-License-Identifier: GPL-2.0-or-later
 pragma solidity ^0.8.19;

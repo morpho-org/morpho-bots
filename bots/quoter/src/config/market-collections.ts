@@ -1,4 +1,4 @@
-import type { Hex } from 'viem'
+import type { Address, Hex } from 'viem'
 
 import type { LadderDebtConfig } from '../domain/debt-ceiling'
 import type { InventorySkewConfig, LadderConfig, ValidLadderConfig } from '../domain/ladder'
@@ -10,6 +10,7 @@ import { isBytes32, normalizeBytes32 } from '../domain/bytes32'
 import {
   assertLadderShapeAtReference,
   MAX_MONITOR_INTERVAL_SECONDS,
+  SHARED_LEND_BUDGET_FIELDS,
   validateLadderConfig
 } from '../domain/ladder'
 import {
@@ -121,6 +122,23 @@ export const LADDER_MARKET_FIELDS = [
   'inventorySkew',
   'debt'
 ] as const
+
+/** Per-market fields only an entry of the shared form may set, since a market cannot unset them. */
+const LADDER_ENTRY_ONLY_FIELDS = ['marketId', 'inventorySkew', 'debt'] as const
+
+/** Rate fields `centerRateBps` replaces, so an entry setting it may set none of them. */
+const CENTER_RATE_REPLACED_FIELDS = [
+  'targetRate',
+  'quotePremiumBps',
+  'maturityPremium',
+  'collateralSpreadBps'
+] as const
+
+/**
+ * The collateral tokens a `collateralSpreadBps` prices for each market: every collateral the chain
+ * reports except the market's own loan token, which a loan-as-collateral market also lists.
+ */
+export type MarketCollaterals = ReadonlyMap<Hex, readonly Address[]>
 
 const plainRecord = (value: unknown, field: string): Record<string, unknown> => {
   if (
@@ -243,8 +261,7 @@ const maturityPremiumValue = (value: unknown, field: string): MaturityPremiumCon
 const exactRecord = <Field extends string>(
   value: unknown,
   prefix: string,
-  fields: readonly Field[],
-  optionalFields: readonly Field[] = []
+  { fields, optionalFields = [] }: { fields: readonly Field[]; optionalFields?: readonly Field[] }
 ) => {
   const record = plainRecord(value, prefix)
   const keys = Object.keys(record)
@@ -271,7 +288,10 @@ const INVENTORY_SKEW_FIELDS = ['unitsPerStep', 'neutralCredit', 'maxSkewBps'] as
 
 const inventorySkewValue = (value: unknown, field: string): InventorySkewConfig | undefined => {
   if (value === undefined) return undefined
-  const record = exactRecord(value, field, INVENTORY_SKEW_FIELDS, ['neutralCredit', 'maxSkewBps'])
+  const record = exactRecord(value, field, {
+    fields: INVENTORY_SKEW_FIELDS,
+    optionalFields: ['neutralCredit', 'maxSkewBps']
+  })
   const optional = (name: 'neutralCredit' | 'maxSkewBps') =>
     record[name] === undefined
       ? {}
@@ -287,7 +307,7 @@ const DEBT_FIELDS = ['maximumDebtUnits', 'stopBorrowingBeforeMaturitySeconds'] a
 
 const debtValue = (value: unknown, field: string): LadderDebtConfig | undefined => {
   if (value === undefined) return undefined
-  const record = exactRecord(value, field, DEBT_FIELDS)
+  const record = exactRecord(value, field, { fields: DEBT_FIELDS })
   const stopField = `${field}.stopBorrowingBeforeMaturitySeconds`
   const stopBorrowingBeforeMaturitySeconds = Number(
     integerBigInt(record.stopBorrowingBeforeMaturitySeconds, stopField, false)
@@ -320,10 +340,10 @@ export const bootstrapConfigsValue = (
   }
   const configs = value.map((item, index) => {
     const prefix = `bootstrap[${index}]`
-    const record = exactRecord(item, prefix, BOOTSTRAP_MARKET_FIELDS, [
-      'targetRate',
-      'maturityPremium'
-    ])
+    const record = exactRecord(item, prefix, {
+      fields: BOOTSTRAP_MARKET_FIELDS,
+      optionalFields: ['targetRate', 'maturityPremium']
+    })
     const required = (name: (typeof BOOTSTRAP_MARKET_FIELDS)[number]) => record[name]
     const marketValue = required('marketId')
     if (typeof marketValue !== 'string') {
@@ -380,12 +400,9 @@ export const bootstrapConfigsValue = (
     try {
       const valid = validateBootstrapConfig(config)
       if (valid.targetRate.strategy === 'hardcoded') {
-        // A maturity premium moves the requested rate along a reachable envelope bounded by the
-        // configured cap and the protocol's 100-year maturity horizon, so load-time rejection is
-        // reserved for rates pinned outside the bounds at every protocol-permitted maturity; a
-        // transiently out-of-range rate publishes no offer. Integer flooring makes the
-        // premium a step function, so the final check also rejects a slope whose steps jump over
-        // the whole rate band even though the dense envelope overlaps it.
+        // Reject rates unreachable under the cap and 100-year maturity limit. A transient miss
+        // skips publication. Integer flooring can jump over the whole band even when the
+        // continuous envelope overlaps it.
         const requestedRateBps = valid.targetRate.hardcodedRateBps + valid.premiumBps
         const highestRequestedRateBps =
           valid.maturityPremium === undefined
@@ -451,143 +468,394 @@ const safeInteger = (value: unknown, field: string) => {
   return number
 }
 
+const inheritedEntry = (
+  shared: Record<string, unknown>,
+  entry: Record<string, unknown>,
+  prefix: string
+): Record<string, unknown> => {
+  const { centerRateBps, ...own } = entry
+  if (centerRateBps === undefined) return { ...shared, ...own }
+  const field = `${prefix}.centerRateBps`
+  const replaced = CENTER_RATE_REPLACED_FIELDS.find(name => own[name] !== undefined)
+  if (replaced !== undefined) {
+    throw new ConfigValidationError(
+      `${prefix}.${replaced}`,
+      'conflict',
+      `${prefix}.${replaced} cannot be set with centerRateBps`
+    )
+  }
+  if (integerBigInt(centerRateBps, field, false) <= 0n) {
+    throw new ConfigValidationError(field, 'out-of-range', `${field} must be positive`)
+  }
+  const {
+    maturityPremium: _maturityPremium,
+    collateralSpreadBps: _collateralSpreadBps,
+    ...inherited
+  } = shared
+  return {
+    ...inherited,
+    ...own,
+    targetRate: { strategy: 'hardcoded', hardcodedRateBps: centerRateBps },
+    quotePremiumBps: '0'
+  }
+}
+
+const sharedLendBudgetValue = (value: unknown, field: string) => {
+  if (value === undefined) return false
+  if (typeof value !== 'boolean') {
+    throw new ConfigValidationError(field, 'wrong-type', `${field} must be a boolean`)
+  }
+  return value
+}
+
+const sharedLadder = (value: unknown) => {
+  if (typeof value !== 'object' || value === null) {
+    throw new ConfigValidationError('ladder', 'wrong-type', 'ladder must be a list or a mapping')
+  }
+  const { markets, ...shared } = plainRecord(value, 'ladder')
+  const notShared = Object.keys(shared).find(
+    key =>
+      (key !== 'collateralSpreadBps' &&
+        key !== 'sharedLendBudget' &&
+        !LADDER_MARKET_FIELDS.includes(key as (typeof LADDER_MARKET_FIELDS)[number])) ||
+      LADDER_ENTRY_ONLY_FIELDS.includes(key as (typeof LADDER_ENTRY_ONLY_FIELDS)[number])
+  )
+  if (notShared !== undefined) {
+    throw new ConfigValidationError(
+      'ladder',
+      'unknown-key',
+      'ladder contains a key that is not a shared ladder field'
+    )
+  }
+  if (!Array.isArray(markets)) {
+    throw new ConfigValidationError('ladder.markets', 'wrong-type', 'ladder.markets must be a list')
+  }
+  sharedLendBudgetValue(shared.sharedLendBudget, 'ladder.sharedLendBudget')
+  return { markets: markets as unknown[], shared }
+}
+
+/**
+ * Each market's entry with the shared fields it inherits, keyed by the path its errors name.
+ * @remarks A list is the shared form with no shared fields. An entry replaces a shared field
+ * whole, and `centerRateBps` replaces every inherited rate component.
+ */
+const ladderEntries = (value: unknown) => {
+  const listed = Array.isArray(value)
+  const { markets, shared } = listed ? { markets: value, shared: {} } : sharedLadder(value)
+  return markets.map((item, index) => {
+    const prefix = listed ? `ladder[${index}]` : `ladder.markets[${index}]`
+    const own = plainRecord(item, prefix)
+    if (listed && own.sharedLendBudget !== undefined) {
+      throw new ConfigValidationError(
+        `${prefix}.sharedLendBudget`,
+        'list-form',
+        `${prefix}.sharedLendBudget is only allowed when ladder is a mapping of shared fields`
+      )
+    }
+    const {
+      collateralSpreadBps,
+      sharedLendBudget: sharedLendBudgetSetting,
+      ...rest
+    } = inheritedEntry(shared, own, prefix)
+    const sharedLendBudget = sharedLendBudgetValue(
+      sharedLendBudgetSetting,
+      `${prefix}.sharedLendBudget`
+    )
+    const spreadTable = `${own.collateralSpreadBps === undefined ? 'ladder' : prefix}.collateralSpreadBps`
+    return { prefix, item: rest, collateralSpreadBps, spreadTable, sharedLendBudget }
+  })
+}
+
+/**
+ * Refuses fewer than two `sharedLendBudget` members once the block or an entry enables it, and
+ * members that disagree on a {@link SHARED_LEND_BUDGET_FIELDS} field.
+ */
+const assertSharedLendBudgetMembers = (
+  enabledByBlock: boolean,
+  members: readonly { prefix: string; config: ValidLadderConfig }[]
+) => {
+  const [first, ...rest] = members
+  if (!enabledByBlock && first === undefined) return
+  if (first === undefined || rest.length === 0) {
+    throw new ConfigValidationError(
+      'ladder.markets',
+      'too-few-members',
+      'ladder.markets must have at least two sharedLendBudget members'
+    )
+  }
+  for (const { prefix, config } of rest) {
+    const field = SHARED_LEND_BUDGET_FIELDS.find(name => config[name] !== first.config[name])
+    if (field !== undefined) {
+      throw new ConfigValidationError(
+        `${prefix}.${field}`,
+        'member-disagrees',
+        `${prefix}.${field} must equal ${first.prefix}.${field}, since both share one lend budget`
+      )
+    }
+  }
+}
+
+const collateralSpreadValue = (value: unknown, field: string) => {
+  const table = plainRecord(value, field)
+  const byToken = new Map<string, bigint>()
+  for (const [key, spread] of Object.entries(table)) {
+    if (key === 'default') continue
+    if (!/^0x[0-9a-fA-F]{40}$/.test(key)) {
+      throw new ConfigValidationError(
+        field,
+        'unknown-key',
+        `${field} keys must be collateral token addresses or default`
+      )
+    }
+    const token = key.toLowerCase()
+    if (byToken.has(token)) {
+      throw new ConfigValidationError(field, 'duplicate', `${field} must not repeat a token`)
+    }
+    byToken.set(token, integerBigInt(spread, `${field}.${key}`, true))
+  }
+  const fallback =
+    table.default === undefined ? undefined : integerBigInt(table.default, `${field}.default`, true)
+  return { byToken, fallback }
+}
+
+/**
+ * The highest spread among a market's collaterals, marking each listed token it priced in `priced`.
+ * @throws `ConfigValidationError` when a collateral has no spread and the table has no `default`,
+ * since the market list names markets to quote and skipping one would hide a mistyped token.
+ */
+const resolvedCollateralSpreadBps = (
+  table: ReturnType<typeof collateralSpreadValue>,
+  collaterals: readonly Address[] | undefined,
+  { field, priced }: Readonly<{ field: string; priced: Set<string> }>
+) => {
+  if (collaterals === undefined || collaterals.length === 0) {
+    throw new ConfigValidationError(field, 'unavailable', `${field} has no collateral to price`)
+  }
+  return collaterals
+    .map(collateral => {
+      const token = collateral.toLowerCase()
+      const listed = table.byToken.get(token)
+      if (listed !== undefined) priced.add(token)
+      const spread = listed ?? table.fallback
+      if (spread === undefined) {
+        throw new ConfigValidationError(
+          field,
+          'unpriced-collateral',
+          `${field} has no spread for collateral ${collateral} and no default`
+        )
+      }
+      return spread
+    })
+    .reduce((highest, spread) => (spread > highest ? spread : highest))
+}
+
+/**
+ * Refuses a listed token that is no collateral of any market its table prices, since a mistyped
+ * token key would otherwise leave the real collateral on `default` without a word.
+ */
+const assertEveryTokenPriced = (
+  tables: ReadonlyMap<string, { tokens: Iterable<string>; priced: ReadonlySet<string> }>
+) => {
+  for (const [field, { tokens, priced }] of tables) {
+    const unmatched = [...tokens].find(token => !priced.has(token))
+    if (unmatched !== undefined) {
+      throw new ConfigValidationError(
+        field,
+        'unmatched-token',
+        `${field} lists ${unmatched}, which is no collateral of a market it prices`
+      )
+    }
+  }
+}
+
+/**
+ * The ladder markets whose `collateralSpreadBps` needs their collateral read before parsing.
+ * @param value - Untrusted collection value, as for {@link ladderConfigsValue}.
+ * @returns Canonical market ids; an entry whose `centerRateBps` replaces its spread is excluded.
+ * @throws `ConfigValidationError` for the shape errors {@link ladderConfigsValue} raises first.
+ */
+export const ladderCollateralMarketIds = (value: unknown): Hex[] =>
+  ladderEntries(value).flatMap(({ prefix, item, collateralSpreadBps }) =>
+    collateralSpreadBps === undefined || typeof item.marketId !== 'string'
+      ? []
+      : [parseBytes32(item.marketId, `${prefix}.marketId`)]
+  )
+
 /**
  * Converts an exact ladder collection into production domain values using shared pure semantics.
- * @param value - Untrusted collection value at the JSON or YAML boundary.
+ * @param value - Untrusted collection value at the JSON or YAML boundary: a list of complete
+ * market entries, or a mapping of shared fields whose `markets` entries each inherit them and may
+ * replace any of them, or set `centerRateBps` to fix the market's whole center rate.
  * @param allowlistedMarkets - Canonical markets allowed for this complete replacement collection.
+ * @param marketCollaterals - Collateral of every market a `collateralSpreadBps` prices; see
+ * {@link ladderCollateralMarketIds}.
  * @returns Validated ladder configurations in input order; an omitted `bookCrossedCooldownSeconds`
  * defaults to three `loopIntervalSeconds`.
- * @throws `ConfigValidationError` for a non-list value, an unknown or missing entry field, a
- * malformed integer or group mode, a malformed optional `maturityPremium` (unknown nested key,
- * unsupported shape, missing slope, non-positive slope or cap, or an unquoted integer), a
- * malformed optional `inventorySkew` (unknown nested key, missing `unitsPerStep`, or an unquoted
- * integer), a malformed optional `debt` (unknown nested key, a missing or non-positive
- * `maximumDebtUnits`, or a missing, negative, fractional, or unsafe
- * `stopBorrowingBeforeMaturitySeconds`), a non-allowlisted or duplicate market, any domain shape
- * invariant violation, and a hardcoded target whose full shape no attainable premium can place
- * inside the hard bounds.
+ * @throws `ConfigValidationError` naming the field path of the first entry, after inheriting, that
+ * is malformed, not allowlisted, duplicated, unpriceable by its collateral spread, or whose full
+ * ladder shape cannot fit its hard rate bounds; or when `sharedLendBudget` has fewer than two
+ * members, members that disagree, or appears in a list.
  * @remarks Pure parsing and validation with no environment, provider, logging, or persistence
  * access; browser-safe, so the playground reuses it verbatim for editing and previews.
  */
 export const ladderConfigsValue = (
   value: unknown,
-  allowlistedMarkets: readonly Hex[]
+  allowlistedMarkets: readonly Hex[],
+  marketCollaterals?: MarketCollaterals
 ): TargetRateConfigured<ValidLadderConfig>[] => {
-  if (!Array.isArray(value)) {
-    throw new ConfigValidationError('ladder', 'wrong-type', 'ladder must be a list')
-  }
-  const configs = value.map((item, index) => {
-    const prefix = `ladder[${index}]`
-    const record = exactRecord(item, prefix, LADDER_MARKET_FIELDS, [
-      'targetRate',
-      'maturityPremium',
-      'bookCrossedCooldownSeconds',
-      'inventorySkew',
-      'debt'
-    ])
-    const required = (name: (typeof LADDER_MARKET_FIELDS)[number]) => record[name]
-    const marketValue = required('marketId')
-    const groupMode = required('groupMode')
-    if (typeof marketValue !== 'string' || typeof groupMode !== 'string') {
-      throw new ConfigValidationError(
-        prefix,
-        'wrong-type',
-        `${prefix} string fields must be strings`
-      )
-    }
-    const maturityPremium = maturityPremiumValue(
-      record.maturityPremium,
-      `${prefix}.maturityPremium`
-    )
-    const inventorySkew = inventorySkewValue(record.inventorySkew, `${prefix}.inventorySkew`)
-    const debt = debtValue(record.debt, `${prefix}.debt`)
-    const loopIntervalSeconds = safeInteger(
-      required('loopIntervalSeconds'),
-      `${prefix}.loopIntervalSeconds`
-    )
-    const config: TargetRateConfigured<LadderConfig> = {
-      marketId: parseBytes32(marketValue, `${prefix}.marketId`),
-      targetRate: targetRateStrategyValue(record.targetRate, `${prefix}.targetRate`),
-      quotePremiumBps: integerBigInt(
-        required('quotePremiumBps'),
-        `${prefix}.quotePremiumBps`,
-        true
-      ),
-      ...(maturityPremium === undefined ? {} : { maturityPremium }),
-      spreadBps: integerBigInt(required('spreadBps'), `${prefix}.spreadBps`, false),
-      stepBps: integerBigInt(required('stepBps'), `${prefix}.stepBps`, false),
-      rungCount: safeInteger(required('rungCount'), `${prefix}.rungCount`),
-      sizeSkewBps: integerBigInt(required('sizeSkewBps'), `${prefix}.sizeSkewBps`, true),
-      lowerRateBudgetAssets: integerBigInt(
-        required('lowerRateBudgetAssets'),
-        `${prefix}.lowerRateBudgetAssets`,
-        false
-      ),
-      higherRateBudgetAssets: integerBigInt(
-        required('higherRateBudgetAssets'),
-        `${prefix}.higherRateBudgetAssets`,
-        false
-      ),
-      targetMarketExposureAssets: integerBigInt(
-        required('targetMarketExposureAssets'),
-        `${prefix}.targetMarketExposureAssets`,
-        false
-      ),
-      maximumTotalExposureAssets: integerBigInt(
-        required('maximumTotalExposureAssets'),
-        `${prefix}.maximumTotalExposureAssets`,
-        false
-      ),
-      minimumOfferAssets: integerBigInt(
-        required('minimumOfferAssets'),
-        `${prefix}.minimumOfferAssets`,
-        false
-      ),
-      groupMode: groupMode as LadderConfig['groupMode'],
-      loopIntervalSeconds,
-      bookCrossedCooldownSeconds:
-        record.bookCrossedCooldownSeconds === undefined
-          ? Math.min(
-              DEFAULT_BOOK_CROSSED_COOLDOWN_LOOPS * loopIntervalSeconds,
-              MAX_MONITOR_INTERVAL_SECONDS
-            )
-          : safeInteger(record.bookCrossedCooldownSeconds, `${prefix}.bookCrossedCooldownSeconds`),
-      movementToleranceBps: integerBigInt(
-        required('movementToleranceBps'),
-        `${prefix}.movementToleranceBps`,
-        false
-      ),
-      minimumRateBps: integerBigInt(required('minimumRateBps'), `${prefix}.minimumRateBps`, false),
-      maximumRateBps: integerBigInt(required('maximumRateBps'), `${prefix}.maximumRateBps`, false),
-      ...(inventorySkew === undefined ? {} : { inventorySkew }),
-      ...(debt === undefined ? {} : { debt })
-    }
-    if (!allowlistedMarkets.includes(config.marketId)) {
-      throw new ConfigValidationError(
-        `${prefix}.marketId`,
-        'not-allowlisted',
-        `${prefix}.marketId must be allowlisted`
-      )
-    }
-    try {
-      const valid = validateLadderConfig(config)
-      if (valid.targetRate.strategy === 'hardcoded') {
-        assertLadderShapeAtReference(valid, valid.targetRate.hardcodedRateBps)
-      }
-      return valid
-    } catch (error) {
-      if (error instanceof LadderConfigurationError) {
+  const spreadTables = new Map<string, { tokens: Iterable<string>; priced: Set<string> }>()
+  const entries = ladderEntries(value).map(
+    ({
+      prefix,
+      item,
+      collateralSpreadBps: collateralSpreadBpsValue,
+      spreadTable,
+      sharedLendBudget
+    }) => {
+      const record = exactRecord(item, prefix, {
+        fields: LADDER_MARKET_FIELDS,
+        optionalFields: [
+          'targetRate',
+          'maturityPremium',
+          'bookCrossedCooldownSeconds',
+          'inventorySkew',
+          'debt'
+        ]
+      })
+      const required = (name: (typeof LADDER_MARKET_FIELDS)[number]) => record[name]
+      const marketValue = required('marketId')
+      const groupMode = required('groupMode')
+      if (typeof marketValue !== 'string' || typeof groupMode !== 'string') {
         throw new ConfigValidationError(
-          `${prefix}.${error.field}`,
-          'invalid-ladder',
-          `${prefix}.${error.field} ${error.reason}`
+          prefix,
+          'wrong-type',
+          `${prefix} string fields must be strings`
         )
       }
-      throw error
+      const maturityPremium = maturityPremiumValue(
+        record.maturityPremium,
+        `${prefix}.maturityPremium`
+      )
+      const inventorySkew = inventorySkewValue(record.inventorySkew, `${prefix}.inventorySkew`)
+      const debt = debtValue(record.debt, `${prefix}.debt`)
+      const loopIntervalSeconds = safeInteger(
+        required('loopIntervalSeconds'),
+        `${prefix}.loopIntervalSeconds`
+      )
+      const marketId = parseBytes32(marketValue, `${prefix}.marketId`)
+      if (!allowlistedMarkets.includes(marketId)) {
+        throw new ConfigValidationError(
+          `${prefix}.marketId`,
+          'not-allowlisted',
+          `${prefix}.marketId must be allowlisted`
+        )
+      }
+      let collateralSpreadBps = 0n
+      if (collateralSpreadBpsValue !== undefined) {
+        const table = collateralSpreadValue(collateralSpreadBpsValue, spreadTable)
+        const tracked = spreadTables.get(spreadTable) ?? {
+          tokens: [...table.byToken.keys()],
+          priced: new Set<string>()
+        }
+        spreadTables.set(spreadTable, tracked)
+        collateralSpreadBps = resolvedCollateralSpreadBps(table, marketCollaterals?.get(marketId), {
+          field: `${prefix}.collateralSpreadBps`,
+          priced: tracked.priced
+        })
+      }
+      const config: TargetRateConfigured<LadderConfig> = {
+        marketId,
+        targetRate: targetRateStrategyValue(record.targetRate, `${prefix}.targetRate`),
+        quotePremiumBps:
+          integerBigInt(required('quotePremiumBps'), `${prefix}.quotePremiumBps`, true) +
+          collateralSpreadBps,
+        ...(maturityPremium === undefined ? {} : { maturityPremium }),
+        spreadBps: integerBigInt(required('spreadBps'), `${prefix}.spreadBps`, false),
+        stepBps: integerBigInt(required('stepBps'), `${prefix}.stepBps`, false),
+        rungCount: safeInteger(required('rungCount'), `${prefix}.rungCount`),
+        sizeSkewBps: integerBigInt(required('sizeSkewBps'), `${prefix}.sizeSkewBps`, true),
+        lowerRateBudgetAssets: integerBigInt(
+          required('lowerRateBudgetAssets'),
+          `${prefix}.lowerRateBudgetAssets`,
+          false
+        ),
+        higherRateBudgetAssets: integerBigInt(
+          required('higherRateBudgetAssets'),
+          `${prefix}.higherRateBudgetAssets`,
+          false
+        ),
+        targetMarketExposureAssets: integerBigInt(
+          required('targetMarketExposureAssets'),
+          `${prefix}.targetMarketExposureAssets`,
+          false
+        ),
+        maximumTotalExposureAssets: integerBigInt(
+          required('maximumTotalExposureAssets'),
+          `${prefix}.maximumTotalExposureAssets`,
+          false
+        ),
+        minimumOfferAssets: integerBigInt(
+          required('minimumOfferAssets'),
+          `${prefix}.minimumOfferAssets`,
+          false
+        ),
+        groupMode: groupMode as LadderConfig['groupMode'],
+        loopIntervalSeconds,
+        bookCrossedCooldownSeconds:
+          record.bookCrossedCooldownSeconds === undefined
+            ? Math.min(
+                DEFAULT_BOOK_CROSSED_COOLDOWN_LOOPS * loopIntervalSeconds,
+                MAX_MONITOR_INTERVAL_SECONDS
+              )
+            : safeInteger(
+                record.bookCrossedCooldownSeconds,
+                `${prefix}.bookCrossedCooldownSeconds`
+              ),
+        movementToleranceBps: integerBigInt(
+          required('movementToleranceBps'),
+          `${prefix}.movementToleranceBps`,
+          false
+        ),
+        minimumRateBps: integerBigInt(
+          required('minimumRateBps'),
+          `${prefix}.minimumRateBps`,
+          false
+        ),
+        maximumRateBps: integerBigInt(
+          required('maximumRateBps'),
+          `${prefix}.maximumRateBps`,
+          false
+        ),
+        ...(inventorySkew === undefined ? {} : { inventorySkew }),
+        ...(debt === undefined ? {} : { debt }),
+        ...(sharedLendBudget ? { sharedLendBudget: true as const } : {})
+      }
+      try {
+        const valid = validateLadderConfig(config)
+        if (valid.targetRate.strategy === 'hardcoded') {
+          assertLadderShapeAtReference(valid, valid.targetRate.hardcodedRateBps)
+        }
+        return { prefix, config: valid }
+      } catch (error) {
+        if (error instanceof LadderConfigurationError) {
+          throw new ConfigValidationError(
+            `${prefix}.${error.field}`,
+            'invalid-ladder',
+            `${prefix}.${error.field} ${error.reason}`
+          )
+        }
+        throw error
+      }
     }
-  })
+  )
+  const configs = entries.map(entry => entry.config)
   if (new Set(configs.map(config => config.marketId)).size !== configs.length) {
     throw new ConfigValidationError('ladder', 'duplicate', 'ladder market IDs must be unique')
   }
+  assertEveryTokenPriced(spreadTables)
+  assertSharedLendBudgetMembers(
+    !Array.isArray(value) && plainRecord(value, 'ladder').sharedLendBudget === true,
+    entries.filter(entry => entry.config.sharedLendBudget)
+  )
   return configs
 }

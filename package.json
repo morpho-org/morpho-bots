@@ -14,6 +14,7 @@
       "@tanstack/react-form": "1.20.0",
       "@tanstack/react-table": "8.21.3",
       "@loglayer/transport-betterstack": "2.2.0",
+      "@loglayer/transport-http": "2.3.0",
       "@morpho-org/blue-sdk": "6.7.0",
       "@morpho-org/blue-sdk-viem": "5.4.0",
       "@morpho-org/midnight-sdk": "1.3.0",
@@ -37,12 +38,13 @@
       "oxfmt": "^0.78.0",
       "oxlint": "1.93.0",
       "oxlint-tsgolint": "^7.0.2007",
+      "semver": "7.8.6",
       "solc": "0.8.35",
       "soltag": "^0.0.17",
       "tsx": "4.22.0",
       "typescript": "6.0.2",
       "viem": "2.57.19",
-      "vite": "7.3.7",
+      "vite": "7.3.8",
       "vitest": "4.1.12",
       "zod": "4.6.6"
     }
@@ -52,14 +54,18 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "knip": "knip",
-    "lint": "oxlint --no-error-on-unmatched-pattern && bun run lint:playground-smoke && bun run --cwd packages/oxlint-plugin check:markdown && bun run --cwd packages/oxlint-plugin check:specs",
+    "lint": "oxlint --no-error-on-unmatched-pattern && bun run lint:javascript && bun run --cwd packages/oxlint-plugin check:markdown && bun run --cwd packages/oxlint-plugin check:specs",
     "lint:fix": "oxlint --fix --no-error-on-unmatched-pattern",
-    "lint:playground-smoke": "oxlint --config bots/quoter/scripts/playground-smoke.oxlintrc.json bots/quoter/scripts/playground-smoke*.mjs",
+    "lint:javascript": "node packages/oxlint-plugin/src/check-javascript.ts",
     "quoter-bot:playground": "bun run --cwd bots/quoter playground:serve",
-    "prepare": "husky",
+    "check:install": "node .github/actions/setup/check-install.mjs",
+    "prepare": "node .github/actions/setup/check-install.mjs --prepare",
     "test": "vitest run && bun run --cwd bots/quoter playground:test",
     "sessions": "bun run --silent --cwd tools/sessions sessions",
     "journal": "node tools/journal/src/bin.mjs"
+  },
+  "dependencies": {
+    "semver": "catalog:"
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
@@ -83,7 +89,7 @@
   "engines": {
     "node": "^24.14.1"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "patchedDependencies": {
     "soltag@0.0.17": "patches/soltag@0.0.17.patch"
   },

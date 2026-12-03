@@ -11,11 +11,8 @@ import {
   NPM_PACKAGE_NAME
 } from './npm-package.utils'
 
-// Stages the publishable npm package under `dist/npm/`: the self-contained bundle renamed to the
-// bin filename, a generated dependency-free manifest, the repository LICENSE, and the CLI-focused
-// README. `npm publish` runs against that directory (the public mirror's
-// publish-quoter-bot-npm.yml workflow), so the workspace manifest — with its workspace/catalog
-// specifiers and private flag — never reaches the registry.
+// Stage the bundled CLI, dependency-free manifest, license, and README in `dist/npm/`.
+// The public mirror publishes this directory, not the private workspace manifest.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const REPO_ROOT = join(ROOT, '..', '..')

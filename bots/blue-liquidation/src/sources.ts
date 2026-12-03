@@ -6,6 +6,8 @@ import type { QuoteOutcome, SwapPlan } from '@repo/swaps'
 
 import { backoffWait, isBackedOff, logBackoff } from '@repo/controller'
 import { keyRecord } from '@repo/engine'
+import { rpcFailureCode } from '@repo/kit'
+import { quoteFailureReason } from '@repo/swaps'
 import { lensKey, tryCatch } from '@repo/utils'
 
 import type { BorrowerCandidate } from './discovery/borrowers'
@@ -15,9 +17,9 @@ import type { LensInput, LensOut } from './state/lens.sol'
 import type { TickStats } from './stats'
 
 import { QuoteTimeoutError } from './errors'
+import { discoveryFailureCode } from './failure'
 import { sizePosition, unhealthiness } from './liquidation'
 import { marketId } from './market'
-import { revertReason } from './revert.utils'
 import { isLiquidatable } from './runner/eligibility'
 
 export type WorldDeps = Readonly<{
@@ -47,7 +49,7 @@ export const readWorld = async (at: KernelHead, deps: WorldDeps): Promise<WorldR
   deps.onHead?.(at)
   const discovered = await tryCatch(deps.discover())
   if (discovered.error) {
-    logger.warn('discover.error', { error: discovered.error.message })
+    logger.warn('discover.error', { code: discoveryFailureCode(discovered.error) })
     return failed('discovery')
   }
   const pairs = discovered.data.candidates.map(({ marketParams, borrower }) => ({
@@ -56,7 +58,7 @@ export const readWorld = async (at: KernelHead, deps: WorldDeps): Promise<WorldR
   }))
   const lens = await tryCatch(deps.readLens(pairs, at))
   if (lens.error) {
-    logger.warn('tick.error', { reason: revertReason(lens.error) })
+    logger.warn('tick.error', { code: rpcFailureCode(lens.error) })
     return failed('lens')
   }
   logger.info('lens.read', { pairs: pairs.length, returned: lens.data.size })
@@ -89,7 +91,7 @@ export const readPositions =
   async (head: KernelHead): Promise<KeyedWrite<PositionReading>> => {
     const read = await tryCatch(readWorld(head, deps))
     if (read.error) {
-      deps.logger.warn('tick.error', { reason: revertReason(read.error) })
+      deps.logger.warn('tick.error', { code: rpcFailureCode(read.error) })
       return { coverage: 'failed', reason: 'world' }
     }
     deps.stats.add({ pairs: read.data.pairs })
@@ -243,7 +245,11 @@ export const readQuote = async (request: QuoteRequest, deps: QuoteDeps): Promise
   const quoted = await tryCatch(within(deps.quoteFor(plan, reading.out, key), deps.timeoutMs))
   if (quoted.error) {
     deps.stats.add({ quoteFailed: 1 })
-    deps.logger.warn('quote.error', { ...fields, reason: revertReason(quoted.error) })
+    deps.logger.warn('quote.error', {
+      ...fields,
+      reason:
+        quoted.error instanceof QuoteTimeoutError ? 'timeout' : quoteFailureReason(quoted.error)
+    })
     return fail('error')
   }
   const quote = quoted.data

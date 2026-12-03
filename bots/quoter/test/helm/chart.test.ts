@@ -75,8 +75,9 @@ describe('quoter-bot Helm chart', () => {
 
     expect(statefulSet).toContain('dig "setup" "transactionReceiptTimeoutMs" 180000 .Values.config')
     expect(statefulSet).toContain('{{- range (dig "bootstrap" (list) .Values.config) }}')
-    expect(statefulSet).toContain('{{- range (dig "ladder" (list) .Values.config) }}')
-    expect(statefulSet).toContain('{{- $groups = mul 2 (int (dig "rungCount" 1 .)) }}')
+    expect(statefulSet).toContain('{{- $markets = dig "markets" (list) $ladder }}')
+    expect(statefulSet).toContain('{{- $market := merge (deepCopy .) $shared }}')
+    expect(statefulSet).toContain('{{- $groups = mul 2 (int (dig "rungCount" 1 $market)) }}')
     expect(statefulSet).toContain(
       '{{- $waits := add (mul 3 $bootstrapCount) (mul 2 $ladderCount) $ladderTotalGroups 2 }}'
     )

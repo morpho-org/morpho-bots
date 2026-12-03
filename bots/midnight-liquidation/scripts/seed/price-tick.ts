@@ -1,8 +1,5 @@
-// Byte-for-byte TS port of Midnight's `TickLib`.
-// Used only by the position-seeding operator script to turn a target offer price into a valid tick.
-// bigint `/` truncates toward zero exactly like Solidity integer division, and the sign handling in
-// `wExp` is reproduced directly, so these match the contract bit-for-bit. The seeding script also
-// asserts `priceToTick(tickToPrice(t)) === t` at runtime as a self-check before any transaction.
+// Match Midnight's TickLib, including signed division and `wExp` rounding.
+// The seeder checks the chosen tick round-trips before submitting a transaction.
 
 const WAD = 10n ** 18n
 const ONE_E36 = 10n ** 36n

@@ -5,6 +5,7 @@ import type {
   LadderWithdrawnSide,
   ValidLadderConfig
 } from '../../domain/ladder'
+import type { ComponentTarget } from '../../infrastructure/ladder/ladder-group-ownership.utils'
 import type { LadderPreparation } from '../../infrastructure/ladder/production-ladder'
 import type { LadderBookSideCrossingReport } from '../ladder/ladder-verbose'
 import type { Act, Decision, LiveView, Observed, Prepared } from './decision'
@@ -18,6 +19,7 @@ import {
 } from '../../domain/ladder'
 import { lendHalt } from '../../domain/loss-factor'
 import { marketObservationMatured } from '../../domain/market-maturity'
+import { LADDER_COMPONENT } from '../../infrastructure/ladder/ladder-group-ownership.utils'
 import { operatorErrorName } from '../monitoring/operator-error-name.utils'
 import { decisionClassification } from './market-report'
 
@@ -34,9 +36,10 @@ type LadderReason = 'publish' | 'recenter' | 'resize' | 'book-crossed'
 
 /** What a ladder act carries: the plan's data and the outcome to report once it settles. */
 export type LadderActPayload =
-  | Readonly<{ cancel: readonly string[]; report: Classification }>
+  | Readonly<{ cancel: readonly string[]; target?: ComponentTarget; report: Classification }>
   | Readonly<{
       cancel: readonly string[]
+      target: ComponentTarget
       publication: NonNullable<LadderPreparation['publication']>
       reconciliation: LadderPreparation['reconciliation']
       report: Classification
@@ -65,6 +68,10 @@ export const ladderIdentity = (quote: LadderQuoteSet) =>
 
 type DecisionWithDetail = Decision & Readonly<{ detail: Classification }>
 
+/** Whether a group of the ladder is being withdrawn while no operation runs for it. */
+const withdrawingOutside = (reading: LadderReading) =>
+  reading.active?.ok === true && reading.active.value.withdrawing === true
+
 type LadderInput = Readonly<{
   config: ValidLadderConfig
   reading: LadderReading
@@ -77,12 +84,25 @@ type LadderInput = Readonly<{
 const liveOf = (view: LiveView) =>
   view.live.map(commitment => ({ id: commitment.id, ...(commitment.detail as LiveGroup) }))
 
-const cancel = (ids: readonly string[], condition: string, report: Classification): Act => ({
+const cancel = (
+  ids: readonly string[],
+  condition: string,
+  { report, target }: { report: Classification; target?: ComponentTarget }
+): Act => ({
   kind: 'cancel',
   identity: `cancel:${ids.join(',')}`,
-  payload: { cancel: [...ids], report },
+  payload: { cancel: [...ids], ...(target && { target }), report },
   condition
 })
+
+/** The one component an ordinary ladder replaces, desiring `desired`. */
+const targetOf = (desired: LadderQuoteSet): ComponentTarget => ({ [LADDER_COMPONENT]: [desired] })
+
+/** A target's result, settled with nothing to cancel or publish. */
+const emptyResult = (target: ComponentTarget) =>
+  Object.fromEntries(
+    Object.entries(target).map(([componentId, desired]) => [componentId, { desired, funded: [] }])
+  )
 
 /**
  * The prepare need's request: asked only while the decision would replace the ladder, and again
@@ -144,6 +164,7 @@ const crossingReport = (
 /** Today's decision kind: publish without an active quote, rest on an equal one, else move it. */
 const reasonOf = (input: {
   active?: LadderQuoteSet
+  intact: boolean
   desired: LadderQuoteSet
   recenter: boolean
   publication?: LadderQuoteSet
@@ -151,7 +172,7 @@ const reasonOf = (input: {
 }): Generated['reason'] => {
   if (!input.active)
     return !input.publication && input.snapshotWithdrawnSides.length === 0 ? 'rest' : 'publish'
-  if (ladderIdentity(input.active) === ladderIdentity(input.desired)) return 'rest'
+  if (input.intact && ladderIdentity(input.active) === ladderIdentity(input.desired)) return 'rest'
   return input.recenter ? 'recenter' : 'resize'
 }
 
@@ -169,7 +190,8 @@ const generateLadderDecision = (input: {
   const { config, reading, crossings } = input
   const market = (reading.market as Read<NonNullable<LadderReading['market']>> & { ok: true })
     .value as NonNullable<Extract<LadderReading['market'], { ok: true }>>['value']
-  const active = (reading.active as Extract<LadderReading['active'], { ok: true }>).value.quote
+  const retained = (reading.active as Extract<LadderReading['active'], { ok: true }>).value.retained
+  const active = retained?.quote
   const { rateBps: referenceRateBps, observationId, secondsToMaturity } = input.reference.value
   const targetRateBps = referenceRateBps + effectiveLadderPremiumBps(config, secondsToMaturity)
   const recenter = active
@@ -195,7 +217,14 @@ const generateLadderDecision = (input: {
   }
   const publication =
     desired.lower.length === 0 && desired.higher.length === 0 ? undefined : desired
-  let reason = reasonOf({ active, desired, recenter, publication, snapshotWithdrawnSides })
+  let reason = reasonOf({
+    active,
+    intact: retained?.intact === true,
+    desired,
+    recenter,
+    publication,
+    snapshotWithdrawnSides
+  })
 
   const bookCrossing = crossingReport(config, market, crossings)
   const bookCrossedSides = bookCrossing
@@ -225,12 +254,18 @@ const withdrawnField = (sides: readonly LadderWithdrawnSide[]) =>
 
 type Context = Readonly<{
   ids: readonly string[]
+  /** An operation of the ladder runs. */
+  running: boolean
   buys: readonly string[]
   sells: readonly string[]
   at: (decision: DecisionWithDetail) => DecisionWithDetail
 }>
 
-const halted = (c: Context, stage: string, reason: string, error: { errorName: string }) =>
+const halted = (
+  c: Context,
+  stage: string,
+  { reason, error }: { reason: string; error: { errorName: string } }
+) =>
   c.at({
     keep: c.ids,
     steady: false,
@@ -242,14 +277,41 @@ const halted = (c: Context, stage: string, reason: string, error: { errorName: s
 const withdrawing = (
   c: Context,
   ids: readonly string[],
-  condition: string,
-  report: Classification,
-  rest: Partial<Omit<DecisionWithDetail, 'detail'>> & { keep: readonly string[] },
-  idle: Classification = report
+  {
+    condition,
+    report,
+    rest,
+    idle = report
+  }: {
+    condition: string
+    report: Classification
+    rest: Partial<Omit<DecisionWithDetail, 'detail'>> & { keep: readonly string[] }
+    idle?: Classification
+  }
 ) =>
   ids.length > 0
-    ? c.at({ ...rest, act: cancel(ids, condition, report), steady: false, detail: report })
+    ? c.at({ ...rest, act: cancel(ids, condition, { report }), steady: false, detail: report })
     : c.at({ ...rest, steady: true, detail: idle })
+
+/**
+ * Settles `target` with nothing published: cancels `ids` when any is live, or supersedes a running
+ * operation, and is accepted once that settles; with neither it is accepted at once. Nothing
+ * leaves `keep` until then.
+ */
+const emptied = (
+  c: Context,
+  target: ComponentTarget,
+  { condition, report, desire }: { condition: string; report: Classification; desire: string }
+) =>
+  c.ids.length > 0 || c.running
+    ? c.at({
+        keep: c.ids,
+        desire,
+        act: cancel(c.ids, condition, { report, target }),
+        steady: false,
+        detail: report
+      })
+    : c.at({ keep: c.ids, desire, accept: emptyResult(target), steady: true, detail: report })
 
 /**
  * The lending guard: a halted or unreadable guard cancels only the market's buys; a guard that failed
@@ -267,7 +329,11 @@ const guarded = (c: Context, reading: LadderReading) => {
         ? { adapterOperation: reading.guard.adapterOperation }
         : {})
     }
-    return withdrawing(c, c.buys, 'guard-read-failed', report, { keep: c.sells })
+    return withdrawing(c, c.buys, {
+      condition: 'guard-read-failed',
+      report,
+      rest: { keep: c.sells }
+    })
   }
   const lend = lendHalt(reading.guard.value)
   if (!lend) return undefined
@@ -277,29 +343,25 @@ const guarded = (c: Context, reading: LadderReading) => {
     reason: 'loss-factor-mismatch',
     ...lend
   }
-  return withdrawing(
-    c,
-    c.buys,
-    'loss-factor-mismatch',
+  return withdrawing(c, c.buys, {
+    condition: 'loss-factor-mismatch',
     report,
-    { keep: c.sells },
-    {
+    rest: { keep: c.sells },
+    idle: {
       ...report,
       status: 'observed'
     }
-  )
+  })
 }
 
 /** The active quote, the market read, maturity, and the reference, before anything is generated. */
 const observed = (c: Context, input: LadderInput) => {
   const { reading } = input
   if (!reading.active?.ok)
-    return halted(
-      c,
-      'decision',
-      'ladder-decision-failed',
-      reading.active ?? { errorName: 'UnknownError' }
-    )
+    return halted(c, 'decision', {
+      reason: 'ladder-decision-failed',
+      error: reading.active ?? { errorName: 'UnknownError' }
+    })
   if (!reading.market?.ok) {
     const report: Classification = {
       status: 'failed',
@@ -307,28 +369,32 @@ const observed = (c: Context, input: LadderInput) => {
       invalidated: c.ids.length > 0,
       errorName: reading.market?.errorName ?? 'UnknownError'
     }
-    return withdrawing(c, c.ids, 'market-read-failed', report, { keep: [] })
+    return withdrawing(c, c.ids, { condition: 'market-read-failed', report, rest: { keep: [] } })
   }
   if (marketObservationMatured(reading.market.value))
-    return withdrawing(
-      c,
-      c.ids,
-      'market-matured',
-      { status: 'applied', action: 'matured' },
-      { keep: [] },
-      {
+    return withdrawing(c, c.ids, {
+      condition: 'market-matured',
+      report: { status: 'applied', action: 'matured' },
+      rest: { keep: [] },
+      idle: {
         status: 'observed',
         action: 'matured'
       }
-    )
+    })
   // A reference not yet read waits; only a failed or stale one halts.
   if (input.reference.status === 'unobserved')
     return c.at({ keep: c.ids, steady: false, detail: { status: 'observed', action: 'rest' } })
   if (input.reference.status === 'ready' && !input.reference.value.ok)
-    return halted(c, 'reference-read', 'reference-read-failed', input.reference.value)
+    return halted(c, 'reference-read', {
+      reason: 'reference-read-failed',
+      error: input.reference.value
+    })
   if (input.reference.status === 'failed')
-    return halted(c, 'reference-read', 'reference-read-failed', {
-      errorName: input.reference.failure.code
+    return halted(c, 'reference-read', {
+      reason: 'reference-read-failed',
+      error: {
+        errorName: input.reference.failure.code
+      }
     })
   return undefined
 }
@@ -340,8 +406,7 @@ const observed = (c: Context, input: LadderInput) => {
 const replacing = (
   c: Context,
   generated: Generated & { reason: LadderReason },
-  desire: string,
-  prepare: LadderInput['prepare']
+  { desire, prepare }: { desire: string; prepare: LadderInput['prepare'] }
 ) => {
   const withdrawn = withdrawnField(generated.snapshotWithdrawnSides)
   if (prepare.status === 'pending' || prepare.status === 'unrequested')
@@ -379,18 +444,16 @@ const replacing = (
     ...new Set([...generated.snapshotWithdrawnSides, ...(prepared.withdrawnSides ?? [])])
   ]
   if (!prepared.publication)
-    return withdrawing(
-      c,
-      c.ids,
-      generated.reason,
-      {
+    return emptied(c, targetOf(generated.desired), {
+      condition: generated.reason,
+      report: {
         status: c.ids.length > 0 ? 'applied' : 'observed',
         action: 'publication-withdrawn',
         reason: generated.reason,
         withdrawnSides
       },
-      { keep: [], desire }
-    )
+      desire
+    })
   const report: Classification = {
     status: 'applied',
     action: generated.reason === 'publish' ? 'publish' : 'replace',
@@ -398,13 +461,14 @@ const replacing = (
     ...withdrawnField(withdrawnSides)
   }
   return c.at({
-    keep: [],
+    keep: c.ids,
     desire,
     act: {
       kind: 'replace',
       identity: desire,
       payload: {
         cancel: c.ids,
+        target: targetOf(generated.desired),
         publication: prepared.publication,
         reconciliation: prepared.reconciliation,
         report
@@ -466,6 +530,7 @@ const decide = (input: LadderInput, derived: { generated?: Generated }): Decisio
   const atBlock = (decision: DecisionWithDetail): DecisionWithDetail => decision
   const c: Context = {
     ids: live.map(group => group.id),
+    running: reading.active?.ok === true && reading.active.value.running === true,
     buys: live.filter(group => group.buy).map(group => group.id),
     sells: live.filter(group => !group.buy).map(group => group.id),
     at: atBlock
@@ -484,7 +549,10 @@ const decide = (input: LadderInput, derived: { generated?: Generated }): Decisio
       crossings: input.crossings
     })
   } catch (error) {
-    return halted(c, 'decision', 'ladder-decision-failed', { errorName: operatorErrorName(error) })
+    return halted(c, 'decision', {
+      reason: 'ladder-decision-failed',
+      error: { errorName: operatorErrorName(error) }
+    })
   }
   derived.generated = generated
   const desire = ladderIdentity(generated.desired)
@@ -497,19 +565,28 @@ const decide = (input: LadderInput, derived: { generated?: Generated }): Decisio
       detail: { status: 'observed', action: 'rest', ...withdrawn }
     })
   if (!generated.publication)
-    return withdrawing(
-      c,
-      c.ids,
-      generated.reason,
-      {
+    return emptied(c, targetOf(generated.desired), {
+      condition: generated.reason,
+      report: {
         status: c.ids.length > 0 ? 'applied' : 'observed',
         action: generated.snapshotWithdrawnSides.length > 0 ? 'publication-withdrawn' : 'replace',
         reason: generated.reason,
         ...withdrawn
       },
-      { keep: [], desire }
-    )
-  return replacing(c, { ...generated, reason: generated.reason }, desire, input.prepare)
+      desire
+    })
+  if (withdrawingOutside(reading))
+    return c.at({
+      keep: c.ids,
+      desire,
+      steady: false,
+      detail: { status: 'observed', action: 'withdrawing', ...withdrawn }
+    })
+  return replacing(
+    c,
+    { ...generated, reason: generated.reason },
+    { desire, prepare: input.prepare }
+  )
 }
 
 /**
@@ -530,7 +607,8 @@ export const ladderPrepareRequest = (input: Omit<LadderInput, 'prepare'>) => {
       reference: input.reference.value,
       crossings: input.crossings
     })
-    if (generated.reason === 'rest' || !generated.publication) return undefined
+    if (generated.reason === 'rest' || !generated.publication || withdrawingOutside(reading))
+      return undefined
     return ladderPrepareParams({
       reading,
       desired: generated.publication,

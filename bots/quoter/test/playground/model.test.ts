@@ -300,7 +300,10 @@ describe('bootstrap + ladder only playground follow-up', () => {
   test('prices a skewed ladder preview and its reference band at the credit held', () => {
     const state = createDefaultPlaygroundState()
     const rates = (credit?: bigint) => {
-      const [graphic] = generateLadderGraphicModels(state.ladder, undefined, undefined, credit)
+      const [graphic] = generateLadderGraphicModels(state.ladder, undefined, {
+        referenceRateBps: undefined,
+        creditAssets: credit
+      })
       return {
         lend: graphic!.rungs.filter(rung => rung.side === 'higher').map(rung => rung.rateBps),
         reduceOnly: graphic!.rungs.filter(rung => rung.side === 'lower').map(rung => rung.rateBps),
@@ -860,7 +863,10 @@ describe('bootstrap + ladder only playground follow-up', () => {
     expect(deriveBootstrapGraphicModels(state.bootstrap, raw, 650n)[0]?.referenceRateBps).toBe(
       '650'
     )
-    expect(generateLadderGraphicModels(state.ladder, raw, 650n)[0]?.referenceRateBps).toBe('650')
+    expect(
+      generateLadderGraphicModels(state.ladder, raw, { referenceRateBps: 650n })[0]
+        ?.referenceRateBps
+    ).toBe('650')
   })
 
   test('omitting the reference reproduces the derived preview exactly', () => {
@@ -869,9 +875,11 @@ describe('bootstrap + ladder only playground follow-up', () => {
       deriveBootstrapGraphicModels(state.bootstrap, raw)
     )
     // Ladder models carry a `rateToY` closure, so compare the serializable content they render from.
-    expect(JSON.stringify(generateLadderGraphicModels(state.ladder, raw, undefined))).toBe(
-      JSON.stringify(generateLadderGraphicModels(state.ladder, raw))
-    )
+    expect(
+      JSON.stringify(
+        generateLadderGraphicModels(state.ladder, raw, { referenceRateBps: undefined })
+      )
+    ).toBe(JSON.stringify(generateLadderGraphicModels(state.ladder, raw)))
   })
 
   test('leaves hardcoded target rates on their own rate, as the runtime does', () => {
@@ -882,7 +890,10 @@ describe('bootstrap + ladder only playground follow-up', () => {
     expect(deriveBootstrapGraphicModels(state.bootstrap, raw, 650n)[0]?.referenceRateBps).toBe(
       '400'
     )
-    expect(generateLadderGraphicModels(state.ladder, raw, 650n)[0]?.referenceRateBps).toBe('500')
+    expect(
+      generateLadderGraphicModels(state.ladder, raw, { referenceRateBps: 650n })[0]
+        ?.referenceRateBps
+    ).toBe('500')
   })
 
   test('calls a supplied reference entered rather than derived, and no preview artefact', () => {
@@ -893,7 +904,7 @@ describe('bootstrap + ladder only playground follow-up', () => {
     expect(bootstrap?.notice).toContain('not a preview artefact')
     expect(bootstrap?.notice).not.toContain('derived')
 
-    const ladder = generateLadderGraphicModels(state.ladder, raw, 9999n)[0]
+    const ladder = generateLadderGraphicModels(state.ladder, raw, { referenceRateBps: 9999n })[0]
     expect(ladder?.notice).toContain('the entered reference 9999 BPS')
     expect(ladder?.notice).not.toContain('derived')
   })
@@ -946,7 +957,9 @@ describe('bootstrap + ladder only playground follow-up', () => {
   test('says so when a supplied reference walks ladder rungs past a bound', () => {
     const state = createDefaultPlaygroundState()
 
-    const centred = generateLadderGraphicModels(state.ladder, raw, undefined)[0]!
+    const centred = generateLadderGraphicModels(state.ladder, raw, {
+      referenceRateBps: undefined
+    })[0]!
     expect(centred.rungs.map(rung => rung.rateBps)).toEqual([
       '800',
       '700',
@@ -957,11 +970,11 @@ describe('bootstrap + ladder only playground follow-up', () => {
     ])
     expect(centred.notice).toBeUndefined()
 
-    const high = generateLadderGraphicModels(state.ladder, raw, 650n)[0]!
+    const high = generateLadderGraphicModels(state.ladder, raw, { referenceRateBps: 650n })[0]!
     expect(high.rungs.map(rung => rung.rateBps)).toEqual(['750', '550', '450', '350'])
     expect(high.notice).toContain('2 rungs walk past a bound and are omitted with their allocation')
 
-    const low = generateLadderGraphicModels(state.ladder, raw, 350n)[0]!
+    const low = generateLadderGraphicModels(state.ladder, raw, { referenceRateBps: 350n })[0]!
     expect(low.rungs.map(rung => rung.rateBps)).toEqual(['650', '550', '450', '250'])
     expect(low.notice).toContain('2 rungs walk past a bound and are omitted with their allocation')
   })
@@ -997,7 +1010,7 @@ describe('bootstrap + ladder only playground follow-up', () => {
 
     for (const reference of [undefined, 0n, 650n, 9999n]) {
       deriveBootstrapGraphicModels(state.bootstrap, raw, reference)
-      generateLadderGraphicModels(state.ladder, raw, reference)
+      generateLadderGraphicModels(state.ladder, raw, { referenceRateBps: reference })
       expect(emitted()).toEqual(before)
     }
 

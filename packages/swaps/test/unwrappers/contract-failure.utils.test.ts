@@ -26,10 +26,8 @@ describe('isContractLevelFailure', () => {
   })
 
   it('accepts a contract-level error thrown by a DIFFERENT viem copy', () => {
-    // The 2026-08-12 staging incident: `@repo/swaps` resolved viem via zod 3 while `@repo/bot-kit`
-    // resolved it via zod 4, so the error a bot-kit client raised failed `instanceof BaseError`
-    // here. cbBTC — a plain ERC20 with no `asset()` — was rethrown as an infrastructure failure
-    // instead of being memoized as "not a vault", and the liquidator never got past quoting.
+    // Distinct viem copies can make `instanceof BaseError` miss a revert, making an ERC-20
+    // without `asset()` look like an infrastructure failure instead of a non-vault.
     const foreign = foreignViemError(
       'ContractFunctionExecutionError',
       foreignViemError('ExecutionRevertedError')

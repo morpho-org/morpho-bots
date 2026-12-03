@@ -282,10 +282,8 @@ export const maxSeizeForCap = (cap: bigint, price: bigint, lif: bigint): bigint 
   return mulDivDown(mulDivDown(cap, lif, WAD), ORACLE_PRICE_SCALE, price)
 }
 
-// Builds a cap-binding seize-exact plan: seize the largest amount whose contract-derived repaid stays
-// within `cap`, after shaving `marginBps` off the cap for one-block drift headroom. Skips when that
-// rounds to zero — never a `(0, 0)` plan, which `isBadDebtRealization` would misclassify as a
-// bad-debt write-off against a solvent position.
+// Shave the repay cap for one-block drift and seize only what fits. Skip if this
+// rounds to zero: a (0, 0) plan would look like a bad-debt write-off.
 const capBoundPlan = (args: {
   slot: CollateralSlot
   cap: bigint
@@ -307,12 +305,9 @@ const wholeSlotPlan = (
   postMaturityMode: boolean
 ): LiquidationPlan => buildPlan({ slot, seizedAssets: slot.amt, lif, postMaturityMode })
 
-// Normal-mode sizing (gated onchain by `debt > maxDebt`, before or after maturity alike): LIF is the
-// slot's full `maxLif` immediately. The contract subtracts `repaidUnits` from the post-writeoff debt
-// with no clamp, so an implied repay above it reverts (Panic 0x11). The repay is bounded by the RCF
-// cap (waived when the slot is rcf-exempt) AND never exceeds that debt. Seize the whole slot only when
-// its implied repaid units fit within the bound; otherwise seize the largest amount whose
-// contract-derived repaid stays within it.
+// Normal mode uses full `maxLif` once pre-writeoff debt exceeds max debt. Bound repay by
+// both RCF (unless exempt) and post-writeoff debt: the contract reverts instead of clamping.
+// Seize the entire slot only if it fits.
 const normalModePlan = (input: PlanInput, slot: CollateralSlot, marginBps: number): PlanOutcome => {
   const lif = lifAt({
     now: input.blockTimestamp,
@@ -321,12 +316,9 @@ const normalModePlan = (input: PlanInput, slot: CollateralSlot, marginBps: numbe
     postMaturityMode: false
   })
   const effectiveDebt = input.debt - input.badDebt
-  // The contract computes the RCF numerator `_position.debt - maxDebt` on the POST-writeoff debt and
-  // UNCONDITIONALLY, before the rcfThreshold exemption inside the same `require` can waive the cap
-  // (midnight-contracts.txt:1864). Normal mode is gated on the PRE-writeoff `originalDebt > maxDebt`
-  // (:1826), so a write-off that pushes effective debt under `maxDebt` reaches that subtraction and
-  // reverts with Panic 0x11 — however exempt the slot is. Its own comment ("debt >= maxDebt in this
-  // branch") does not hold once a write-off has been applied.
+  // Midnight subtracts maxDebt from post-writeoff debt before checking the RCF exemption
+  // (midnight-contracts.txt:1864), but enters the branch on pre-writeoff debt (:1826).
+  // A write-off crossing below maxDebt reverts even for an exempt slot.
   if (effectiveDebt < input.maxDebt) return skip('writeoff_below_max_debt')
   const maxRepaid = maxRepaidNormalMode({
     debt: input.debt,
@@ -350,13 +342,9 @@ const normalModePlan = (input: PlanInput, slot: CollateralSlot, marginBps: numbe
   return capBoundPlan({ slot, cap: repayCap, lif, marginBps, postMaturityMode: false })
 }
 
-// Post-maturity-mode sizing (gated onchain by `blockTimestamp > maturity`): LIF ramps WAD → maxLif
-// over TIME_TO_MAX_LIF and the RCF cap does not apply, but the contract still subtracts `repaidUnits`
-// from the (post-writeoff) debt with no clamp, so over-repaying reverts (Panic 0x11 underflow).
-// Seizing the whole slot is correct only while its implied repaid units fit within the debt — the
-// underwater case. When the slot is worth more than the debt (the common case: a solvent borrower who
-// simply missed maturity), seize the largest amount whose contract-derived repaid stays within that
-// debt. `badDebt` is written off before the repay, so the cap is the post-writeoff debt.
+// After maturity, LIF ramps from WAD to maxLif and RCF doesn't apply. Still cap repay
+// at post-writeoff debt: the contract reverts on over-repayment and a whole-slot
+// seize can exceed the debt of a solvent borrower.
 const postMaturityPlan = (
   input: PlanInput,
   slot: CollateralSlot,
@@ -374,10 +362,6 @@ const postMaturityPlan = (
   return capBoundPlan({ slot, cap: effectiveDebt, lif, marginBps, postMaturityMode: true })
 }
 
-// Expected surplus of a seize-exact plan, in loan units: the seized slot's oracle value minus the
-// repay the contract will ceil-derive. Both terms are already on the plan, so this neither recomputes
-// `lifAt` nor can disagree with the LIF the plan was sized at. Used to CHOOSE between two plans whose
-// gates are both open; absolute profitability (gas, route quality) stays the quoting layer's job.
 /**
  * Expected surplus of a sized plan, in loan units: the seized slot's oracle value minus the repay the
  * contract will ceil-derive for it. Reads the plan's own recorded `impliedRepaidUnits`, so it cannot
@@ -541,11 +525,8 @@ export const planCandidates = (
   const matured = input.blockTimestamp > input.maturity
   if (!matured && input.healthy) return none('healthy_pre_maturity')
 
-  // Bad-debt realization: a pure write-off. No assets move and no swap funds it, so the headroom gate
-  // must not see it — hence the early return rather than a `(0, 0)` plan falling through. It seizes
-  // from no slot, so `collateralIndex` is inert onchain: `liquidate` skips its whole sizing block for
-  // a `(0, 0)` call (midnight-contracts.txt:1847) and only reads the index to pick a price it then
-  // never uses. Slot 0 stands in when the position has no activated collateral left at all.
+  // A pure write-off moves no assets and bypasses the swap headroom gate. For a (0, 0) call,
+  // Midnight skips sizing (midnight-contracts.txt:1847); slot 0 is inert when no slot remains.
   if (input.badDebt >= input.debt) {
     const slot = input.collaterals[0] ?? WRITE_OFF_SLOT
     return {

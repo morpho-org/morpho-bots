@@ -25,7 +25,7 @@ import { createKernelEffects } from '../src/kernel-effects'
 import { NONCE_FILL_MAX_GAS } from '../src/policy'
 import { createAccountSigner } from '../src/signer'
 
-// 8551 is this suite's slot in the repo-wide anvil port registry (bots/blue-liquidation/test/fork/harness.ts).
+// See docs/CONVENTIONS.md#anvil-ports.
 const PORT = 8551
 const RPC = `http://127.0.0.1:${PORT}`
 const SINK = '0x000000000000000000000000000000000000dead'

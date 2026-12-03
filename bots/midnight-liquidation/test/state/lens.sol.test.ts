@@ -39,10 +39,8 @@ describe('MidnightLiquidationLens', () => {
   })
 
   it('exposes a single-array-in / single-array-out lens entrypoint', () => {
-    // viem-dlc's envelope calls ONE element at a time, so the entrypoint takes a single tuple and
-    // returns a single tuple — `arrayifiedAbi` derives the array-shaped wire fragment from it. This
-    // also guards the backtick-truncation footgun: a stray backtick in a Solidity comment terminates
-    // the sol``` template early, silently yielding an empty ABI — this would then find no entrypoint.
+    // viem-dlc dispatches one tuple at a time and derives the array-shaped ABI.
+    // This also catches an empty ABI if a stray backtick truncates the Solidity template.
     const { abi } = MidnightLiquidationLens.with(MIDNIGHT)
     const lens = abi.find(item => item.type === 'function' && item.name === 'computeOne')
     expect(lens).toBeDefined()

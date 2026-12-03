@@ -152,7 +152,15 @@ describe('readPreparation', () => {
         throw new Error('rpc')
       }
     ],
-    ['returns too few values', async () => [0n]]
+    ['returns too few values', async () => [0n]],
+    [
+      'returns a sparse result',
+      async (groupIds: readonly Hex[]) => {
+        const result: bigint[] = []
+        result.length = groupIds.length
+        return result
+      }
+    ]
   ])('fails closed when the consumption read %s', async (_label, readConsumed) => {
     await expect(prepare(reads({ readConsumed }))).rejects.toMatchObject({
       name: 'LadderAdapterError',

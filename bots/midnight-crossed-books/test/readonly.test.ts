@@ -1,5 +1,7 @@
 import type { KernelHead } from '@repo/kernel'
 
+import { LEAK_URL, poisoned, recordLogs, SECRET } from '@repo/kit/testing'
+import { HttpRequestError } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 
 import { runReadonly } from '../src/readonly'
@@ -41,5 +43,25 @@ describe('runReadonly', () => {
     })
 
     expect(scan).toHaveBeenCalledOnce()
+  })
+
+  it('logs a failed block read by its code alone', async () => {
+    const stopping = new AbortController()
+    const { lines, logger } = recordLogs()
+
+    await runReadonly({
+      latest: async () => {
+        stopping.abort()
+        throw poisoned(new HttpRequestError({ url: LEAK_URL }))
+      },
+      scan: async () => {},
+      everyMs: 1,
+      signal: stopping.signal,
+      logger
+    })
+
+    expect(lines.find(({ event }) => event === 'tick.error')?.fields.code).toBe('rpc_failed')
+    expect(JSON.stringify(lines)).not.toContain(SECRET)
+    expect(JSON.stringify(lines)).not.toContain('rpc.example')
   })
 })

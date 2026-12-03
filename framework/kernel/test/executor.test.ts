@@ -44,6 +44,63 @@ const signUnder = (signal: AbortSignal) => {
 }
 
 describe('the executor', () => {
+  it.each(['tracked recovery', 'untracked'])(
+    'denies a %s handoff once the kernel stops',
+    async kind => {
+      const h = new Harness().start().liveOffer()
+      h.send({ type: 'Stop' })
+      h.simulate()
+      h.sign()
+      h.flush()
+      const [command] = h.pending('broadcast')
+      const [entry] = Object.values(h.state.entries)
+      if (!command || !entry) throw new TypeError('expected a pending recovery send and held entry')
+      const outstanding = h.state.outstanding[command.request]
+      if (!outstanding || !h.state.plans[outstanding.plan]?.recovery)
+        throw new TypeError('expected a recovery broadcast')
+      delete entry.origin
+      h.send({ type: 'Tick', now: h.now })
+      expect(h.reports().at(-1)?.outcome).toBe('unsafe')
+      if (kind === 'untracked') delete h.state.outstanding[command.request]
+
+      const handedOff: string[] = []
+      const written: KernelEvent[] = []
+      const unused = () => Promise.reject(new TypeError('unexpected effect'))
+      const executor = createExecutor({
+        config: h.config,
+        kernel: createKernel(h.config),
+        store: { read: () => Promise.resolve(null), write: () => Promise.resolve() },
+        effects: {
+          materialize: unused,
+          simulate: unused,
+          signTx: unused,
+          signTyped: unused,
+          release: unused,
+          broadcast: async (raw, guard) => {
+            if (!guard.mayAct()) throw new TypeError('handoff was refused')
+            handedOff.push(raw)
+            return 'accepted'
+          }
+        },
+        effectTimeoutMs: 1_000,
+        onError: () => {}
+      })
+      await executor.execute(command, {
+        signal: new AbortController().signal,
+        emittedAt: h.now,
+        now: () => h.now,
+        write: event => void written.push(event),
+        note: () => {},
+        state: () => h.state,
+        stop: () => {}
+      })
+      expect(handedOff).toEqual([])
+      expect(written).toEqual([
+        { type: 'Broadcasted', request: command.request, hash: command.hash, outcome: 'withheld' }
+      ])
+    }
+  )
+
   it('signs nothing when journaling the signing verdict halts the kernel', async () => {
     const h = new Harness().start()
     h.send({ type: 'Submit', plan: liquidationPlan('liq') })

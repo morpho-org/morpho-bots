@@ -1,10 +1,7 @@
 import { MathLib } from '@morpho-org/morpho-ts'
 
-// Morpho Blue protocol constants shared by the sizing, lens, and execution modules. Pinned here at
-// scaffold time and verified against their onchain derivations in test/constants.test.ts. Values
-// are cited to the canonical morpho-org/morpho-blue source (confirmed on Base). Operational tuning
-// constants (block-poll cadence, stuck-tx thresholds, fee-bump floor) live with the `@repo/kit`
-// runner/queue modules that consume them; swap-venue constants live in `@repo/swaps`.
+// The constants tests check these values against onchain derivations.
+// Chain tuning and swap constants live with the runners, queues, and swap venues.
 
 /** 1e18 fixed-point one ("WAD") — the base scalar for Blue's rate and share math (MathLib.sol). */
 export const WAD = MathLib.WAD

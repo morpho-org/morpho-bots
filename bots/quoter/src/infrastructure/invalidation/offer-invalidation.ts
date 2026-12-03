@@ -13,6 +13,7 @@ import type { MakerOfferGroup } from '../provider/offer-groups.utils'
 import { operatorErrorName } from '../../application/monitoring/operator-error-name.utils'
 import {
   OfferInvalidationFailedError,
+  QuoterStartError,
   BootstrapAdapterError,
   KernelRefusedError,
   KernelStopError,
@@ -74,24 +75,31 @@ const providerOperation = async <Result>(
   }
 }
 
-/** What one withdrawal did: the transaction it included, and why it is not confirmed, if it is not. */
-type Withdrawn = Readonly<{ txHash?: Hex; error?: unknown }>
+/**
+ * What one withdrawal did, by lowercase group: the groups it confirmed cancelled, the transaction
+ * each one's batch included or last sent, and why the rest are not confirmed, if any are not.
+ */
+type Withdrawn = Readonly<{
+  cancelled: ReadonlySet<string>
+  hashes: ReadonlyMap<string, Hex>
+  error?: unknown
+}>
 
 /**
  * The `invalidate` command: cancels every active group the API lists for the maker and every group
  * the kernel ledger holds, or one group whether or not the API has indexed it, by starting the
- * quoter over no market, whose startup cancels them in one transaction through the kernel. A group
- * the ledger does not hold is cancelled as cancel-only. A read-only run renders the same selection
- * and signs nothing. A cancellation is reported only once it settled and the kernel no longer holds
- * the group exposed or live.
+ * quoter over no market, whose startup cancels them through the kernel in batches that each fit the
+ * signing policy. A group the ledger does not hold is cancelled as cancel-only. A read-only run
+ * renders the same selection and signs nothing. A group is reported cancelled, with its batch's
+ * hash, only once that batch settled and the kernel no longer holds any of its groups exposed or live.
  * @param config - Validated runtime config.
  * @param context - `writer`: the signer and an engine start; without a
  * writer the run is read-only. `client`: the process's shared chain read client. `groups` replaces
  * the maker's offer-group read, for tests.
  * @returns `run`, which resolves with an applied or logged report.
  * @throws From `run`: `OfferInvalidationFailedError` when preflight, selection or the cancellation
- * fails, keeping the transaction a failed cancellation included; a maker-wide cancellation that
- * stops unclean fails with `KernelStopError`.
+ * fails, keeping the groups earlier batches cancelled and the transaction a failed batch included;
+ * a maker-wide cancellation that stops unclean fails with `KernelStopError`.
  * @remarks The writer runs a kernel over the signer's ledger, so the bot must be stopped first.
  * Preflight checks chain identity, deployed Midnight bytecode and native reserves, without
  * requiring healthy books, archive data, ratifier state, or allowance.
@@ -105,7 +113,7 @@ export const createOfferInvalidation = (
         adopt?: (entry: Entry) => 'withdraw' | 'keep'
         cancel?: readonly Hex[]
         onStartup?: (withdrawal: StartupWithdrawal) => void
-        onStartupSent?: (hash: Hex) => void
+        onStartupSent?: (hash: Hex, groups: readonly Hex[]) => void
       }) => Promise<QuoterEngine>
     }>
     client: InvalidationClient
@@ -166,21 +174,34 @@ export const createOfferInvalidation = (
 
   /**
    * Starts the quoter over no market, so its startup cancels `groups`: every group the ledger holds
-   * and the rest, or only `groupId`, keeping the ledger's other groups for the next start. The
-   * cancellation counts only once it settled and the kernel holds none of the groups exposed or
-   * live; whatever it included is kept, confirmed or not.
+   * and the rest, or only `groupId`, keeping the ledger's other groups for the next start. A group
+   * counts as cancelled only once its batch settled and the kernel holds none of that batch's groups
+   * exposed or live; each keeps the hash its batch included, or last sent.
    */
   const withdraw = async (
     start: NonNullable<typeof writer>['start'],
-    onSent: (hash: Hex) => void,
-    groups: readonly Hex[],
-    groupId?: Hex
+    onSent: (hash: Hex, groups: readonly Hex[]) => void,
+    { groups, groupId }: { groups: readonly Hex[]; groupId?: Hex }
   ): Promise<Withdrawn> => {
     let startup: StartupWithdrawal | undefined
-    let sent: Hex | undefined
-    const included = (): Withdrawn => {
-      const hash = (startup?.included[0]?.hash as Hex | undefined) ?? sent
-      return hash === undefined ? {} : { txHash: hash }
+    const hashes = new Map<string, Hex>()
+    const settled = (held: readonly string[] = []) => {
+      const live = new Set(held.map(id => id.toLowerCase()))
+      return new Set(
+        (startup?.batches ?? [])
+          .filter(
+            batch =>
+              batch.notice === 'settled' && batch.groups.every(id => !live.has(id.toLowerCase()))
+          )
+          .flatMap(batch => batch.groups.map(id => id.toLowerCase()))
+      )
+    }
+    const withdrawn = (cancelled: ReadonlySet<string>, error?: unknown): Withdrawn => {
+      for (const batch of startup?.batches ?? []) {
+        const hash = batch.included[0]?.hash as Hex | undefined
+        if (hash) for (const id of batch.groups) hashes.set(id.toLowerCase(), hash)
+      }
+      return { cancelled, hashes, ...(error !== undefined && { error }) }
     }
     let engine: QuoterEngine
     try {
@@ -197,42 +218,47 @@ export const createOfferInvalidation = (
         onStartup: withdrawal => {
           startup = withdrawal
         },
-        onStartupSent: hash => {
-          if (sent === undefined) onSent(hash)
-          sent = hash
+        onStartupSent: (hash, sent) => {
+          onSent(
+            hash,
+            sent.filter(id => !hashes.has(id.toLowerCase()))
+          )
+          for (const id of sent) hashes.set(id.toLowerCase(), hash)
         }
       })
     } catch (error) {
-      return { ...included(), error }
+      return withdrawn(settled(), error instanceof QuoterStartError ? error.cause : error)
     }
     const held = engine.held().map(id => id.toLowerCase())
     const remaining = groupId ? held.includes(groupId.toLowerCase()) : held.length > 0
-    const confirmed = startup?.notice === 'settled' && !remaining
+    const confirmed = startup?.settled === true && !remaining
     if (groupId || !confirmed) {
       if (groupId) await engine.abandon()
       else {
         engine.stop()
         await engine.stopped
       }
-      return confirmed ? included() : { ...included(), error: new KernelRefusedError('adopted') }
+      return confirmed
+        ? withdrawn(settled(held))
+        : withdrawn(settled(held), new KernelRefusedError('adopted'))
     }
     engine.stop()
     if ((await engine.stopped).outcome !== 'clean')
-      return { ...included(), error: new KernelStopError() }
-    return included()
+      return withdrawn(new Set(), new KernelStopError())
+    return withdrawn(settled())
   }
 
   /** One group's cancellation: what it included, and why it is not confirmed, if it is not. */
   const withdrawGroup = async (
     start: NonNullable<typeof writer>['start'],
-    onSent: (hash: Hex) => void,
+    onSent: (hash: Hex, groups: readonly Hex[]) => void,
     groupId: Hex
   ): Promise<Withdrawn> => {
     try {
       await readLedgerGroups(config.chainId, maker)
-      return await withdraw(start, onSent, [groupId], groupId)
+      return await withdraw(start, onSent, { groups: [groupId], groupId })
     } catch (error) {
-      return { error }
+      return { cancelled: new Set(), hashes: new Map(), error }
     }
   }
 
@@ -261,7 +287,7 @@ export const createOfferInvalidation = (
           invalidatedGroups,
           failures
         })
-      const announce = (groupIds: readonly Hex[], txHash: Hex) => {
+      const announce = (txHash: Hex, groupIds: readonly Hex[]) => {
         for (const id of groupIds) {
           try {
             const event = {
@@ -288,30 +314,38 @@ export const createOfferInvalidation = (
         ])
       }
 
+      /** The selected groups each with its batch's hash, failing those not confirmed cancelled. */
+      const reported = (
+        selected: readonly Hex[],
+        withdrawn: Withdrawn
+      ): OfferInvalidationSuccessReport => {
+        const withHash = (id: Hex) => {
+          const txHash = withdrawn.hashes.get(id.toLowerCase())
+          return { groupId: id, ...(txHash ? { txHash } : {}) }
+        }
+        const confirmed = (id: Hex) =>
+          withdrawn.cancelled.has(id.toLowerCase()) && withdrawn.hashes.has(id.toLowerCase())
+        const invalidatedGroups = selected.filter(confirmed).map(withHash)
+        const unconfirmed = selected.filter(id => !confirmed(id))
+        if (withdrawn.error === undefined && unconfirmed.length === 0)
+          return { status: 'applied', scope, matchedGroups: selected.length, invalidatedGroups }
+        const errorName = operatorErrorName(withdrawn.error)
+        const failures = unconfirmed.map(id => ({
+          stage: 'invalidation' as const,
+          ...withHash(id),
+          errorName
+        }))
+        throw fail(
+          selected.length,
+          failures.length > 0 ? failures : [{ stage: 'invalidation', errorName }],
+          invalidatedGroups
+        )
+      }
+
       if (groupId) {
         if (!writer)
           return { status: 'logged', scope, matchedGroups: 1, invalidatedGroups: [{ groupId }] }
-        const withdrawn = await withdrawGroup(
-          writer.start,
-          hash => announce([groupId], hash),
-          groupId
-        )
-        const { txHash } = withdrawn
-        if (withdrawn.error !== undefined || txHash === undefined)
-          throw fail(1, [
-            {
-              stage: 'invalidation',
-              groupId,
-              errorName: operatorErrorName(withdrawn.error),
-              ...(txHash ? { txHash } : {})
-            }
-          ])
-        return {
-          status: 'applied',
-          scope,
-          matchedGroups: 1,
-          invalidatedGroups: [{ groupId, txHash }]
-        }
+        return reported([groupId], await withdrawGroup(writer.start, announce, groupId))
       }
 
       let selected: Hex[]
@@ -330,23 +364,9 @@ export const createOfferInvalidation = (
           invalidatedGroups: selected.map(id => ({ groupId: id }))
         }
 
-      let txHash: Hex | undefined
-      if (selected.length > 0) {
-        const withdrawn = await withdraw(writer.start, hash => announce(selected, hash), selected)
-        txHash = withdrawn.txHash
-        if (withdrawn.error !== undefined)
-          throw fail(
-            selected.length,
-            selected.map(id => ({
-              stage: 'invalidation' as const,
-              groupId: id,
-              errorName: operatorErrorName(withdrawn.error),
-              ...(txHash ? { txHash } : {})
-            }))
-          )
-      }
-      const invalidatedGroups = selected.map(id => ({ groupId: id, ...(txHash ? { txHash } : {}) }))
-      return { status: 'applied', scope, matchedGroups: selected.length, invalidatedGroups }
+      if (selected.length === 0)
+        return { status: 'applied', scope, matchedGroups: 0, invalidatedGroups: [] }
+      return reported(selected, await withdraw(writer.start, announce, { groups: selected }))
     }
   }
 }

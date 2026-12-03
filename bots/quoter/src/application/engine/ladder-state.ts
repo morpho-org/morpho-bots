@@ -1,6 +1,6 @@
 import type { Hex } from 'viem'
 
-import type { LadderMarketState, ValidLadderConfig } from '../../domain/ladder'
+import type { LadderMarketState, LadderQuoteSet, ValidLadderConfig } from '../../domain/ladder'
 import type { BootstrapActiveGroup } from '../../infrastructure/bootstrap/bootstrap-groups.utils'
 import type { ExposureSnapshot } from './exposure'
 import type { LadderReading, Read } from './readings'
@@ -14,10 +14,17 @@ import {
   reconstructOwnedLadderPublication
 } from '../../infrastructure/ladder/ladder-active-publication.utils'
 import { ladderBookCrossing } from '../../infrastructure/ladder/ladder-cross-book.utils'
+import {
+  durableLadderGroups,
+  LADDER_COMPONENT
+} from '../../infrastructure/ladder/ladder-group-ownership.utils'
 import { snapshotRateWindow } from '../../infrastructure/ladder/ladder-offer.utils'
 import { bootstrapActiveGroups } from './bootstrap-state'
 import { completeBook, consumedAtBlock } from './complete-book'
+import { deskHoldings, retainedComponent } from './components'
 import { snapshotLadderCapacities } from './exposure'
+import { marketKey } from './readings'
+import { BUYS_COMPONENT, sellsComponent } from './shared-ladder-preparation'
 import { derive, strategyRead, valueOf } from './world'
 
 /**
@@ -55,22 +62,50 @@ const lendGuard = (world: WorldReading, marketId: Hex, accounting: WorldAccounti
   return { lossFactor, ...acceptedLossFactorOf(accounting.acceptedLossFactor, marketId) }
 }
 
-/** The market's live ladder, reconstructed from its publications, and its groups' consumption. */
-const activeState = (world: WorldReading, marketId: Hex) => {
+/** A shared desk's live book in one market: its sells, beside the shared buys. */
+const sharedBook = (buys: LadderQuoteSet | undefined, sells: LadderQuoteSet | undefined) => {
+  const base = sells ?? buys
+  return base && { ...base, lower: sells?.lower ?? [], higher: buys?.higher ?? [] }
+}
+
+/**
+ * The market's live ladder, reconstructed from its publications, what it rests on, and its groups'
+ * consumption.
+ */
+const activeState = (world: WorldReading, marketId: Hex, deskId: string) => {
+  const consumed = valueOf(world.consumed)
   const groups = consumedAtBlock(
     valueOf(strategyRead(world.groups, 'ladder')),
-    valueOf(world.consumed),
+    consumed,
     LadderAdapterError
   )
   const publications = world.ownership.ladderPublications
-  const quote = publications
-    .filter(item => item.marketId === marketId)
-    .toReversed()
-    .map(publication => reconstructOwnedLadderPublication(publication, groups))
-    .find(item => item !== undefined)
+  const newest = (componentId: string) =>
+    publications
+      .filter(publication =>
+        publication.components[componentId]?.quotes.some(quote => quote.marketId === marketId)
+      )
+      .toReversed()
+      .map(publication =>
+        reconstructOwnedLadderPublication(publication, groups, { componentId, marketId })
+      )
+      .find(item => item !== undefined)
+  const quote =
+    newest(LADDER_COMPONENT) ?? sharedBook(newest(BUYS_COMPONENT), newest(sellsComponent(marketId)))
+  const holdings = deskHoldings(world.ownership, deskId)
+  const component = retainedComponent(holdings, world.ownership, {
+    componentId: LADDER_COMPONENT,
+    consumed
+  })
+  const retainedQuote = component?.quotes.find(item => item.marketId === marketId)
+  const retained = retainedQuote && { quote: retainedQuote, intact: component!.intact }
+  const { withdrawing } = holdings
   return {
     ...(quote === undefined ? {} : { quote }),
-    consumption: ownedLadderGroupConsumption(publications, groups, marketId)
+    consumption: ownedLadderGroupConsumption(publications, groups, marketId),
+    ...(retained === undefined ? {} : { retained }),
+    ...(withdrawing ? { withdrawing: true as const } : {}),
+    ...(holdings.running ? { running: true as const } : {})
   }
 }
 
@@ -80,6 +115,7 @@ const marketState = (input: {
   exposure: Read<ExposureSnapshot>
   config: ValidLadderConfig
   accounting: WorldAccounting
+  deskId: string
 }): LadderMarketState => {
   const { world, config, accounting } = input
   const { marketId } = config
@@ -88,12 +124,16 @@ const marketState = (input: {
   const market = positionOf(world, marketId)
   if (!world.book) throw new LadderAdapterError('market-configuration-missing')
   const wholeBook = valueOf(strategyRead(world.book, 'ladder'))
-  const { ladderPublications: publications } = world.ownership
   const now = world.timestamp
+  const desk = deskHoldings(world.ownership, input.deskId)
   const replacedGroupIds = new Set(
-    publications
-      .filter(publication => publication.marketId === marketId)
-      .flatMap(publication => publication.groups.map(group => group.groupId))
+    durableLadderGroups(desk.publications)
+      .filter(
+        group =>
+          desk.running !== undefined ||
+          !desk.held.some(held => held.groupId === group.groupId && held.state === 'withdrawing')
+      )
+      .map(group => group.groupId)
   )
   const bootstrapBuyRateBps = lowestBootstrapBuyRateBps(
     bootstrapActiveGroups({
@@ -121,10 +161,10 @@ const marketState = (input: {
             consumed: valueOf(world.consumed),
             adapterError: LadderAdapterError
           }),
-          publications,
+          publications: desk.publications,
           activeLadderGroupIds: new Set(
             activeOwnedLadderGroupIds(
-              publications,
+              desk.publications,
               consumedAtBlock(groups, valueOf(world.consumed), LadderAdapterError),
               marketId
             )
@@ -167,8 +207,11 @@ export const ladderReading = (input: {
   exposure: Read<ExposureSnapshot>
   config: ValidLadderConfig
   accounting: WorldAccounting
+  /** The desk quoting the market; its own ordinary ladder unless a shared one quotes it. */
+  deskId?: string
 }): LadderReading => {
   const { world, config } = input
+  const deskId = input.deskId ?? marketKey('ladder', config.marketId)
   const guard = derive(() => lendGuard(world, config.marketId, input.accounting))
   const base = {
     strategy: 'ladder' as const,
@@ -180,7 +223,7 @@ export const ladderReading = (input: {
   if (!positionFailed && (!guard.ok || lendHalt(guard.value))) return base
   return {
     ...base,
-    active: derive(() => activeState(world, config.marketId)),
-    market: derive(() => marketState(input))
+    active: derive(() => activeState(world, config.marketId, deskId)),
+    market: derive(() => marketState({ ...input, deskId }))
   }
 }

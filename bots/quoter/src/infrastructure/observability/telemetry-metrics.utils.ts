@@ -132,10 +132,8 @@ export const createTelemetryRecordObserver = () => {
     totalUnits: gauge('quoter_bot.book.total_units', 'Published credit units on one book side.'),
     quoting: gauge('quoter_bot.book.quoting', 'Whether one book side is actively quoting (0/1).')
   }
-  // Rates exist only while a side quotes, and a synchronous gauge keeps exporting its last value
-  // after the book empties — a stale rate beside quoting=0. Each book.observed replaces the
-  // side's registry entry with exactly the rates it carries, so an empty book drops its rate
-  // data points instead of freezing them.
+  // A synchronous gauge retains its last rate after the book empties. Replace each side's
+  // registry entry on every observation so an empty book exports no stale rate.
   const bookRates = new Map<
     string,
     { attributes: Attributes; rates: Record<BookRateField, number | undefined> }
@@ -333,6 +331,7 @@ export const createTelemetryRecordObserver = () => {
       case 'kernel.notice':
       case 'kernel.commitment':
       case 'kernel.advance':
+      case 'book.held':
       case 'kernel.error':
       case 'kernel.alarm':
       case 'kernel.retired-indexed':

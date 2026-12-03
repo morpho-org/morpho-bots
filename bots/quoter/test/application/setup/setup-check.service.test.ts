@@ -84,11 +84,8 @@ const live = () => new AbortController().signal
 
 describe('SetupCheckService', () => {
   test('fails readiness when the archive provider serves a different chain', async () => {
-    // Regression: only the current-state reader's chain was checked. A stale Base
-    // REFERENCE_RPC_URL paired with CHAIN_ID=1 let the variable-rate strategy derive quotes from
-    // Base Blue state and submit them on mainnet whenever the reference market resolved on both.
-    // The current-state reader agrees with the configured chain, so the archive mismatch is the
-    // only thing that can fail this check.
+    // The current-state reader matches the configured chain. Only the archive chain mismatch
+    // must fail readiness, or quotes could use Blue state from the wrong chain.
     const state = {
       ...readyState(),
       getChainId: async () => 1,
@@ -583,7 +580,7 @@ describe('SetupCheckService', () => {
       }
     }
 
-    const report = await new SetupCheckService(state, config, true).check()
+    const report = await new SetupCheckService(state, config, { readOnly: true }).check()
 
     expect(reads).toEqual(['native-balance', 'loan-allowance', 'ratifier'])
     expect(report.ready).toBe(true)

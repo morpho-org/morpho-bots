@@ -65,10 +65,8 @@ export type SetupApiHandle = {
   setMode(mode: SetupApiMode): void
 }
 
-// bun's `Bun.serve` took a Web-standard `(Request) => Response` handler directly. Node's http server
-// speaks IncomingMessage/ServerResponse, so this adapts between the two and leaves `route` untouched.
-// Node's request listener is void-returning, so the async work is wrapped: the promise is consumed
-// here and a handler failure answers 500 rather than surfacing as an unhandled rejection.
+// Adapt the HTTP request to Web `Request`/`Response` without touching `route`. Consume the
+// listener's promise so handler failures answer 500 instead of rejecting unhandled.
 const toNodeListener =
   (handle: (incoming: IncomingMessage, outgoing: ServerResponse) => Promise<void>) =>
   (incoming: IncomingMessage, outgoing: ServerResponse): void => {

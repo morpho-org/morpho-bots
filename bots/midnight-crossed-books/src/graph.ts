@@ -6,12 +6,13 @@ import type { Address } from 'viem'
 
 import { defineBot, logBackoff, logTasks, task, tasks } from '@repo/controller'
 import { lane } from '@repo/engine'
+import { declareLiveLog } from '@repo/kit'
 import { tryCatch } from '@repo/utils'
 
 import type { Resolution, ScanDeps } from './sources'
 
+import { failureCode } from './failure'
 import { createReporter } from './report'
-import { revertReason } from './revert.utils'
 import { scanBooks } from './sources'
 
 /** A preparation only wraps the scanned calldata in its one step, reading nothing. */
@@ -68,12 +69,15 @@ export const declareResolver = defineBot('midnight-crossed-books', (b, o: Resolv
       o.onHead?.(head)
       const read = await tryCatch(scanBooks(head, { ...o.scan, logger }))
       if (!read.error) return read.data
-      logger.warn('tick.error', { reason: revertReason(read.error) })
+      logger.warn('tick.error', { code: failureCode(read.error) })
       return { coverage: 'failed', reason: 'scan' }
     }
   })
   const markets = scan.level
-  const crossed = b.fact('markets.crossed', markets, ({ data }) => ({ data }))
+  const crossed = b.fact('markets.crossed', {
+    over: markets,
+    project: ({ value: { data } }) => ({ data })
+  })
   const resolutions = tasks.each(b, 'resolutions', {
     kernel,
     candidates: markets,
@@ -107,5 +111,13 @@ export const declareResolver = defineBot('midnight-crossed-books', (b, o: Resolv
       logBackoff(logger, value)
     }
   })
-  return { kernel, markets, crossed, resolutions }
+  const live = b.raw(g =>
+    declareLiveLog(g, {
+      on: kernel.nodes.tick,
+      show: [{ node: resolutions.phase, label: 'phase' }, kernel.health],
+      run: o.runId,
+      logger
+    })
+  )
+  return { kernel, markets, crossed, resolutions, live }
 })

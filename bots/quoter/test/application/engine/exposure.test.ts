@@ -4,6 +4,7 @@ import { MAX_OFFER_CAP, TickLib } from '@morpho-org/midnight-sdk'
 import { MathLib } from '@morpho-org/morpho-ts'
 import { describe, expect, test } from 'vitest'
 
+import type { OwnedLadderPublication } from '../../../src/infrastructure/ladder/ladder-group-ownership.utils'
 import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils'
 
 import {
@@ -12,6 +13,7 @@ import {
 } from '../../../src/application/engine/exposure'
 import { MAX_LOSS_FACTOR } from '../../../src/domain/loss-factor'
 import { LadderAdapterError } from '../../../src/errors'
+import { ownedPublication } from '../../infrastructure/ladder/ladder-publication.fixtures'
 import {
   accounting,
   buyGroup,
@@ -299,8 +301,7 @@ describe('exposureSnapshot', () => {
       snapshot({
         ownership: {
           ladderPublications: [
-            {
-              marketId,
+            ownedPublication({
               status: 'reserved',
               quote: {
                 marketId,
@@ -316,7 +317,7 @@ describe('exposureSnapshot', () => {
                 { groupId: groupA, side: 'lower', rungIndexes: [0], ticks: [1n] },
                 { groupId: groupB, side: 'higher', rungIndexes: [0, 1], ticks: [2n, 3n] }
               ]
-            }
+            })
           ]
         }
       }).groups
@@ -329,6 +330,87 @@ describe('exposureSnapshot', () => {
         remainingCashAssets: 11n
       }
     ])
+  })
+})
+
+describe('a buy group whose offers span markets', () => {
+  const quoteIn = (market: Hex) => ({
+    marketId: market,
+    centerRateBps: 500n,
+    groupMode: 'shared-rung' as const,
+    lower: [],
+    higher: [{ index: 0, rateBps: 600n, assets: 10n }]
+  })
+  const shared: OwnedLadderPublication = {
+    intentId: 'ladder:desk#run.0',
+    deskId: 'ladder:desk',
+    status: 'confirmed',
+    components: {
+      buys: {
+        quotes: [quoteIn(marketId), quoteIn(otherMarketId)],
+        funded: [
+          {
+            groupId: groupA,
+            side: 'higher',
+            rungIndexes: [0],
+            cap: 10n,
+            offers: [
+              { marketId, tick: 4_400n },
+              { marketId: otherMarketId, tick: 4_800n }
+            ]
+          }
+        ]
+      }
+    }
+  }
+  const indexedIn = (marketIds: readonly Hex[]) =>
+    buyGroup(groupA, { maxUnits: 10n, marketIds, tick: 4_400n })
+
+  test('reserves every market it records, at face while the index omits one of them', () => {
+    const [group] = snapshot({
+      groups: [indexedIn([marketId])],
+      ownership: { ladderPublications: [shared] }
+    }).groups
+
+    expect(group).toEqual({
+      groupId: groupA,
+      marketIds: [marketId, otherMarketId],
+      state: 'indexed-live',
+      remainingAssets: 10n,
+      remainingCashAssets: 10n
+    })
+  })
+
+  test('prices at its indexed ticks once the index lists it in every market', () => {
+    const [group] = snapshot({
+      groups: [indexedIn([marketId, otherMarketId])],
+      ownership: { ladderPublications: [shared] }
+    }).groups
+
+    expect(group?.remainingCashAssets).toBe(
+      MathLib.mulDiv(10n, TickLib.tickToPrice(4_400n), MathLib.WAD, 'Up')
+    )
+  })
+
+  test('reserves once in the total and in full against each of its markets', () => {
+    const result = snapshot({
+      groups: [indexedIn([marketId])],
+      ownership: { ladderPublications: [shared] }
+    })
+    const capacities = (market: Hex) =>
+      snapshotLadderCapacities(result, {
+        marketId: market,
+        adapterError: LadderAdapterError,
+        excludedGroupIds: new Set(),
+        targetMarketExposureAssets: 1_000n,
+        maximumTotalExposureAssets: 2_000n
+      })
+
+    expect(capacities(marketId)).toMatchObject({ reservedAssets: 10n, marketReservedAssets: 10n })
+    expect(capacities(otherMarketId)).toMatchObject({
+      reservedAssets: 10n,
+      marketReservedAssets: 10n
+    })
   })
 })
 
@@ -464,4 +546,35 @@ describe('borrowing sell capacities', () => {
       })
     }
   )
+})
+
+describe('a durable buy group the index lists without offers', () => {
+  test('stays reserved at face against its recorded market', () => {
+    const [group] = snapshot({
+      groups: [{ ...buyGroup(groupA, { maxUnits: 10n, tick: 4_400n }), offers: [] }],
+      ownership: {
+        ladderPublications: [
+          ownedPublication({
+            status: 'confirmed',
+            quote: {
+              marketId,
+              centerRateBps: 500n,
+              groupMode: 'shared-rung',
+              lower: [],
+              higher: [{ index: 0, rateBps: 600n, assets: 10n }]
+            },
+            groups: [{ groupId: groupA, side: 'higher', rungIndexes: [0], ticks: [4_400n] }]
+          })
+        ]
+      }
+    }).groups
+
+    expect(group).toEqual({
+      groupId: groupA,
+      marketIds: [marketId],
+      state: 'indexed-live',
+      remainingAssets: 10n,
+      remainingCashAssets: 10n
+    })
+  })
 })

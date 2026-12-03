@@ -282,7 +282,11 @@ export class Harness {
     return []
   }
 
-  observe(id: string, consumed = 0n, neutralized = false, block = this.block) {
+  observe(
+    id: string,
+    consumed = 0n,
+    { neutralized = false, block = this.block }: { neutralized?: boolean; block?: number } = {}
+  ) {
     return this.send({
       type: 'CommitmentObserved',
       id,

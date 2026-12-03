@@ -8,8 +8,7 @@ import { base } from 'viem/chains'
 import { AnvilStartupError } from './errors'
 
 const BASE_FORK_BLOCK = 48_900_000n
-// 8546 is this suite's slot in the repo-wide anvil port registry (see the liquidation bots'
-// fork harnesses); vitest runs test files in parallel, so the ports must not overlap.
+// See docs/CONVENTIONS.md#anvil-ports.
 const DEFAULT_ANVIL_PORT = 8546
 const STARTUP_POLL_INTERVAL_MS = 100
 const STARTUP_TIMEOUT_MS = 10_000

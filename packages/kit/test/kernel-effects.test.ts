@@ -131,9 +131,15 @@ describe('kernel transaction signing', () => {
   const signing = (
     maxFeePerGasWei = 1_000n,
     estimatedGas = GAS,
-    maxGasLimit = 1_000n,
-    baseFees: readonly bigint[] = [10n],
-    rewards?: readonly bigint[] | 'fails' | 'stalls'
+    {
+      maxGasLimit = 1_000n,
+      baseFees = [10n],
+      rewards
+    }: {
+      maxGasLimit?: bigint
+      baseFees?: readonly bigint[]
+      rewards?: readonly bigint[] | 'fails' | 'stalls'
+    } = {}
   ) => {
     let baseFeeIndex = 0
     const warnings: string[] = []
@@ -306,7 +312,7 @@ describe('kernel transaction signing', () => {
   })
 
   it('clamps a first step bid under a high base fee to the step cap the recovery bound sets', async () => {
-    const { effects, sign } = signing(1_000n, GAS, 1_000n, [60n])
+    const { effects, sign } = signing(1_000n, GAS, { maxGasLimit: 1_000n, baseFees: [60n] })
     await effects.signTx(payload, bid({ recoveryFee: 50n * NONCE_FILL_MAX_GAS }), guard)
     expect(sign).toHaveBeenCalledWith(
       expect.objectContaining({ maxFeePerGas: 45n, maxPriorityFeePerGas: 12n })
@@ -314,7 +320,7 @@ describe('kernel transaction signing', () => {
   })
 
   it('caps optional headroom at the step cap when the base fee rises', async () => {
-    const { effects, sign } = signing(100n, GAS, 1_000n, [60n])
+    const { effects, sign } = signing(100n, GAS, { maxGasLimit: 1_000n, baseFees: [60n] })
     await effects.signTx(payload, bid(outbid(22n, 2n)), guard)
     expect(sign).toHaveBeenCalledWith(
       expect.objectContaining({ maxFeePerGas: 89n, maxPriorityFeePerGas: 3n })
@@ -342,14 +348,14 @@ describe('kernel transaction signing', () => {
         gasLimit: gasLimitFor(estimatedGas, maxGasLimit)
       })
       expect(expected.gas).toBe(gas)
-      const { effects } = signing(1_000n, estimatedGas, maxGasLimit, [7n])
+      const { effects } = signing(1_000n, estimatedGas, { maxGasLimit, baseFees: [7n] })
       expect(await effects.signTx(payload, bid({ fee }), guard)).toMatchObject({ bid: expected })
     }
   })
 
   describe('the first tip', () => {
     const tipOf = async (rewards?: readonly bigint[] | 'fails') => {
-      const harness = signing(1_000n, GAS, 1_000n, [10n], rewards)
+      const harness = signing(1_000n, GAS, { maxGasLimit: 1_000n, baseFees: [10n], rewards })
       const signed = await harness.effects.signTx(payload, bid(), guard)
       if (typeof signed === 'string') throw new Error(signed)
       return { tip: signed.bid.maxPriorityFeePerGas, ...harness }
@@ -381,7 +387,11 @@ describe('kernel transaction signing', () => {
 
     it('falls back to a quarter of its cap well before a bid deadline when fee history stalls', async () => {
       vi.useFakeTimers()
-      const { effects } = signing(1_000n, GAS, 1_000n, [10n], 'stalls')
+      const { effects } = signing(1_000n, GAS, {
+        maxGasLimit: 1_000n,
+        baseFees: [10n],
+        rewards: 'stalls'
+      })
       const signed = effects.signTx(payload, bid(), guard)
       await vi.advanceTimersByTimeAsync(2_000)
       expect(await signed).toMatchObject({ bid: { maxPriorityFeePerGas: 125n } })
@@ -391,7 +401,11 @@ describe('kernel transaction signing', () => {
     it('shares one read among first bids that wait on it together', async () => {
       let clock = 0
       vi.spyOn(Date, 'now').mockImplementation(() => (clock += blockTimeMs(base.id)))
-      const { effects, historyReads } = signing(1_000n, GAS, 1_000n, [10n], [5n])
+      const { effects, historyReads } = signing(1_000n, GAS, {
+        maxGasLimit: 1_000n,
+        baseFees: [10n],
+        rewards: [5n]
+      })
       await Promise.all([7, 8, 9].map(nonce => effects.signTx(payload, bid({ nonce }), guard)))
       expect(historyReads()).toBe(1)
       vi.restoreAllMocks()
@@ -435,13 +449,13 @@ describe('kernel transaction signing', () => {
       expected: 100_000n
     }
   ])('caps gas padding at $name limit', async ({ to, estimatedGas, maxGasLimit, expected }) => {
-    const { effects, sign } = signing(1_000n, estimatedGas, maxGasLimit)
+    const { effects, sign } = signing(1_000n, estimatedGas, { maxGasLimit })
     await effects.signTx({ ...payload, to }, bid({ fee: 500n * estimatedGas }), guard)
     expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: expected }))
   })
 
   it('keeps an estimate exactly at the signer policy gas limit', async () => {
-    const { effects, sign } = signing(1_000n, GAS, GAS)
+    const { effects, sign } = signing(1_000n, GAS, { maxGasLimit: GAS })
     await effects.signTx(payload, bid(), guard)
     expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: GAS }))
   })

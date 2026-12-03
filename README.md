@@ -46,14 +46,24 @@ repository's `quoter-*` tags by the workflows under [`.github/workflows/`](./.gi
 
 ```sh
 nvm use               # Node 24.22.3 (see .nvmrc)
-curl -fsSL https://bun.com/install | bash -s "bun-v1.4.4"  # pinned by package.json#packageManager
-bun install
+curl -fsSL https://bun.com/install | bash -s "bun-v1.4.5"  # pinned by package.json#packageManager
+bun install --ignore-scripts && node .github/actions/setup/check-install.mjs --prepare
 bun run build       # @repo/contracts ABIs, needed by the liquidation bots' tests
 ```
 
-Dependency lifecycle scripts run only for the packages listed in `trustedDependencies` in
-`package.json`; Bun skips every other one and reports it (`bun pm untrusted`). Install settings
-live in `bunfig.toml`.
+The command above installs without lifecycle scripts, then checks the running Node version against
+the root, workspace, and installed dependencies' engine ranges. It rejects unreviewed dependency install
+scripts and non-registry dependencies outside the workspace, then sets up Git hooks.
+The reviewed `@swc/core` postinstall stays blocked. CI and release builds skip install scripts
+and use the locked platform binary shipped as an optional dependency of `esbuild`.
+Plain `bun install` still trusts only `esbuild` by name and runs the check afterward through
+`prepare`; that fallback does not validate dependencies before Bun runs trusted hooks.
+
+Bun does not recheck cached or already installed package contents. Local installs can reuse both;
+the manifest checks do not close that integrity gap. Docker and npm builds from release tags that
+include this guard start without `node_modules` and use an empty Bun package cache so Bun verifies
+fresh downloads against lockfile hashes. Docker releases also bypass the build-stage cache.
+Fresh downloads add time and registry traffic to each release build.
 
 ## Daily commands
 

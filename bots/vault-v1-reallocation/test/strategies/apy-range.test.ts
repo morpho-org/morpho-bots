@@ -453,10 +453,8 @@ describe('createApyRangeStrategy', () => {
     })
 
     it('arms the min-delta gate off the clamped bound, not the raw one', () => {
-      // At u = 99.89% the APY move to the raw WAD bound is ~11.15 bips, but only ~1.01 bips to the
-      // clamped 99.9% target. A 5-bip threshold must therefore NOT fire: the plan can only realize
-      // the clamped move. The idle market is the sole counterpart precisely because idle legs carry
-      // no verdict, so the gate hinges on this market alone.
+      // The raw bound moves APY ~11.15 bips, but the clamped target moves it ~1.01 bips. Only
+      // the latter counts toward the 5-bip threshold; the idle leg carries no verdict.
       const degenerate = degenerateMarket(wholePercentToWAD(99.89), parseUnits('20000', 6))
       const ranges = { [degenerate.id]: DEGENERATE_RANGE }
       const plan = (minApyDeltaBips: number) =>

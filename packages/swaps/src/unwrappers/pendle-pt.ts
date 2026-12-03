@@ -13,6 +13,7 @@ import {
   PENDLE_MARKETS_STALE_MS
 } from '../constants'
 import { QuoteError } from '../errors'
+import { quoteFailureReason } from '../failure.utils'
 
 /** One usable market from Pendle's list: everything PT detection + conversion needs. */
 type PendleMarket = {
@@ -124,7 +125,7 @@ export function createPendlePtUnwrapper(deps: {
         logger.warn('pendle.markets_stale', {
           chainId,
           fetchedAt: cache.fetchedAt,
-          detail: error instanceof Error ? error.message : String(error)
+          reason: quoteFailureReason(error)
         })
         return cache.markets
       }
@@ -152,10 +153,8 @@ export function createPendlePtUnwrapper(deps: {
       if (!market) return null
 
       const expired = Date.parse(market.expiry) <= now()
-      // `slippage` is a decimal fraction. `enableAggregator=false` keeps the expired-PT redeem a
-      // pure deterministic conversion to the native underlying (deliberate divergence from
-      // upstream's `true`): our own venues sell the underlying, and if it is itself a vault share,
-      // the resolve loop unwraps it at the next depth level.
+      // Slippage is a fraction. Disable Pendle's aggregator for a deterministic native-underlying
+      // redemption: our venues sell it after any further unwraps.
       const json = expired
         ? await client.getJson<ConvertResponse>({
             venue: 'pendle',

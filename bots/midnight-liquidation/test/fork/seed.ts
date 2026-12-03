@@ -1,12 +1,6 @@
-// Mints a real, liquidatable WETH/USDC position inside the anvil fork so the liquidation suite has
-// something to liquidate on the fresh 0xAdedD8ab… deployment (which carries no organic debt). Midnight
-// has no `borrow()`: debt is only created through the `take` offer-book path, where the maker buys
-// units (pays USDC) and the taker sells them (supplies collateral, takes on the debt). So this drives
-// the full path — clone a curator-trusted market, fund both EOAs via cheatcodes, sign the offer with
-// the new 336b924a typehashes, then `supplyCollateral` + `take`. The position is healthy at creation
-// (the `take` seller-health check) with a maturity 1h out; the suite warps past it to make it
-// post-maturity liquidatable. Reuses the operator script's offer cryptography (scripts/seed/offers.ts)
-// verbatim — only the token funding differs (cheatcode wrap/swap here vs. real capital there).
+// Midnight creates debt through `take`, not a borrow call. Seed a healthy position on a
+// curator-trusted market with the operator script's offer cryptography and fork-local funding.
+// The suite warps past maturity before liquidating.
 
 import type { Address, Hex, WalletClient } from 'viem'
 
@@ -100,10 +94,8 @@ const SHAPES = {
     oracle: IDENTITY_ORACLE,
     lltv: LOAN_COLLATERAL_LLTV,
     cursor: LOAN_COLLATERAL_CURSOR,
-    // A DISTINCT offer group per shape. `consumed[maker][group]` accumulates across takes and is
-    // capped at the offer's own `maxUnits` (midnight-contracts.txt:1570), so seeding a second
-    // position from the same maker into group 0 reverts `ConsumedUnits()` — both offers size
-    // `maxUnits` to their own `units`, and the first one has already spent the budget.
+    // Use one offer group per position. Midnight counts consumption per maker and group
+    // (midnight-contracts.txt:1570), so reusing a fully taken group reverts.
     group: 1
   }
 } as const satisfies Record<

@@ -103,7 +103,10 @@ describe('outcomeReport', () => {
       kind: 'cancel',
       payload: {
         cancel: ['a'],
-        report: unavailableReport('bootstrap', marketId, 'QuoterReadingUnavailableError')
+        report: unavailableReport(
+          { workflow: 'bootstrap', marketId },
+          'QuoterReadingUnavailableError'
+        )
       }
     })
     expect(
@@ -146,5 +149,27 @@ describe('outcomeReport', () => {
       { operation: 'cancel', txHash: '0x01' },
       { operation: 'cancel', txHash: '0x02' }
     ])
+  })
+})
+
+describe('a shared desk’s outcome', () => {
+  test('keeps what its members reported beside the act', () => {
+    const settledOutcome = outcome({
+      kind: 'replace',
+      payload: { cancel: [], report: { status: 'applied', action: 'replace' } }
+    })
+    const current = {
+      workflow: 'ladder' as const,
+      marketId,
+      status: 'observed' as const,
+      memberFacts: { [marketId]: { bounds: { minimumRateBps: 0n, maximumRateBps: 1n } } },
+      memberWithdrawnSides: { [marketId]: ['higher' as const] }
+    }
+    expect(
+      outcomeReport(settledOutcome, { workflow: 'ladder', marketId, dry: false }, current)
+    ).toMatchObject({
+      memberFacts: current.memberFacts,
+      memberWithdrawnSides: current.memberWithdrawnSides
+    })
   })
 })

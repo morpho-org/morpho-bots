@@ -112,52 +112,65 @@ bootstrap:
     maximumRateBps: 800
     autoRefill: true
 
-# C = reference + quotePremiumBps + resolved maturityPremium. Rung k (zero-based) is
-# C-spread/2-k*step on the lower side and C+spread/2+k*step on the higher side.
-# Runtime omits rungs outside the hard bounds instead of failing. Only closest rungs
+# C = reference + quotePremiumBps + collateral spread + resolved maturityPremium. Rung k
+# (zero-based) is C-spread/2-k*step on the lower side and C+spread/2+k*step on the higher
+# side. Runtime omits rungs outside the hard bounds instead of failing. Only closest rungs
 # that each satisfy minimumOfferAssets are funded. Weight k is 10000+k*sizeSkewBps;
 # the outermost funded rung receives division remainder.
+#
+# Fields here are shared by every market under `markets`; an entry may replace any of them.
+# A list of complete per-market entries is also accepted.
 ladder:
-  - marketId: '0x5555555555555555555555555555555555555555555555555555555555555555'
-    targetRate:
-      strategy: 'variable_rate_avg'
-    quotePremiumBps: '0'
-    # Optional term structure: the center gains
-    # min(floor(premiumPerYearBps * secondsToMaturity / 31536000), maximumPremiumBps).
-    # Omit maximumPremiumBps for an uncapped linear premium; omit the whole block to
-    # keep the static center only.
-    maturityPremium:
-      shape: 'linear'
-      premiumPerYearBps: '120'
-      maximumPremiumBps: '300'
-    spreadBps: '200'
-    stepBps: '100'
-    rungCount: '3'
-    sizeSkewBps: '0'
-    lowerRateBudgetAssets: '10000000000'
-    higherRateBudgetAssets: '10000000000'
-    targetMarketExposureAssets: '20000000000'
-    maximumTotalExposureAssets: '30000000000'
-    minimumOfferAssets: '101000000'
-    groupMode: 'shared-rung'
-    loopIntervalSeconds: '60'
-    bookCrossedCooldownSeconds: '180'
-    movementToleranceBps: '10'
-    minimumRateBps: '200'
-    maximumRateBps: '800'
-    # Optional lend-rate skew: every higher-side (buy) rung gains
-    # min(floor(stepBps * max(0, credit - neutralCredit) / unitsPerStep), maxSkewBps).
-    # Sells never move. Set unitsPerStep to one rung's face, about its assets times
-    # (1 + rate * years to maturity); omit the block to keep
-    # today's quotes exactly.
-    # inventorySkew:
-    #   unitsPerStep: '3333333333'
-    #   neutralCredit: '0'
-    #   maxSkewBps: '300'
-    # Optional, loan-as-collateral markets only: sells may borrow past credit up to
-    # this face debt, backed by loan-asset collateral supplied by hand. Borrowing sells
-    # expire, and sells turn reduce-only, stopBorrowingBeforeMaturitySeconds before
-    # maturity; '0' borrows until maturity.
-    # debt:
-    #   maximumDebtUnits: '5000000000'
-    #   stopBorrowingBeforeMaturitySeconds: '86400'
+  targetRate:
+    strategy: 'variable_rate_avg'
+  quotePremiumBps: '0'
+  # Optional term structure: the center gains
+  # min(floor(premiumPerYearBps * secondsToMaturity / 31536000), maximumPremiumBps).
+  # Omit maximumPremiumBps for an uncapped linear premium; omit the whole block to
+  # keep the static center only.
+  maturityPremium:
+    shape: 'linear'
+    premiumPerYearBps: '120'
+    maximumPremiumBps: '300'
+  # Optional: spread per collateral token, read from each market at startup. A market
+  # takes the highest spread among its collaterals (its own loan token excepted); a
+  # collateral not listed takes `default`, and with no default the config is refused.
+  # collateralSpreadBps:
+  #   default: '30'
+  #   '0x4200000000000000000000000000000000000006': '0'
+  spreadBps: '200'
+  stepBps: '100'
+  rungCount: '3'
+  sizeSkewBps: '0'
+  lowerRateBudgetAssets: '10000000000'
+  higherRateBudgetAssets: '10000000000'
+  targetMarketExposureAssets: '20000000000'
+  maximumTotalExposureAssets: '30000000000'
+  minimumOfferAssets: '101000000'
+  groupMode: 'shared-rung'
+  loopIntervalSeconds: '60'
+  bookCrossedCooldownSeconds: '180'
+  movementToleranceBps: '10'
+  minimumRateBps: '200'
+  maximumRateBps: '800'
+  markets:
+    - marketId: '0x5555555555555555555555555555555555555555555555555555555555555555'
+      # Optional: this market's whole center rate, replacing targetRate, quotePremiumBps,
+      # maturityPremium and collateralSpreadBps.
+      # centerRateBps: '500'
+      # Optional lend-rate skew: every higher-side (buy) rung gains
+      # min(floor(stepBps * max(0, credit - neutralCredit) / unitsPerStep), maxSkewBps).
+      # Sells never move. Set unitsPerStep to one rung's face, about its assets times
+      # (1 + rate * years to maturity); omit the block to keep
+      # today's quotes exactly.
+      # inventorySkew:
+      #   unitsPerStep: '3333333333'
+      #   neutralCredit: '0'
+      #   maxSkewBps: '300'
+      # Optional, loan-as-collateral markets only: sells may borrow past credit up to
+      # this face debt, backed by loan-asset collateral supplied by hand. Borrowing sells
+      # expire, and sells turn reduce-only, stopBorrowingBeforeMaturitySeconds before
+      # maturity; '0' borrows until maturity.
+      # debt:
+      #   maximumDebtUnits: '5000000000'
+      #   stopBorrowingBeforeMaturitySeconds: '86400'

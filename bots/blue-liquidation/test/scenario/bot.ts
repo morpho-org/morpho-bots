@@ -1,7 +1,6 @@
 import type { BackoffPolicy } from '@repo/controller'
 import type { Budget, RunnerOptions } from '@repo/engine'
 import type { TxPayload } from '@repo/kernel'
-import type { Logger } from '@repo/kit'
 import type { SwapPlan } from '@repo/swaps'
 import type { Address, Hex } from 'viem'
 
@@ -9,6 +8,7 @@ import { Executor, MorphoAbi } from '@repo/contracts'
 import { createReplayer } from '@repo/engine/replay'
 import { FakeChain, MemoryStore } from '@repo/kernel/testing'
 import { createJournalFileSink, readJournalFile } from '@repo/kit'
+import { recordLogs, scenarioHost } from '@repo/kit/testing'
 import { lensKey } from '@repo/utils'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -32,7 +32,6 @@ const MORPHO = getAddress('0x2222222222222222222222222222222222222222')
 const ACCOUNT = getAddress('0x4444444444444444444444444444444444444444')
 const LOAN = getAddress('0x6666666666666666666666666666666666666666')
 const COLLATERAL = getAddress('0x7777777777777777777777777777777777777777')
-const BLOCK_MS = 40
 const JOURNAL_CAPACITY_BYTES = 10_000_000
 const JOURNAL_RUN_CAP_BYTES = 2 ** 40
 
@@ -81,21 +80,6 @@ const borrowerOf = (payload: TxPayload, executor: Address): Address | undefined 
   return (liquidate.args as readonly unknown[])[1] as Address
 }
 
-type Line = Readonly<{ event: string; fields: Record<string, unknown> }>
-
-/** Records every line, and throws on the event `failsOn` names, as a broken log transport would. */
-const recordingLogger = (
-  lines: Line[],
-  failure: () => Readonly<{ on: string | undefined; error: Error | undefined }>
-): Logger => {
-  const log = (event: string, fields: Record<string, unknown> = {}) => {
-    const { on, error } = failure()
-    if (event === on) throw error ?? new Error(`the logger failed on ${event}`)
-    lines.push({ event, fields })
-  }
-  return { debug: log, info: log, warn: log, error: log }
-}
-
 /** A Base liquidator's settings, as a live run would record them, for the fake chain's accounts. */
 export const testSettings = (): LiquidatorSettings => ({
   runId: 'run',
@@ -117,14 +101,6 @@ export const testSettings = (): LiquidatorSettings => ({
   maxReservations: 4,
   backoff: { baseBlocks: 1, maxBlocks: 4 }
 })
-
-export const until = async (done: () => boolean, what: string, ms = 20_000) => {
-  const deadline = Date.now() + ms
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(5)
-  }
-}
 
 /** Journals through the real file sink, under the run id and settings a live run would record. */
 const fileJournal = async (settings: LiquidatorSettings) => {
@@ -206,7 +182,6 @@ export const startBot = async (
     kernel: { ...base.kernel, enrollment: parameters.enrollment ?? base.kernel.enrollment }
   }
   const file = parameters.journal ? undefined : await fileJournal(settings)
-  const lines: Line[] = []
   const world: {
     discoverFails: boolean
     quoteFails: boolean
@@ -232,6 +207,7 @@ export const startBot = async (
     quotes: 0,
     readDelayMs: 0
   }
+  const { lines, logger } = recordLogs(() => ({ on: world.logFailsOn, error: world.logError }))
   const liquidated = new Map<Address, number>()
   const minedInBlock = new Map<number, number>()
   chain.onMined = (payload, block) => {
@@ -249,13 +225,8 @@ export const startBot = async (
   const bot = await startLiquidator(settings, {
     journal: parameters.journal ?? file!.journal,
     kernel: {
-      store,
-      chain,
-      effects: chain.effects,
-      pollMs: 5,
-      effectTimeoutMs: 1_000,
-      reorgDepth: parameters.reorgDepth ?? 16,
-      onError: () => {}
+      ...scenarioHost(chain, store),
+      ...(parameters.reorgDepth !== undefined && { reorgDepth: parameters.reorgDepth })
     },
     world: {
       discover: async () => {
@@ -297,15 +268,11 @@ export const startBot = async (
       return { status: 'ok' }
     },
     stats: createTickStats(),
-    logger: recordingLogger(lines, () => ({ on: world.logFailsOn, error: world.logError })),
+    logger,
     ...(parameters.now && { now: parameters.now })
   })
   const state = () => bot.runner.read(bot.nodes.kernel.nodes.state)!
-  let miner: ReturnType<typeof setInterval> | undefined
-  const mining = (on: boolean) => {
-    clearInterval(miner)
-    miner = on ? setInterval(() => chain.mine(), BLOCK_MS) : undefined
-  }
+  const mining = (on: boolean) => chain.mining(on)
   return {
     ...bot,
     chain,

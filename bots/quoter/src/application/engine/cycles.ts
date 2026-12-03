@@ -10,11 +10,12 @@ import {
   MARKET_FAILURE_BUDGET_CYCLES
 } from '../../domain/market-failure-budget'
 import { decidePositionBootstrapTransition } from '../../domain/position-bootstrap'
+import { BOOK_BUSY } from './market-report'
 
 /** What the failure budget reads of one market's report. */
 export type CycleReport = Readonly<
   Pick<MarketReport, 'workflow' | 'marketId' | 'status'> &
-    Pick<MarketReport, 'stage' | 'action' | 'redeemedUnits'>
+    Pick<MarketReport, 'stage' | 'action' | 'reason' | 'redeemedUnits'>
 >
 
 /**
@@ -74,9 +75,13 @@ export const EMPTY_BUDGET: FailureBudget = {
 const redemption = (report: CycleReport) =>
   report.redeemedUnits !== undefined || report.stage === 'redeem'
 
+/** Whether a report is a settled {@link BOOK_BUSY} withdrawal's, which the budget never reads. */
+const bookBusy = (report: CycleReport) => report.reason === BOOK_BUSY && report.status !== 'failed'
+
 /**
  * Counts one cycle into each workflow's budget: five consecutive charged poll intervals of one
- * market, each charged at most once per poll tick, redemptions aside.
+ * market, each charged at most once per poll tick, redemptions and settled book-busy withdrawals
+ * aside.
  * @param budget - The budget before this cycle.
  * @param cycle - The completed poll to count.
  * @returns The next budget; an exhausted workflow stays exhausted.
@@ -84,7 +89,7 @@ const redemption = (report: CycleReport) =>
 export const foldBudget = (budget: FailureBudget, cycle: Cycle): FailureBudget => {
   const next = (workflow: Workflow): WorkflowBudget => {
     const polled = cycle.counted.filter(
-      report => report.workflow === workflow && !redemption(report)
+      report => report.workflow === workflow && !redemption(report) && !bookBusy(report)
     )
     const unresolved = new Set(budget[workflow].unresolved)
     for (const report of polled) {

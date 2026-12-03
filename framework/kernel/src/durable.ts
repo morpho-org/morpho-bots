@@ -1,3 +1,5 @@
+import { required } from '@repo/engine'
+
 import type {
   DurableEntry,
   DurableLedger,
@@ -28,7 +30,7 @@ export const toDurable = (state: KernelState, config: KernelConfig): DurableLedg
       validator: entry.validator,
       creators: entry.creators,
       deadCreators: entry.deadCreators,
-      origin: entry.origin!,
+      origin: required(entry.origin, 'entry.origin'),
       consumedFinal: entry.consumedFinal,
       compensate: entry.compensate,
       affirmedBy: entry.affirmedAt - (entry.affirmedAt % quarter),

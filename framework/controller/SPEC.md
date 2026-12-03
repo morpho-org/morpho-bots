@@ -149,7 +149,7 @@ the effect its stage continues.
 `isBusy(view, key)` reads `busy`, and is false with no view ("holds a key busy on every entry that
 carries risk, revoking and adopted ones included" reads it through `isBusy`; no view is untested).
 
-`declareHealth(g, id, state, { chainId })` is a map over the kernel's state for operators;
+`declareHealth(g, id, { state, chain: { chainId } })` is a map over the kernel's state for operators;
 `defineBot` declares it as `kernel.health`, apart from the view so no task family is woken by it.
 It holds `chainId`, the lifecycle's kind, a stop's `outcome`, `acceptingNewWork`,
 `numReservations` and `pendingAtCeiling` as the view counts them, `unresolvedNonces`,
@@ -453,7 +453,7 @@ block, a count or a code: nothing of a ready act's steps, a preparation's input 
 reaches it, so a reader may log it whole ("holds each key in the phase its own rules hold it in,
 then acts as it said" pins each key's fields).
 
-`declarePhase(g, reads, project, fields)` declares this pair for any caller, not only a task family:
+`declarePhase(g, reads, { project, fields })` declares this pair for any caller, not only a task family:
 `projection`, a map of `project` over `reads`, and `phase`, the fold above, compared on `fields`,
 both in `g`'s scope, so a caller in scope `s` gets `${s}.projection` and `${s}.phase`. The phase is
 `UNREAD` until the projection first evaluates. A bot with no task family, such as the quoter, passes
@@ -523,8 +523,8 @@ be written raw instead (review).
   and its write's coverage, so a bot carries no read timing of its own ("logs each landed read with
   its source, block, duration and coverage"); a skipped head logs nothing ("skips a queued head the kernel replaced at the same height", "reads only the newest of a burst of heads, past its queue bound"). A throw from `read` fails
   the graph, as any effect's does.
-- `b.fact(id, over, project, options)` is `keyedMap` registered with the kernel's domain;
-  `b.derive` is `keyedMap` alone (untested).
+- `b.fact(id, { over, project, options })` is `keyedMap` registered with the kernel's domain;
+  `b.derive(id, { over, project, options })` is `keyedMap` alone (untested).
 - `b.sink(id, { on, samples, finishOnStop, handle })` is the effect `id` requested by every write of
   each node in `on`; an async handler's rejection fails the graph ("fails the graph when its async
   handler rejects").

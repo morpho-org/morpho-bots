@@ -498,9 +498,10 @@ asserted", "accepts an asserted empty level, which makes every key absent", "giv
 complete write omits its expiry, and every key a carried write reads as gone", "keeps the absence a
 failed or carried read did not replace, and clears an expiry the next complete write lacks".
 
-`keyedMap(g, id, over, project, { with?, expiry? })` is a map over a keyed node:
+`keyedMap(g, id, { over, project, options: { with, expiry } })` is a map over a keyed node.
+The `options` and both its fields are optional:
 
-- It projects each present key with `project(value, key, inputs, { basis, expiry })`, handing the
+- It projects each present key with `project({ value, key, inputs, read: { basis, expiry } })`, handing the
   projection the basis and expiry the key was read under, typed as the source wrote them ("hands
   each projection the basis and expiry its key was read under, typed as written"). A projection of
   `undefined` makes the key absent under that read, keeping its expiry ("keeps the expiry of the
@@ -522,7 +523,7 @@ failed or carried read did not replace, and clears an expiry the next complete w
   latest input, and leaves a sampled change unread until another trigger", "evaluates once a
   sampled input first becomes present, so it never waits on a sample forever", "blocks the next
   evaluation after a sampled input fails, not the output already written").
-- `expiry(value, key, inputs)` returns a deadline for a present projected key, which only ever
+- `expiry({ value, key, inputs })` returns a deadline for a present projected key, which only ever
   shortens the one it was read under; a result that is not `undefined` or a non-negative safe
   integer fails the step and so the graph ("an expiry option" cases: "shortens its input expiry",
   "never extends its input expiry", "sets an expiry its input lacks", "keeps its input expiry when

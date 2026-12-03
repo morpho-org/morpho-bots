@@ -380,7 +380,11 @@ const references =
 
 type Tally = { count: number; bytes: number; ms: number }
 const tally = (): Tally => ({ count: 0, bytes: 0, ms: 0 })
-const add = (map: Map<string, Tally>, key: string, bytes: number, ms: number) => {
+const add = (
+  map: Map<string, Tally>,
+  key: string,
+  { bytes, ms }: { bytes: number; ms: number }
+) => {
   const found = map.get(key) ?? tally()
   map.set(key, { count: found.count + 1, bytes: found.bytes + bytes, ms: found.ms + ms })
 }
@@ -417,7 +421,7 @@ const createStepMeter = () => {
       if (stepBytes > peaks.step.bytes) peaks.step = { bytes: stepBytes, at: Date.now() }
       stepBytes = 0
     },
-    write: (node, bytes, ms, value) => {
+    write: ({ node, bytes, ms, value }) => {
       stepBytes += bytes
       if (node === 'kernel.heads') headWrites += 1
       if (node === 'kernel.state' && value !== undefined) {
@@ -438,7 +442,7 @@ const createStepMeter = () => {
         for (const activity of value as readonly KernelActivity[])
           if (activity.type === 'entry' && activity.to === 'retired')
             retired.push({ id: activity.id, at: Date.now() })
-      add(nodes, node, bytes, ms)
+      add(nodes, node, { bytes, ms })
     },
     operator: (id, ms, inputs) => {
       operatorCalls += 1
@@ -446,7 +450,7 @@ const createStepMeter = () => {
       operators.set(id, { count: found.count + inputs, bytes: 0, ms: found.ms + ms })
     },
     roundTrip: (_node, bytes, ms) => void (roundTrips = grow(roundTrips, bytes, ms)),
-    journal: (stage, bytes, ms) => {
+    journal: ({ stage, bytes, ms }) => {
       if (stage === 'queued') queued = grow(queued, bytes, ms)
       else appended = grow(appended, bytes, ms)
     },
@@ -458,10 +462,10 @@ const createStepMeter = () => {
       inner
         ? {
             step: ms => (meter.step(ms), inner.step(ms)),
-            write: (...args) => (meter.write(...args), inner.write(...args)),
+            write: cost => (meter.write(cost), inner.write(cost)),
             operator: (...args) => (meter.operator(...args), inner.operator(...args)),
             roundTrip: (...args) => (meter.roundTrip(...args), inner.roundTrip(...args)),
-            journal: (...args) => (meter.journal(...args), inner.journal(...args)),
+            journal: cost => (meter.journal(cost), inner.journal(cost)),
             journalSink: cost => (meter.journalSink(cost), inner.journalSink(cost)),
             finish: () => inner.finish()
           }

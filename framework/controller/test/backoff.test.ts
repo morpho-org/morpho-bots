@@ -119,7 +119,7 @@ describe('per-key backoff', () => {
     expect(isBackedOff(runner.read(state), 'a', 'writeoff')).toBe(false)
     expect(isBackedOff(runner.read(state), 'a', 'liquidate')).toBe(true)
     expect(isBackedOff(runner.read(state), 'a')).toBe(true)
-    settle(intentIdOf('a', 'run', 0, 'writeoff'))
+    settle(intentIdOf('a', 'run', { n: 0, task: 'writeoff' }))
     expect(Object.keys(runner.read(state)!.keys.a!)).toStrictEqual(['liquidate'])
     await runner.abandon()
   })
@@ -127,13 +127,17 @@ describe('per-key backoff', () => {
   it('backs off only the task whose act the kernel ended unsettled', async () => {
     const { runner, state, head, notice, refused } = backoff({ baseBlocks: 2, maxBlocks: 64 })
     head(10)
-    notice(intentIdOf('a', 'run', 0, 'writeoff'), 'failed')
-    refused(intentIdOf('b', 'run', 1, 'liquidate'), 'conflict', 'conflicts with b#run.0.liquidate')
+    notice(intentIdOf('a', 'run', { n: 0, task: 'writeoff' }), 'failed')
+    refused(
+      intentIdOf('b', 'run', { n: 1, task: 'liquidate' }),
+      'conflict',
+      'conflicts with b#run.0.liquidate'
+    )
     expect(isBackedOff(runner.read(state), 'a', 'writeoff')).toBe(true)
     expect(isBackedOff(runner.read(state), 'a', 'liquidate')).toBe(false)
     expect(isBackedOff(runner.read(state), 'b', 'liquidate')).toBe(true)
     expect(isBackedOff(runner.read(state), 'b', 'writeoff')).toBe(false)
-    notice(intentIdOf('c', 'run', 2), 'failed')
+    notice(intentIdOf('c', 'run', { n: 2 }), 'failed')
     expect(isBackedOff(runner.read(state), 'c', 'liquidate')).toBe(true)
     await runner.abandon()
   })
@@ -141,19 +145,23 @@ describe('per-key backoff', () => {
   it('waits out no backoff for an act refused on stale evidence', async () => {
     const { runner, state, head, refused } = backoff({ baseBlocks: 2, maxBlocks: 64 })
     head(10)
-    refused(intentIdOf('a', 'run', 0, 't'), 'evidence_expired', 'evidence expired')
+    refused(intentIdOf('a', 'run', { n: 0, task: 't' }), 'evidence_expired', 'evidence expired')
     refused(
-      intentIdOf('a', 'run', 3, 't'),
+      intentIdOf('a', 'run', { n: 3, task: 't' }),
       'decision_predates_own_effect',
       'decision predates our own final effect on a'
     )
     refused(
-      intentIdOf('a', 'run', 1, 't'),
+      intentIdOf('a', 'run', { n: 1, task: 't' }),
       'evidence_predates_own_effect',
       'evidence f/a predates our own effect on a'
     )
     expect(runner.read(state)!.keys).toStrictEqual({})
-    refused(intentIdOf('a', 'run', 2, 't'), 'unauthorized', 'policy now refuses: evidence expired')
+    refused(
+      intentIdOf('a', 'run', { n: 2, task: 't' }),
+      'unauthorized',
+      'policy now refuses: evidence expired'
+    )
     expect(isBackedOff(runner.read(state), 'a', 't')).toBe(true)
     await runner.abandon()
   })
@@ -161,21 +169,25 @@ describe('per-key backoff', () => {
   it("backs off an earlier run's act that failed, but not one it abandoned or a restart withdrew", async () => {
     const { runner, state, head, notice } = backoff({ baseBlocks: 2, maxBlocks: 64 })
     head(10)
-    notice(intentIdOf('a', 'earlier', 0, 't'), 'abandoned', 'intent expired')
+    notice(intentIdOf('a', 'earlier', { n: 0, task: 't' }), 'abandoned', 'intent expired')
     expect(isBackedOff(runner.read(state), 'a', 't')).toBe(false)
     notice(
-      intentIdOf('b', 'earlier', 0, 't'),
+      intentIdOf('b', 'earlier', { n: 0, task: 't' }),
       'compensating',
       'restart withdraws e: policy now refuses: x'
     )
-    notice(intentIdOf('c', 'earlier', 0, 't'), 'failed', 'compensation could not complete')
+    notice(
+      intentIdOf('c', 'earlier', { n: 0, task: 't' }),
+      'failed',
+      'compensation could not complete'
+    )
     expect(isBackedOff(runner.read(state), 'b', 't')).toBe(false)
     expect(isBackedOff(runner.read(state), 'c', 't')).toBe(true)
-    notice(intentIdOf('d', 'run', 0, 't'), 'abandoned', 'intent expired')
-    notice(intentIdOf('e', 'run', 1, 't'), 'compensating', 'intent expired')
+    notice(intentIdOf('d', 'run', { n: 0, task: 't' }), 'abandoned', 'intent expired')
+    notice(intentIdOf('e', 'run', { n: 1, task: 't' }), 'compensating', 'intent expired')
     expect(isBackedOff(runner.read(state), 'd', 't')).toBe(true)
     expect(isBackedOff(runner.read(state), 'e', 't')).toBe(false)
-    notice(intentIdOf('e', 'run', 1, 't'), 'compensated', 'intent expired')
+    notice(intentIdOf('e', 'run', { n: 1, task: 't' }), 'compensated', 'intent expired')
     expect(isBackedOff(runner.read(state), 'e', 't')).toBe(true)
     await runner.abandon()
   })
@@ -186,7 +198,7 @@ describe('per-key backoff', () => {
     const end = (key: string, notice: Partial<KernelActivity>) =>
       report({
         type: 'notice',
-        intentId: intentIdOf(key, 'run', 0, 't'),
+        intentId: intentIdOf(key, 'run', { n: 0, task: 't' }),
         ...notice
       } as KernelActivity)
     end('a', { notice: 'compensating', reason: 'evidence expired' })
@@ -207,7 +219,8 @@ describe('per-key backoff', () => {
 })
 
 describe('an act exempt from backoff', () => {
-  const act = (key: string, seq: number, task = 'liquidate') => intentIdOf(key, 'run', seq, task)
+  const act = (key: string, seq: number, task = 'liquidate') =>
+    intentIdOf(key, 'run', { n: seq, task })
 
   it('holds an act submitted exempt from its end code only until the next head, counting no failure', async () => {
     const { runner, state, head, fail, submit, reverted } = backoff({

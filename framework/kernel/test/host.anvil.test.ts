@@ -1,10 +1,11 @@
-import type { ChildProcess } from 'node:child_process'
 import type { Hex, PrivateKeyAccount } from 'viem'
 
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   createTestClient,
@@ -35,13 +36,12 @@ import { encodeCall } from './codec'
 import { unauthored } from './fixtures'
 import { noCommitmentsValidator } from './validators'
 
-// 8552 is this suite's slot in the repo-wide anvil port registry (bots/blue-liquidation/test/fork/harness.ts).
-const PORT = 8552
-const RPC = `http://127.0.0.1:${PORT}`
+const ANVIL_STARTUP_TIMEOUT_MS = 5_000
 const EXECUTOR = '0x00000000000000000000000000000000000e7ec0'
 const GAS = 100_000n
 const FEE = GAS * 10_000_000_000n
 const PRIORITY = 1_000_000_000n
+const STUCK_BLOCKS = 2
 
 /** Anvil's published development keys; each test runs as its own account on the shared chain. */
 const KEYS: readonly Hex[] = [
@@ -53,9 +53,53 @@ const KEYS: readonly Hex[] = [
 
 const hasAnvil = spawnSync('anvil', ['--version']).status === 0
 
-const client = createTestClient({ chain: foundry, mode: 'anvil', transport: http(RPC) }).extend(
-  publicActions
-)
+class AnvilStartupError extends Error {
+  override name = 'AnvilStartupError'
+}
+
+const createAnvilClient = (address: string) =>
+  createTestClient({
+    chain: foundry,
+    mode: 'anvil',
+    transport: http(`http://${address}`)
+  }).extend(publicActions)
+
+const startAnvil = async () => {
+  const anvil = spawn('anvil', ['--host', '127.0.0.1', '--port', '0', '--slots-in-an-epoch', '1'], {
+    stdio: ['ignore', 'pipe', 'inherit']
+  })
+  const closed = new Promise<void>(resolve => {
+    anvil.once('close', () => resolve())
+  })
+  const stop = async () => {
+    anvil.kill('SIGKILL')
+    await closed
+  }
+
+  try {
+    await once(anvil, 'spawn')
+    const deadline = AbortSignal.timeout(ANVIL_STARTUP_TIMEOUT_MS)
+    const lines = createInterface({ input: anvil.stdout, signal: deadline })
+    for await (const line of lines) {
+      const address = /^Listening on (127\.0\.0\.1:[1-9]\d*)$/.exec(line)?.[1]
+      if (!address) continue
+
+      lines.close()
+      anvil.stdout.resume()
+      return { client: createAnvilClient(address), stop }
+    }
+    if (!deadline.aborted) await Promise.race([closed, once(deadline, 'abort')])
+    if (deadline.aborted) throw new AnvilStartupError('Timed out waiting for the Anvil listener')
+    throw new AnvilStartupError(
+      `Anvil exited with ${anvil.signalCode ?? `code ${anvil.exitCode}`} before announcing its listener`
+    )
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}
+
+let client: ReturnType<typeof createAnvilClient>
 
 const toBlock = (b: {
   number: bigint | null
@@ -174,7 +218,7 @@ const configFor = (account: PrivateKeyAccount): KernelConfig => ({
   maxSimLagBlocks: 2,
   maxEvidenceAgeBlocks: 64,
   retiredRetentionBlocks: 64,
-  stuckBlocks: 2,
+  stuckBlocks: STUCK_BLOCKS,
   latchBoundBlocks: 3,
   recoveryBoundMs: 60_000,
   revokeAfterStaleMs: 3_600_000,
@@ -187,7 +231,7 @@ const liquidation = (basisBlock: number): PlanInput => ({
   steps: [
     {
       kind: 'tx',
-      payload: encodeCall(EXECUTOR, 'exec', { tag: 'K1' })
+      payload: encodeCall(EXECUTOR, 'exec', { args: { tag: 'K1' } })
     }
   ],
   notAfter: Date.now() + 600_000,
@@ -210,35 +254,29 @@ describe.skipIf(!hasAnvil)(
   'the kernel hosted on the engine against a local chain, killed at each crash boundary',
   { timeout: 30_000 },
   () => {
-    let anvil: ChildProcess | undefined
+    let stopAnvil: (() => Promise<void>) | undefined
     let directory: string
 
     beforeAll(async () => {
-      anvil = spawn('anvil', ['--port', String(PORT), '--slots-in-an-epoch', '1'], {
-        stdio: 'ignore'
-      })
-      await until(
-        () =>
-          client.getChainId().then(
-            () => true,
-            () => false
-          ),
-        'anvil'
-      )
+      const anvil = await startAnvil()
+      client = anvil.client
+      stopAnvil = anvil.stop
       directory = await mkdtemp(join(tmpdir(), 'kernel-host-'))
     })
 
     afterAll(async () => {
-      anvil?.kill('SIGKILL')
-      await rm(directory, { recursive: true, force: true })
+      await stopAnvil?.()
+      if (directory) await rm(directory, { recursive: true, force: true })
     })
 
     /** The kernel on its own runner, seen through the surface its traces drive. */
     const run = async (
       account: PrivateKeyAccount,
       store: LedgerStore,
-      enrollment: 'enrolled' | 'enrolling',
-      effects: KernelEffects = effectsFor(account)
+      {
+        enrollment,
+        effects = effectsFor(account)
+      }: { enrollment: 'enrolled' | 'enrolling'; effects?: KernelEffects }
     ) => {
       const { runner, nodes, stopped } = await startKernel({
         config: configFor(account),
@@ -287,8 +325,7 @@ describe.skipIf(!hasAnvil)(
           () => reached(),
           die => deaths.push(die)
         ),
-        'enrolling',
-        interrupt(effectsFor(account), () => reached())
+        { enrollment: 'enrolling', effects: interrupt(effectsFor(account), () => reached()) }
       )
       await until(() => driver.state().lifecycle.kind === 'running', 'running')
       driver.send({
@@ -303,7 +340,23 @@ describe.skipIf(!hasAnvil)(
     }
 
     const restart = async (account: PrivateKeyAccount, path: string) =>
-      run(account, createLedgerStore(path), 'enrolled')
+      run(account, createLedgerStore(path), { enrollment: 'enrolled' })
+
+    it('isolates two live Anvil listeners and their chains', async () => {
+      const other = await startAnvil()
+      try {
+        expect(other.client.transport.url).not.toBe(client.transport.url)
+        const block = await client.getBlockNumber({ cacheTime: 0 })
+        const otherBlock = await other.client.getBlockNumber({ cacheTime: 0 })
+
+        await other.client.mine({ blocks: 1 })
+
+        expect(await other.client.getBlockNumber({ cacheTime: 0 })).toBe(otherBlock + 1n)
+        expect(await client.getBlockNumber({ cacheTime: 0 })).toBe(block)
+      } finally {
+        await other.stop()
+      }
+    })
 
     it('before any signature: nothing is durable and the nonce is reused', async () => {
       const { account, path } = await crashDuring(KEYS[0]!, (effects, reached) => ({
@@ -354,8 +407,10 @@ describe.skipIf(!hasAnvil)(
         }
       }))
       const driver = await restart(account, path)
-      await until(() => driver.state().nonces[0] !== undefined, 'the stored record')
+      await until(() => driver.state().lifecycle.kind === 'running', 'running after restart')
       expect(driver.state().nonces[0]?.candidates[0]?.sent).toBe('unknown')
+      await client.mine({ blocks: STUCK_BLOCKS })
+      await until(() => driver.state().nonces[0]?.resolution !== undefined, 'the fill included')
       await until(
         () =>
           driver.state().lifecycle.kind === 'running' &&

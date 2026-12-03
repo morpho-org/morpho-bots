@@ -10,7 +10,7 @@ import type {
 } from '@repo/kernel'
 import type { Hex } from 'viem'
 
-import { intentIdOf, runIdAt, withdrawal } from '@repo/controller'
+import { intentIdOf, parseIntentId, runIdAt, withdrawal } from '@repo/controller'
 import {
   createGraph,
   createRunner,
@@ -52,6 +52,7 @@ import {
 } from './application/monitoring/operator-error-name.utils'
 import { SETUP_CHECK_MONITOR_INTERVAL_MS } from './application/setup/setup-check.service'
 import { ratifierType } from './config/supported-chains.utils'
+import { ladderDesks } from './domain/ladder-desk'
 import {
   ActFailedError,
   KernelRefusedError,
@@ -70,6 +71,7 @@ import { createProductionLadderAdapters } from './infrastructure/ladder/producti
 import { productionReferenceRates } from './infrastructure/reference/reference-rates'
 import { strategyStateDirectory } from './infrastructure/strategy-state/strategy-state-file.utils'
 import {
+  cancellationBatches,
   createKernelLog,
   dryHosting,
   followedChain,
@@ -86,8 +88,18 @@ export type QuoterStop = Readonly<{
   error?: unknown
 }>
 
-/** How the startup withdrawal of what an earlier run left ended, and what it included. */
-export type StartupWithdrawal = Readonly<{ notice: Notice; included: readonly Inclusion[] }>
+/** One transaction of the startup withdrawal: the groups it cancels, how it ended, what it included. */
+export type StartupBatch = Readonly<{
+  groups: readonly Hex[]
+  notice: Notice
+  included: readonly Inclusion[]
+}>
+
+/**
+ * How the startup withdrawal of what an earlier run left ended: whether every batch settled, and
+ * each batch that ended, in order.
+ */
+export type StartupWithdrawal = Readonly<{ settled: boolean; batches: readonly StartupBatch[] }>
 
 /** A running quoter's handles: how it stops or settles, and what its kernel holds. */
 export type QuoterEngine = Readonly<{
@@ -122,8 +134,7 @@ const STARTUP_POLL_MS = 100
 const until = async (
   done: () => boolean,
   stopped: Promise<unknown>,
-  pollMs: number,
-  signal?: AbortSignal
+  { pollMs, signal }: { pollMs: number; signal?: AbortSignal }
 ): Promise<boolean> => {
   let over = false
   void stopped.then(
@@ -159,8 +170,13 @@ const stopOf = (report: ReportCommand): QuoterStop => ({
 const adaptersFor = (
   config: ConfigService,
   context: Readonly<{ reads: WorldReads; client: ReadClient }>,
-  markets: Readonly<{ ladder: number; bootstrap: number }>,
-  overrides?: Readonly<{ ladder?: () => LadderAdapters; bootstrap?: () => BootstrapAdapters }>
+  {
+    markets,
+    overrides
+  }: {
+    markets: Readonly<{ ladder: number; bootstrap: number }>
+    overrides?: Readonly<{ ladder?: () => LadderAdapters; bootstrap?: () => BootstrapAdapters }>
+  }
 ) => ({
   ...(markets.ladder > 0
     ? { ladder: overrides?.ladder?.() ?? createProductionLadderAdapters(config, context) }
@@ -204,8 +220,11 @@ type EngineParameters = Readonly<{
   cancel?: readonly Hex[]
   /** Told how the startup withdrawal ended, before startup goes on. */
   onStartup?: (withdrawal: StartupWithdrawal) => void
-  /** Told each transaction the startup withdrawal broadcasts, whether or not it is ever included. */
-  onStartupSent?: (hash: Hex) => void
+  /**
+   * Told each transaction the startup withdrawal broadcasts, with the groups it cancels, whether or
+   * not it is ever included.
+   */
+  onStartupSent?: (hash: Hex, groups: readonly Hex[]) => void
   dryEntries?: Readonly<Record<string, Entry>>
   stateDirectory?: string
   now?: () => number
@@ -230,7 +249,10 @@ const hostingFor = (parameters: EngineParameters, writeEvent: (event: Monitoring
     hosting:
       parameters.kernel ??
       live?.hosting ??
-      dryHosting(config, parameters.dryEntries, writeEvent, followedChain(config, clients.chain)),
+      dryHosting(config, parameters.dryEntries, {
+        writeEvent,
+        follow: followedChain(config, clients.chain)
+      }),
     signer: live?.signer ?? config.setup.maker,
     dry: live === undefined
   }
@@ -253,9 +275,11 @@ const preparationOf =
     params: Data,
     world: PreparationWorld
   ): Promise<PrepareAnswer> =>
-    (strategy === 'ladder'
-      ? adapters.ladder!.prepareReplacement({ ...(params as object), ...world } as never)
-      : adapters.bootstrap!.prepareReplacement({ ...(params as object), ...world } as never)
+    (strategy === 'bootstrap'
+      ? adapters.bootstrap!.prepareReplacement({ ...(params as object), ...world } as never)
+      : 'deskId' in (params as object)
+        ? adapters.ladder!.prepareSharedReplacement({ ...(params as object), ...world } as never)
+        : adapters.ladder!.prepareReplacement({ ...(params as object), ...world } as never)
     ).then(
       value => ({ ok: true as const, value }) as PrepareAnswer,
       (error: unknown) => ({
@@ -280,36 +304,44 @@ const settlement = () => {
 }
 
 /**
- * The cancellation of every adopted group startup withdraws, and of each `unheld` group, as the
- * kernel takes it; the witness names the unheld groups so they retire nothing.
+ * One batch of the startup withdrawal, as the kernel takes it; the witness names the batch's
+ * `unheld` groups so they retire nothing.
  */
 const withdrawalOf = (
   domain: QuoterGraph['domain'],
   config: ConfigService,
-  intentId: string,
-  adopted: readonly Entry[],
-  unheld: readonly Hex[],
-  head: number,
-  now: number
-): KernelRequest => ({
-  type: 'Submit',
-  plan: withdrawal(domain, {
+  {
     intentId,
-    steps: [
-      {
-        kind: 'tx',
-        payload: midnightCancellation(config.chainId, config.setup.maker, [
-          ...adopted.map(entry => midnightCommitmentGroup(entry.spec.id)),
-          ...unheld
-        ]),
-        ...(unheld.length > 0 && { witness: { cancelOnly: unheld } })
-      }
-    ],
-    expiresAt: now + config.transactionReceiptTimeoutMs,
-    basisBlock: head,
-    conflicts: {}
-  })
-})
+    batch,
+    unheld,
+    head,
+    now
+  }: {
+    intentId: string
+    batch: readonly Hex[]
+    unheld: ReadonlySet<Hex>
+    head: number
+    now: number
+  }
+): KernelRequest => {
+  const cancelOnly = batch.filter(group => unheld.has(group))
+  return {
+    type: 'Submit',
+    plan: withdrawal(domain, {
+      intentId,
+      steps: [
+        {
+          kind: 'tx',
+          payload: midnightCancellation(config.chainId, config.setup.maker, batch),
+          ...(cancelOnly.length > 0 && { witness: { cancelOnly } })
+        }
+      ],
+      expiresAt: now + config.transactionReceiptTimeoutMs,
+      basisBlock: head,
+      conflicts: {}
+    })
+  }
+}
 
 type QuoterGraph = ReturnType<typeof declareQuoter>
 
@@ -319,11 +351,7 @@ const adoptedFor = (adopt: EngineParameters['adopt']) => (entry: Entry) =>
   (entry.state === 'exposed' || entry.state === 'live') &&
   (adopt?.(entry) ?? 'withdraw') === 'withdraw'
 
-/**
- * Starts the kernel, withdraws what an earlier run left, checks readiness, then opens the gate.
- * Every refusal, and an abort of `parameters.signal`, stops the kernel first, through `fail`.
- */
-const openGate = async (run: {
+type StartupRun = {
   parameters: EngineParameters
   kernel: QuoterGraph['kernel']
   domain: QuoterGraph['domain']
@@ -332,15 +360,57 @@ const openGate = async (run: {
   state: () => KernelState | undefined
   stopped: Promise<QuoterStop>
   fail: (cause: unknown) => Promise<never>
-  startup: Readonly<{ id: string; ended: () => StartupWithdrawal | undefined }>
+  startup: Readonly<{
+    /** The intent id of batch `batch`, recorded as cancelling `groups`. */
+    open: (batch: number, groups: readonly Hex[]) => string
+    ended: (intentId: string) => StartupBatch | undefined
+  }>
   readiness: () => SetupCheckService | undefined
   gate: Source<true, 'occurrence'>
   now: () => number
-}) => {
+}
+
+/**
+ * Submits each batch as its own withdrawal once the one before it settled, so every batch is a
+ * single transaction whatever it retires. Undefined if no batch ended before startup stopped waiting.
+ */
+const withdrawInBatches = async (
+  run: StartupRun,
+  batches: readonly (readonly Hex[])[],
+  { unheld, wait }: { unheld: ReadonlySet<Hex>; wait: (done: () => boolean) => Promise<void> }
+): Promise<StartupWithdrawal | undefined> => {
+  const ended: StartupBatch[] = []
+  for (const [n, batch] of batches.entries()) {
+    const id = run.startup.open(n, batch)
+    const head = run.state()?.head?.number ?? 0
+    run.push(
+      run.kernel.nodes.requests,
+      withdrawalOf(run.domain, run.parameters.config, {
+        intentId: id,
+        batch,
+        unheld,
+        head,
+        now: run.now()
+      })
+    )
+    await wait(() => run.startup.ended(id) !== undefined)
+    const last = run.startup.ended(id)
+    if (last) ended.push(last)
+    if (last?.notice !== 'settled')
+      return ended.length === 0 ? undefined : { settled: false, batches: ended }
+  }
+  return { settled: true, batches: ended }
+}
+
+/**
+ * Starts the kernel, withdraws what an earlier run left, checks readiness, then opens the gate.
+ * Every refusal, and an abort of `parameters.signal`, stops the kernel first, through `fail`.
+ */
+const openGate = async (run: StartupRun) => {
   const { parameters, fail } = run
   const lifecycle = () => run.state()?.lifecycle.kind
   const wait = async (done: () => boolean) => {
-    await until(done, run.stopped, STARTUP_POLL_MS, parameters.signal)
+    await until(done, run.stopped, { pollMs: STARTUP_POLL_MS, signal: parameters.signal })
     if (parameters.signal?.aborted) await fail(new SetupCheckAbortedError())
   }
   await run.start()
@@ -355,22 +425,18 @@ const openGate = async (run: {
     ...new Set((parameters.cancel ?? []).map(group => group.toLowerCase() as Hex))
   ].filter(group => !adoptedGroups.has(group))
   if (adopted.length > 0 || unheld.length > 0) {
-    const head = run.state()?.head?.number ?? 0
-    const withdrawal = withdrawalOf(
-      run.domain,
-      parameters.config,
-      run.startup.id,
-      adopted,
-      unheld,
-      head,
-      run.now()
-    )
-    run.push(run.kernel.nodes.requests, withdrawal)
-    await wait(() => run.startup.ended() !== undefined)
-    const ended = run.startup.ended()
+    const batches = await Promise.resolve()
+      .then(() =>
+        cancellationBatches(parameters.config, [
+          ...adopted.map(entry => midnightCommitmentGroup(entry.spec.id)),
+          ...unheld
+        ])
+      )
+      .catch(fail)
+    const ended = await withdrawInBatches(run, batches, { unheld: new Set(unheld), wait })
     if (ended) parameters.onStartup?.(ended)
     const remaining = Object.values(run.state()?.entries ?? {}).filter(adoptedFor(parameters.adopt))
-    if (ended?.notice !== 'settled' || remaining.length > 0 || lifecycle() !== 'running')
+    if (!ended?.settled || remaining.length > 0 || lifecycle() !== 'running')
       await fail(new KernelRefusedError('adopted'))
   }
 
@@ -418,7 +484,7 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
   const { hosting, signer, dry } = hostingFor(parameters, writeEvent)
   const keys = [
     ...bootstrap.map(item => marketKey('bootstrap', item.marketId)),
-    ...ladder.map(item => marketKey('ladder', item.marketId))
+    ...ladderDesks(ladder).map(desk => desk.key)
   ]
   const reporter = createQuoterReporter({
     keys,
@@ -444,12 +510,19 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
   const adapters = adaptersFor(
     config,
     { reads, client: clients.chain },
-    { ladder: ladder.length, bootstrap: bootstrap.length },
-    parameters.adapters
+    {
+      markets: { ladder: ladder.length, bootstrap: bootstrap.length },
+      overrides: parameters.adapters
+    }
   )
   const runId = runIdAt(now())
-  const startupId = intentIdOf(STARTUP_KEY, runId, 0)
-  let startup: StartupWithdrawal | undefined
+  const startupIdOf = (batch: number) => intentIdOf(STARTUP_KEY, runId, { n: batch })
+  const isStartup = (intentId: string) => {
+    const parsed = parseIntentId(intentId)
+    return parsed?.key === STARTUP_KEY && parsed.runId === runId
+  }
+  const startupGroups = new Map<string, readonly Hex[]>()
+  const startup = new Map<string, StartupBatch>()
   const settling = settlement()
   const logKernel = createKernelLog(writeEvent)
 
@@ -494,12 +567,16 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
     }),
     onActivity: activity => {
       for (const a of activity) {
-        if (a.type === 'sent' && a.intentId === startupId && BROADCAST.has(a.status))
-          parameters.onStartupSent?.(a.hash as Hex)
+        if (a.type === 'sent' && isStartup(a.intentId) && BROADCAST.has(a.status))
+          parameters.onStartupSent?.(a.hash as Hex, startupGroups.get(a.intentId) ?? [])
         if (a.type === 'alarm') writeEvent({ event: 'kernel.alarm', reason: a.reason })
         if (a.type !== 'notice') continue
-        if (a.intentId === startupId && ENDED.has(a.notice))
-          startup = { notice: a.notice, included: a.included ?? [] }
+        if (isStartup(a.intentId) && ENDED.has(a.notice))
+          startup.set(a.intentId, {
+            groups: startupGroups.get(a.intentId) ?? [],
+            notice: a.notice,
+            included: a.included ?? []
+          })
         writeEvent({
           event: 'kernel.notice',
           intentId: a.intentId,
@@ -515,6 +592,17 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
     onSetup: reporter.onSetup,
     ...(parameters.liveLogger && { liveLogger: parameters.liveLogger }),
     onEvent: event => {
+      if (event.type === 'held') {
+        const { workflow, marketId, deskId } = event.identity
+        writeEvent({
+          event: 'book.held',
+          workflow,
+          marketId,
+          ...(deskId !== undefined && { deskId }),
+          intentId: event.by,
+          heldMs: event.heldMs
+        })
+      }
       if (parameters.until === 'settled') {
         if (event.type === 'steady') settling.steady()
         if (event.type === 'ended' && event.outcome.notice !== 'settled') {
@@ -607,7 +695,14 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
     state: kernelState,
     stopped,
     fail,
-    startup: { id: startupId, ended: () => startup },
+    startup: {
+      open: (batch, groups) => {
+        const id = startupIdOf(batch)
+        startupGroups.set(id, groups)
+        return id
+      },
+      ended: intentId => startup.get(intentId)
+    },
     readiness: () => parameters.setup?.create(ownership),
     gate: graph.gate,
     now

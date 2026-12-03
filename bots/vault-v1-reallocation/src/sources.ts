@@ -3,12 +3,11 @@ import type { KernelHead } from '@repo/kernel'
 import type { Logger } from '@repo/kit'
 import type { Address, Hex } from 'viem'
 
+import { rpcFailureCode } from '@repo/kit'
 import { tryCatch } from '@repo/utils'
 
 import type { VaultReading } from './reallocation'
 import type { VaultData } from './vault-data'
-
-import { revertReason } from './revert.utils'
 
 export type WorldDeps = Readonly<{
   vaults: readonly Address[]
@@ -50,7 +49,7 @@ export const readWorld =
   (deps: WorldDeps, logger: Logger) =>
   async (head: KernelHead): Promise<KeyedWrite<VaultReading>> => {
     const read = await tryCatch(readVaults(head, deps))
-    if (read.error) return { coverage: 'failed', reason: revertReason(read.error) }
+    if (read.error) return { coverage: 'failed', reason: rpcFailureCode(read.error) }
     for (const vault of read.data.unread)
       logger.error('vault.error', { vault, reason: 'lens returned no row for this vault' })
     return read.data.write

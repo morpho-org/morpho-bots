@@ -17,6 +17,10 @@ import { ConfigService } from '../../../src/config/config.service'
 import { BootstrapAdapterError, LadderAdapterError } from '../../../src/errors'
 import { readWorld } from '../../../src/infrastructure/engine/quoter-sources'
 import { createWorldReads } from '../../../src/infrastructure/engine/world-reads'
+import {
+  groupStates,
+  ownedPublication
+} from '../../infrastructure/ladder/ladder-publication.fixtures'
 import { marketParams } from './world.fixtures'
 
 type Market = {
@@ -191,9 +195,7 @@ const rawOffer = (buy: boolean, tick: number, market: Hex = marketId) => ({
 const rawGroup = (
   id: Hex,
   consumed: bigint,
-  maxUnits: bigint,
-  offers: unknown[],
-  maxAssets = 0n
+  { maxUnits, offers, maxAssets = 0n }: { maxUnits: bigint; offers: unknown[]; maxAssets?: bigint }
 ) => ({
   chain_id: 8453,
   id,
@@ -202,7 +204,11 @@ const rawGroup = (
   max_units: String(maxUnits),
   offers
 })
-const bookRow = (buy: boolean, tick: number, group: Hex, owner: Address, units: bigint) => ({
+const bookRow = (
+  buy: boolean,
+  tick: number,
+  { group, owner, units }: { group: Hex; owner: Address; units: bigint }
+) => ({
   market_id: marketId,
   units: String(units),
   offer: { tick, buy, group, maker: owner, ratifier }
@@ -228,31 +234,30 @@ const healthyChain = (): Chain => ({
   allowance: 3_500n,
   consumed: { [ladderLow]: 1n, [ladderHigh]: 0n, [v0Group]: 20n, [foreignBuy]: 5n },
   groups: [
-    rawGroup(ladderLow, 1n, 400n, [rawOffer(false, 4500)]),
-    rawGroup(ladderHigh, 0n, 400n, [rawOffer(true, 4400)]),
-    rawGroup(v0Group, 20n, 100n, [rawOffer(true, 4350)]),
-    rawGroup(foreignBuy, 5n, 50n, [rawOffer(true, 4300, otherMarketId)])
+    rawGroup(ladderLow, 1n, { maxUnits: 400n, offers: [rawOffer(false, 4500)] }),
+    rawGroup(ladderHigh, 0n, { maxUnits: 400n, offers: [rawOffer(true, 4400)] }),
+    rawGroup(v0Group, 20n, { maxUnits: 100n, offers: [rawOffer(true, 4350)] }),
+    rawGroup(foreignBuy, 5n, { maxUnits: 50n, offers: [rawOffer(true, 4300, otherMarketId)] })
   ],
   books: {
     [marketId]: {
       asks: [
-        bookRow(false, 4500, ladderLow, maker, 399n),
-        bookRow(false, 4550, `0x${'f1'.repeat(32)}`, thirdParty, 500n)
+        bookRow(false, 4500, { group: ladderLow, owner: maker, units: 399n }),
+        bookRow(false, 4550, { group: `0x${'f1'.repeat(32)}`, owner: thirdParty, units: 500n })
       ],
       bids: [
-        bookRow(true, 4400, ladderHigh, maker, 400n),
-        bookRow(true, 4350, v0Group, maker, 80n),
-        bookRow(true, 4200, `0x${'f2'.repeat(32)}`, thirdParty, 500n)
+        bookRow(true, 4400, { group: ladderHigh, owner: maker, units: 400n }),
+        bookRow(true, 4350, { group: v0Group, owner: maker, units: 80n }),
+        bookRow(true, 4200, { group: `0x${'f2'.repeat(32)}`, owner: thirdParty, units: 500n })
       ]
     }
   }
 })
 
 /** What the maker holds: this run's reserved ladder publication, and per setup a pending intent. */
-const ownershipFor = (config: ConfigService, setup?: string): WorldOwnership => ({
-  ladderPublications: [
-    {
-      marketId,
+const ownershipFor = (config: ConfigService, setup?: string): WorldOwnership => {
+  const ladderPublications = [
+    ownedPublication({
       status: 'reserved',
       quote: {
         marketId,
@@ -266,29 +271,35 @@ const ownershipFor = (config: ConfigService, setup?: string): WorldOwnership => 
         { groupId: ladderLow, side: 'lower', rungIndexes: [0], ticks: [4500n] },
         { groupId: ladderHigh, side: 'higher', rungIndexes: [0], ticks: [4400n] }
       ]
-    }
-  ],
-  bootstrapGroupIds: [
-    ...config.v0OfferGroupIds,
-    ...(setup === 'pending' ? [pendingGroup] : []),
-    ...(setup === 'intentless' ? [intentless] : [])
-  ],
-  bootstrapOffers:
-    setup === 'pending'
-      ? [
-          {
-            groupId: pendingGroup,
-            marketId,
-            assets: 90n,
-            rateBps: 450n,
-            referenceObservationId: 'hour:2',
-            tick: 4400n
-          }
-        ]
-      : [],
-  heldBuyGroups: [],
-  retiredGroupIds: []
-})
+    })
+  ]
+  return {
+    ladderPublications,
+    ladderGroupStates: groupStates(ladderPublications),
+    accepted: {},
+    bootstrapGroupIds: [
+      ...config.v0OfferGroupIds,
+      ...(setup === 'pending' ? [pendingGroup] : []),
+      ...(setup === 'intentless' ? [intentless] : [])
+    ],
+    bootstrapOffers:
+      setup === 'pending'
+        ? [
+            {
+              groupId: pendingGroup,
+              marketId,
+              assets: 90n,
+              rateBps: 450n,
+              referenceObservationId: 'hour:2',
+              tick: 4400n
+            }
+          ]
+        : [],
+    heldBuyGroups: [],
+    retiredGroupIds: []
+  }
+}
+
 /** Polls the world once through the production reads and derives both strategies' readings. */
 const derived = async (
   change: (chain: Chain) => void = () => {},
@@ -438,7 +449,19 @@ describe('world derivations', () => {
               consumed: 0n,
               remainingUnits: 400n
             }
-          ]
+          ],
+          retained: {
+            quote: {
+              marketId,
+              centerRateBps: 500n,
+              referenceObservationId: 'hour:1',
+              groupMode: 'shared-rung',
+              lower: [{ index: 0, rateBps: 400n, assets: 400n }],
+              higher: [{ index: 0, rateBps: 600n, assets: 400n }]
+            },
+            intact: true
+          },
+          running: true
         }
       },
       market: { ok: true, value: healthyMarket }
@@ -500,7 +523,9 @@ describe('world derivations', () => {
   test('a third-party bid through the resting sells crosses the lower side', async () => {
     const { ladder } = await derived(chain => {
       const book = chain.books[marketId] as { asks: unknown[]; bids: unknown[] }
-      book.bids.push(bookRow(true, 4520, `0x${'f3'.repeat(32)}`, thirdParty, 900n))
+      book.bids.push(
+        bookRow(true, 4520, { group: `0x${'f3'.repeat(32)}`, owner: thirdParty, units: 900n })
+      )
     })
 
     expect(ladder.market).toEqual({
@@ -522,7 +547,9 @@ describe('world derivations', () => {
       book.asks = book.asks.filter(
         row => (row as { offer: { group: Hex } }).offer.group !== ladderLow
       )
-      book.bids.push(bookRow(true, 4520, `0x${'f3'.repeat(32)}`, thirdParty, 900n))
+      book.bids.push(
+        bookRow(true, 4520, { group: `0x${'f3'.repeat(32)}`, owner: thirdParty, units: 900n })
+      )
     })
 
     expect(ladder.market).toMatchObject({
@@ -544,7 +571,9 @@ describe('world derivations', () => {
       book.asks = book.asks.filter(
         row => (row as { offer: { group: Hex } }).offer.group !== ladderLow
       )
-      book.bids.push(bookRow(true, 4520, `0x${'f3'.repeat(32)}`, thirdParty, 900n))
+      book.bids.push(
+        bookRow(true, 4520, { group: `0x${'f3'.repeat(32)}`, owner: thirdParty, units: 900n })
+      )
     })
 
     expect(ladder.market).toMatchObject({
@@ -560,9 +589,13 @@ describe('world derivations', () => {
 
   test('an own indexed buy the takeable book omits bounds clearing, as preparation reads it', async () => {
     const { ladder } = await derived(chain => {
-      chain.groups.push(rawGroup(`0x${'c3'.repeat(32)}`, 0n, 10n, [rawOffer(true, 4900)]))
+      chain.groups.push(
+        rawGroup(`0x${'c3'.repeat(32)}`, 0n, { maxUnits: 10n, offers: [rawOffer(true, 4900)] })
+      )
       const book = chain.books[marketId] as { asks: unknown[]; bids: unknown[] }
-      book.bids.push(bookRow(true, 4520, `0x${'f3'.repeat(32)}`, thirdParty, 900n))
+      book.bids.push(
+        bookRow(true, 4520, { group: `0x${'f3'.repeat(32)}`, owner: thirdParty, units: 900n })
+      )
     })
 
     expect(ladder.market).toMatchObject({
@@ -658,7 +691,13 @@ describe('world derivations', () => {
 
   test('a live cash-capped buy fails both markets closed', async () => {
     const { ladder, bootstrap } = await derived(chain => {
-      chain.groups.push(rawGroup(`0x${'c2'.repeat(32)}`, 0n, 0n, [rawOffer(true, 4250)], 70n))
+      chain.groups.push(
+        rawGroup(`0x${'c2'.repeat(32)}`, 0n, {
+          maxUnits: 0n,
+          offers: [rawOffer(true, 4250)],
+          maxAssets: 70n
+        })
+      )
     })
 
     expect(ladder.market).toEqual({

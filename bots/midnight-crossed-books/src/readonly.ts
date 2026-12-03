@@ -4,7 +4,7 @@ import type { Logger } from '@repo/kit'
 import { tryCatch } from '@repo/utils'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { revertReason } from './revert.utils'
+import { failureCode } from './failure'
 
 /**
  * Readonly mode, which holds no key and sends nothing: scans at the latest block every `everyMs`,
@@ -21,7 +21,7 @@ export const runReadonly = async (options: {
   while (!signal.aborted) {
     const startedAt = Date.now()
     const head = await tryCatch(options.latest())
-    if (head.error) logger.warn('tick.error', { reason: revertReason(head.error) })
+    if (head.error) logger.warn('tick.error', { code: failureCode(head.error) })
     else await options.scan(head.data)
     const wait = Math.max(0, startedAt + options.everyMs - Date.now())
     await tryCatch(sleep(wait, undefined, { signal }))

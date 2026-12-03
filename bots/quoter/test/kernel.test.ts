@@ -25,6 +25,7 @@ import {
   encodeFunctionData,
   getAbiItem,
   recoverTransactionAddress,
+  size,
   toFunctionSelector,
   zeroAddress
 } from 'viem'
@@ -36,6 +37,8 @@ import type { MonitoringEvent } from '../src/application/monitoring/monitoring-e
 import { ConfigService } from '../src/config/config.service'
 import { createReadClients } from '../src/infrastructure/provider/read-clients'
 import {
+  cancellationBatches,
+  cancellationFits,
   createKernelLog,
   dryHosting,
   loadQuoterSigner,
@@ -340,6 +343,9 @@ describe('quoter kernel plans', () => {
       native: 16n * config.writePolicy!.maxTransactionSpendWei
     })
     expect(kernelConfig.policy.recoveryTargets).toEqual([getChainAddress(CHAIN, 'midnight')])
+    expect(
+      kernelConfig.validators.map(v => ({ id: `${v.id}@${v.version}`, accepts: v.accepts }))
+    ).toEqual([{ id: 'midnight-offers@4', accepts: [2, 3] }])
     expect(cancellation(CHAIN, maker.address, [`0x${'11'.repeat(32)}`]).to).toBe(
       kernelConfig.policy.recoveryTargets[0]
     )
@@ -376,8 +382,7 @@ const stubRpc = (gas: bigint) =>
 const signTx = (
   config: ConfigService,
   to: Address,
-  data: Hex,
-  writeEvent?: (event: MonitoringEvent) => void
+  { data, writeEvent }: { data: Hex; writeEvent?: (event: MonitoringEvent) => void }
 ) =>
   quoterKernelSpec({
     config,
@@ -410,20 +415,20 @@ describe('quoter signing policy', () => {
 
   test('signs a cancellation within its own gas and calldata ceilings', async () => {
     stubRpc(100_000n)
-    await expect(signTx(setter(), midnight, setConsumed)).resolves.toMatchObject({
+    await expect(signTx(setter(), midnight, { data: setConsumed })).resolves.toMatchObject({
       hash: expect.stringMatching(/^0x[0-9a-f]{64}$/)
     })
   })
 
   test('signs the kernel nonce fill, and refuses one above its gas bound', async () => {
     stubRpc(21_000n)
-    await expect(signTx(setter(), maker.address, '0x')).resolves.toMatchObject({
+    await expect(signTx(setter(), maker.address, { data: '0x' })).resolves.toMatchObject({
       hash: expect.stringMatching(/^0x[0-9a-f]{64}$/)
     })
     stubRpc(NONCE_FILL_MAX_GAS + 1n)
     const events: MonitoringEvent[] = []
     await expect(
-      signTx(setter(), maker.address, '0x', event => events.push(event))
+      signTx(setter(), maker.address, { data: '0x', writeEvent: event => events.push(event) })
     ).rejects.toMatchObject({ name: 'PolicyViolationError', check: 'gas' })
     expect(events).toEqual([
       {
@@ -450,7 +455,7 @@ describe('quoter signing policy', () => {
     { name: 'a ratification', to: setterRatifier, bytes: 100, selector: ratify }
   ])('signs $name at exactly its own calldata cap', async ({ to, bytes, selector }) => {
     stubRpc(50_000n)
-    await expect(signTx(setter(), to(), sized(bytes, selector))).resolves.toMatchObject({
+    await expect(signTx(setter(), to(), { data: sized(bytes, selector) })).resolves.toMatchObject({
       hash: expect.stringMatching(/^0x[0-9a-f]{64}$/)
     })
   })
@@ -471,7 +476,7 @@ describe('quoter signing policy', () => {
     }
   ])('refuses to sign $name', async ({ to, bytes, selector }) => {
     stubRpc(50_000n)
-    await expect(signTx(setter(), to(), sized(bytes, selector))).rejects.toMatchObject({
+    await expect(signTx(setter(), to(), { data: sized(bytes, selector) })).rejects.toMatchObject({
       name: 'PolicyViolationError',
       check: 'maxDataBytes'
     })
@@ -540,7 +545,7 @@ describe('quoter signing policy', () => {
     }
   ])('refuses to sign $name', async ({ gas, to, data, check }) => {
     stubRpc(gas)
-    await expect(signTx(setter(), to(), data)).rejects.toMatchObject({
+    await expect(signTx(setter(), to(), { data })).rejects.toMatchObject({
       name: 'PolicyViolationError',
       check
     })
@@ -561,22 +566,24 @@ describe('quoter redemption signing policy', () => {
 
   test('signs a redemption at MAX_REDEMPTION_GAS, and at its widest market', async () => {
     stubRpc(maxRedemptionGas)
-    await expect(signTx(redeeming(), midnight, redemption)).resolves.toMatchObject({
+    await expect(signTx(redeeming(), midnight, { data: redemption })).resolves.toMatchObject({
       hash: expect.stringMatching(/^0x[0-9a-f]{64}$/)
     })
     await expect(
-      signTx(redeeming(), midnight, `${withdraw}${'01'.repeat(widestRedemption - 4)}` as Hex)
+      signTx(redeeming(), midnight, {
+        data: `${withdraw}${'01'.repeat(widestRedemption - 4)}` as Hex
+      })
     ).resolves.toMatchObject({ hash: expect.stringMatching(/^0x[0-9a-f]{64}$/) })
   })
 
   test('signs a redemption with its gas headroom under its own ceiling, not the smallest rule', async () => {
     stubRpc(200_000n)
-    await expect(signTx(redeeming(), midnight, redemption)).resolves.toMatchObject({
+    await expect(signTx(redeeming(), midnight, { data: redemption })).resolves.toMatchObject({
       bid: { gas: 240_000n }
     })
     stubRpc(1_000_000n)
     await expect(
-      signTx(redeeming(), getChainAddress(CHAIN, 'midnightMempool'), '0x01')
+      signTx(redeeming(), getChainAddress(CHAIN, 'midnightMempool'), { data: '0x01' })
     ).resolves.toMatchObject({ bid: { gas: 1_200_000n } })
   })
 
@@ -595,7 +602,7 @@ describe('quoter redemption signing policy', () => {
     }
   ])('refuses to sign $name', async ({ gas, data, check }) => {
     stubRpc(gas)
-    await expect(signTx(redeeming(), midnight, data)).rejects.toMatchObject({
+    await expect(signTx(redeeming(), midnight, { data })).rejects.toMatchObject({
       name: 'PolicyViolationError',
       check
     })
@@ -846,5 +853,49 @@ describe("the signer's balance", () => {
     expect(
       JSON.stringify(events, (_, v: unknown) => (typeof v === 'bigint' ? `${v}` : v))
     ).not.toContain('secret')
+  })
+})
+
+describe('cancellation batches', () => {
+  const groups = Array.from(
+    { length: 5 },
+    (_, i): Hex => `0x${(i + 1).toString(16).padStart(64, '0')}`
+  )
+  const limited = (limits: Record<string, string>) =>
+    ConfigService.from({ ...environment('setterRatifier'), ...limits })
+
+  test.each<{ name: string; limits: Record<string, string> }>([
+    {
+      name: 'calldata',
+      limits: {
+        MAX_BATCH_CANCELLATION_DATA_BYTES: String(
+          size(cancellation(CHAIN, maker.address, groups.slice(0, 2)).data as Hex)
+        )
+      }
+    },
+    { name: 'gas', limits: { MAX_BATCH_CANCELLATION_GAS: '200000' } }
+  ])('split in order into the fewest that each fit the $name limit', ({ limits }) => {
+    const config = limited(limits)
+    const batches = cancellationBatches(config, groups)
+    expect(batches.flat()).toEqual(groups)
+    expect(batches.length).toBeGreaterThan(1)
+    for (const [index, batch] of batches.entries()) {
+      expect(cancellationFits(config, batch)).toBe(true)
+      const next = batches[index + 1]?.[0]
+      if (next) expect(cancellationFits(config, [...batch, next])).toBe(false)
+    }
+  })
+
+  test('keep every group in one cancellation when they all fit', () => {
+    expect(cancellationBatches(limited({}), groups)).toEqual([groups])
+  })
+
+  test('refuse a group that alone exceeds the cancellation limit', () => {
+    expect(() => cancellationBatches(limited({ MAX_CANCELLATION_GAS: '60000' }), groups)).toThrow(
+      expect.objectContaining({
+        name: 'QuoterTransactionError',
+        operation: 'oversized-cancellation'
+      })
+    )
   })
 })

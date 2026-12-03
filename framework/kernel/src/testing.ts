@@ -8,6 +8,8 @@ import { decodeLedger, encodeLedger } from './durable'
 export { asStored, encodeLedger } from './durable'
 export { startKernel } from './start-kernel'
 
+const BLOCK_MS = 40
+
 const gate = () => {
   let open = () => {}
   const opened = new Promise<void>(resolve => {
@@ -38,6 +40,7 @@ export class FakeChain implements KernelChain {
   private byNonce = new Map<number, string>()
   private nonce = 0
   private bytes = new Map<string, { payload: TxPayload; nonce: number }>()
+  private miner?: ReturnType<typeof setInterval>
 
   blockAt = (number: number): Block => ({
     number,
@@ -60,6 +63,18 @@ export class FakeChain implements KernelChain {
       this.nonce += 1
       block.push({ hash: tx.hash, status })
     }
+  }
+
+  /**
+   * While on, mines a block every `blockMs` on the global timer, which fake timers control. With
+   * `include` false every block is empty, so pending transactions stay pending.
+   */
+  mining(
+    on: boolean,
+    { blockMs = BLOCK_MS, include = true }: Readonly<{ blockMs?: number; include?: boolean }> = {}
+  ) {
+    clearInterval(this.miner)
+    this.miner = on ? setInterval(() => this.mine(include), blockMs) : undefined
   }
 
   holdSigning() {

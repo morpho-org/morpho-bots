@@ -35,12 +35,14 @@
     "typescript/only-throw-error": "error",
     "typescript/prefer-promise-reject-errors": "error",
     "complexity": "error",
+    "max-params": ["error", 3],
     "max-depth": [
       "error",
       {
         "max": 3
       }
     ],
+    "repo/bounded-comment-size": "error",
     "repo/comment-hygiene": "error",
     "repo/errors-file": "error",
     "repo/kernel-only-signing": "error",
@@ -71,7 +73,9 @@
     "bun.lock",
     "**/*.cjs",
     "**/*.mjs",
-    "**/*.js"
+    "**/*.js",
+    "deploy/betterstack/**",
+    "deploy/*/betterstack/**"
   ],
   "overrides": [
     {

@@ -543,10 +543,9 @@ export const deriveBootstrapGraphicModels = (
         ? BigInt(item.targetRate.hardcodedRateBps)
         : (referenceRateBps ?? (minimum + maximum) / 2n - premium)
     const baseQuoted = reference + premium
-    // The runtime publishes no bootstrap offer whose rate is outside the bounds, in
-    // decidePositionBootstrapWithDiagnostics, so the model keeps the true ask and flags it
-    // unpublished. With a maturity premium the quote additionally spans the reachable envelope,
-    // bounded by the cap and the protocol's 100-year maturity horizon.
+    // The runtime skips bootstrap offers outside the bounds. Keep the true ask in the preview
+    // and mark it unpublished. With a maturity premium, show the reachable envelope within the
+    // configured cap and the protocol's 100-year maturity horizon.
     const range = { minimumRateBps: minimum, maximumRateBps: maximum }
     const offerPublished = violatedRateBound(baseQuoted, range) === undefined
     const maturityPremium: MaturityPremiumConfig | undefined =
@@ -763,8 +762,7 @@ export const clampPlotPercent = (percent: number): number => Math.min(100, Math.
 export const generateLadderGraphicModels = (
   value: LadderInput[] | PlaygroundState,
   formatAssets: AssetFormatter = rawAssetFormatter,
-  referenceRateBps?: bigint,
-  creditAssets = 0n
+  { referenceRateBps, creditAssets = 0n }: { referenceRateBps?: bigint; creditAssets?: bigint } = {}
 ): LadderGraphicModel[] => {
   const inputs = parseLadder(collectionFromArgument(value))
   const configs = ladderConfigsValue(inputs, allowlist(inputs))
@@ -784,14 +782,9 @@ export const generateLadderGraphicModels = (
       input.targetRate.strategy === 'hardcoded'
         ? BigInt(input.targetRate.hardcodedRateBps)
         : (referenceRateBps ?? derivedCenter - config.quotePremiumBps)
-    // The deterministic preview anchors the shape at the zero-premium (at-maturity) center. The
-    // model carries true center values — the runtime omits individual rungs, never moves the
-    // center — and the component clamps only marker plot coordinates into the axis.
-    // Diagnostics rather than the plain quote: a rung walking past a bound is omitted silently.
-    // The derived midpoint reference could never reach that — validateLadderConfig keeps the full
-    // shape inside the bounds around a centred reference, lowered just enough for a lend-only
-    // ladder — so only a supplied one makes it
-    // observable, and the notice has to say it happened.
+    // Anchor at the true zero-premium center; only the view clamps marker coordinates.
+    // Diagnostics expose omitted rungs for supplied references. Config validation keeps the full
+    // shape in bounds at the derived midpoint, including the lend-only adjustment.
     const { quote: generated, diagnostics } = generateLadderWithDiagnostics({
       config,
       referenceRateBps: reference,

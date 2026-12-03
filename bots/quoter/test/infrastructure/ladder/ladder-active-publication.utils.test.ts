@@ -5,7 +5,6 @@ import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk'
 import { describe, expect, test } from 'vitest'
 
 import type { LadderQuoteSet } from '../../../src/domain/ladder'
-import type { OwnedLadderPublication } from '../../../src/infrastructure/ladder/ladder-group-ownership.utils'
 import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils'
 
 import { ladderIdentity } from '../../../src/application/engine/ladder-decision'
@@ -18,27 +17,28 @@ import {
   reconstructOwnedLadderPublication
 } from '../../../src/infrastructure/ladder/ladder-active-publication.utils'
 import { buildLadderTree } from '../../../src/infrastructure/ladder/ladder-offer.utils'
+import { ownedPublication } from './ladder-publication.fixtures'
 
 const marketId: Hex = `0x${'11'.repeat(32)}`
 const lowerGroupId: Hex = `0x${'22'.repeat(32)}`
 const higherGroupId: Hex = `0x${'33'.repeat(32)}`
 const maker = '0x4444444444444444444444444444444444444444' as const
 
-const publication: OwnedLadderPublication = {
+const publishedQuote: LadderQuoteSet = {
   marketId,
+  centerRateBps: 500n,
+  groupMode: 'per-book',
+  lower: [{ index: 0, rateBps: 450n, assets: 100n }],
+  higher: [{ index: 0, rateBps: 550n, assets: 80n }]
+}
+const publication = ownedPublication({
   status: 'confirmed',
-  quote: {
-    marketId,
-    centerRateBps: 500n,
-    groupMode: 'per-book',
-    lower: [{ index: 0, rateBps: 450n, assets: 100n }],
-    higher: [{ index: 0, rateBps: 550n, assets: 80n }]
-  },
+  quote: publishedQuote,
   groups: [
     { groupId: lowerGroupId, side: 'lower', rungIndexes: [0], ticks: [120n] },
     { groupId: higherGroupId, side: 'higher', rungIndexes: [0], ticks: [110n] }
   ]
-}
+})
 
 const indexedGroup = (id: Hex, consumed: bigint, maximum: bigint): MakerOfferGroup => ({
   id,
@@ -49,15 +49,15 @@ const indexedGroup = (id: Hex, consumed: bigint, maximum: bigint): MakerOfferGro
 
 describe('ladder active publication indexing', () => {
   test('reconstructs an unconsumed publication to exactly its persisted quote', () => {
-    const caps = offerCapsByRung(publication.quote)
+    const caps = offerCapsByRung(publishedQuote)
     const groups = [
       indexedGroup(lowerGroupId, 0n, caps.lower[0]!),
       indexedGroup(higherGroupId, 0n, caps.higher[0]!)
     ]
     const reconstructed = reconstructOwnedLadderPublication(publication, groups)
 
-    expect(reconstructed).toEqual(publication.quote)
-    expect(ladderIdentity(reconstructed!)).toBe(ladderIdentity(publication.quote))
+    expect(reconstructed).toEqual(publishedQuote)
+    expect(ladderIdentity(reconstructed!)).toBe(ladderIdentity(publishedQuote))
   })
 
   test('keeps a used-up buy active until it is cancelled, since it can still be taken', () => {
@@ -77,7 +77,7 @@ describe('ladder active publication indexing', () => {
   })
 
   test('retains API-missing confirmed groups as pending active rungs', () => {
-    expect(reconstructOwnedLadderPublication(publication, [])).toEqual(publication.quote)
+    expect(reconstructOwnedLadderPublication(publication, [])).toEqual(publishedQuote)
     expect(activeOwnedLadderGroupIds([publication], [], marketId)).toEqual([
       lowerGroupId,
       higherGroupId
@@ -91,7 +91,7 @@ describe('ladder active publication indexing', () => {
     ]
 
     expect(reconstructOwnedLadderPublication(publication, groups)).toEqual({
-      ...publication.quote,
+      ...publishedQuote,
       lower: [{ index: 0, rateBps: 450n, assets: 60n }],
       higher: []
     })
@@ -112,10 +112,11 @@ describe('ladder active publication indexing', () => {
   })
 
   test('replays every offer tick a per-book group was signed with', () => {
-    const perBook: OwnedLadderPublication = {
-      ...publication,
+    const perBook = ownedPublication({
+      status: 'confirmed',
+      quote: publishedQuote,
       groups: [{ groupId: higherGroupId, side: 'higher', rungIndexes: [0, 1], ticks: [90n, 80n] }]
-    }
+    })
 
     expect(ownedLadderBookOffers([perBook], [], marketId)).toEqual([
       { groupId: higherGroupId, marketId, buy: true, tick: 90n },
@@ -128,24 +129,23 @@ describe('ownedLadderGroupConsumption', () => {
   const otherMarketId: Hex = `0x${'55'.repeat(32)}`
   const otherGroupId: Hex = `0x${'66'.repeat(32)}`
 
-  const lowerPublication: OwnedLadderPublication = {
+  const lowerQuote: LadderQuoteSet = {
     marketId,
-    status: 'confirmed',
-    quote: {
-      marketId,
-      centerRateBps: 500n,
-      groupMode: 'per-book',
-      lower: [
-        { index: 0, rateBps: 450n, assets: 60n },
-        { index: 1, rateBps: 350n, assets: 40n }
-      ],
-      higher: []
-    },
-    groups: [{ groupId: lowerGroupId, side: 'lower', rungIndexes: [1, 0], ticks: [100n] }]
+    centerRateBps: 500n,
+    groupMode: 'per-book',
+    lower: [
+      { index: 0, rateBps: 450n, assets: 60n },
+      { index: 1, rateBps: 350n, assets: 40n }
+    ],
+    higher: []
   }
+  const lowerPublication = ownedPublication({
+    status: 'confirmed',
+    quote: lowerQuote,
+    groups: [{ groupId: lowerGroupId, side: 'lower', rungIndexes: [1, 0], ticks: [100n] }]
+  })
 
-  const higherPublication: OwnedLadderPublication = {
-    marketId,
+  const higherPublication = ownedPublication({
     status: 'confirmed',
     quote: {
       marketId,
@@ -155,7 +155,7 @@ describe('ownedLadderGroupConsumption', () => {
       higher: [{ index: 0, rateBps: 550n, assets: 80n }]
     },
     groups: [{ groupId: higherGroupId, side: 'higher', rungIndexes: [0], ticks: [100n] }]
-  }
+  })
 
   test('resolves each side rate independently when both sides reuse the same rung indexes', () => {
     expect(
@@ -207,15 +207,11 @@ describe('ownedLadderGroupConsumption', () => {
   })
 
   test('keeps the first publication that claims a repeated group id', () => {
-    const republished: OwnedLadderPublication = {
-      ...lowerPublication,
+    const republished = ownedPublication({
       status: 'reserved',
-      quote: {
-        ...lowerPublication.quote,
-        lower: [{ index: 0, rateBps: 410n, assets: 100n }]
-      },
+      quote: { ...lowerQuote, lower: [{ index: 0, rateBps: 410n, assets: 100n }] },
       groups: [{ groupId: lowerGroupId, side: 'lower', rungIndexes: [0], ticks: [100n] }]
-    }
+    })
 
     expect(
       ownedLadderGroupConsumption(
@@ -226,8 +222,7 @@ describe('ownedLadderGroupConsumption', () => {
   })
 
   test('restricts consumption to the requested strategy market', () => {
-    const foreign: OwnedLadderPublication = {
-      marketId: otherMarketId,
+    const foreign = ownedPublication({
       status: 'confirmed',
       quote: {
         marketId: otherMarketId,
@@ -237,7 +232,7 @@ describe('ownedLadderGroupConsumption', () => {
         higher: []
       },
       groups: [{ groupId: otherGroupId, side: 'lower', rungIndexes: [0], ticks: [100n] }]
-    }
+    })
     const groups = [indexedGroup(lowerGroupId, 0n, 100n), indexedGroup(otherGroupId, 0n, 50n)]
 
     expect(
@@ -330,12 +325,11 @@ describe('ownedLadderBookOffers near maturity', () => {
     expect(build(nearMaturity).bookOffers[0]!.tick).not.toBe(publishedSell!.tick)
 
     {
-      const publication: OwnedLadderPublication = {
-        marketId,
+      const publication = ownedPublication({
         status: 'reserved',
         quote,
         groups: published.groups
-      }
+      })
 
       expect(ownedLadderBookOffers([publication], [], marketId)).toEqual([
         {

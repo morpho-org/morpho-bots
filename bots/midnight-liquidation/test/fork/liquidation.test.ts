@@ -86,7 +86,7 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
   const stateDirectories: string[] = []
 
   beforeAll(async () => {
-    const fork = await startFork(8547) // see the port registry in harness.ts
+    const fork = await startFork(8547)
     anvil = fork.anvil
     rpcUrl = fork.rpcUrl
     test = testClient(rpcUrl)
@@ -136,7 +136,7 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
     const client = createDeploylessClient(config)
     const pair = { id: position.id, borrower: position.borrower, caller: executooor }
     const readPosition = async () => {
-      const read = await readMidnightLiquidationLens(client, MIDNIGHT, [pair])
+      const read = await readMidnightLiquidationLens(client, MIDNIGHT, { pairs: [pair] })
       return read.get(lensKey(position.id, position.borrower))
     }
     const seeded = await readPosition()
@@ -238,7 +238,7 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
           complete: true
         }),
         readLens: (pairs, at) =>
-          readMidnightLiquidationLens(client, MIDNIGHT, pairs, at.hash as Hex)
+          readMidnightLiquidationLens(client, MIDNIGHT, { pairs, blockHash: at.hash as Hex })
       },
       markets: { initial: listed() },
       refreshMarkets: async () => listed(),

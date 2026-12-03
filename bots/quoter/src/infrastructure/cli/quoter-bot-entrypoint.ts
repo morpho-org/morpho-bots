@@ -67,20 +67,23 @@ const failureMessage = (error: unknown) => {
  * Runs one quoter-bot CLI invocation and maps sanitized output to a process exit contract.
  * @param application - Composed CLI application.
  * @param argv - User arguments without runtime/executable prefixes.
- * @param output - Standard output and error writers.
- * @param runtime - Optional graceful-shutdown signal for continuous commands.
- * @param observability - Optional mirror for sanitized records and unexpected error classifications.
  * @returns Zero on success and one after a sanitized failure has been emitted.
  * @remarks Output is human-readable unless `--json` selects one JSON Lines record per value.
- * Failure reports exclude causes, provider payloads, and credentials and always include an
- * explicit error message.
+ * The runtime signal stops continuous commands gracefully. Failure reports, including mirrored
+ * records, carry a message but exclude causes, provider payloads, and credentials.
  */
 export const runQuoterBotEntrypoint = async (
   application: QuoterBotApplication,
   argv: readonly string[],
-  output: EntrypointOutput,
-  runtime: Pick<CliRuntimeOptions, 'signal'> = {},
-  observability?: EntrypointObservability
+  {
+    output,
+    runtime = {},
+    observability
+  }: {
+    output: EntrypointOutput
+    runtime?: Pick<CliRuntimeOptions, 'signal'>
+    observability?: EntrypointObservability
+  }
 ) => {
   const optionDelimiter = argv.indexOf('--')
   const json = argv

@@ -2,14 +2,15 @@ import type { KernelState } from '@repo/kernel'
 import type { Hex } from 'viem'
 
 import { MarketUtils } from '@morpho-org/midnight-sdk'
+import { midnightCommitmentId } from '@repo/validators'
 
 import type { LiveView } from '../../application/engine/decision'
 import type { HeldBuyGroup, WorldOwnership } from '../../application/engine/world'
-import type { LadderQuoteSet } from '../../domain/ladder'
 import type { BootstrapOffer } from '../../domain/position-bootstrap'
 import type { KernelGroup } from '../../kernel'
-import type { LadderGroupReference } from '../ladder/ladder-group-ownership.utils'
+import type { LadderGroupState, LadderPublication } from '../ladder/ladder-group-ownership.utils'
 
+import { durableLadderGroups } from '../ladder/ladder-group-ownership.utils'
 import { type GroupCache, kernelGroups, liveMarketOf, retainGroups } from './quoter-ownership'
 
 /**
@@ -17,13 +18,7 @@ import { type GroupCache, kernelGroups, liveMarketOf, retainGroups } from './quo
  * outlive the plan: the kernel's witness holds the offers, never the quote they were cut from.
  */
 export type Publication =
-  | Readonly<{
-      workflow: 'ladder'
-      intentId: string
-      marketId: Hex
-      quote: LadderQuoteSet
-      groups: readonly LadderGroupReference[]
-    }>
+  | (Readonly<{ workflow: 'ladder' }> & LadderPublication)
   | Readonly<{
       workflow: 'bootstrap'
       intentId: string
@@ -68,6 +63,16 @@ const retiredUnitsCapped = (group: KernelGroup) => {
   return group.state === 'retired' && buys.length > 0 && buys.every(offer => offer.maxUnits !== 0n)
 }
 
+/** A kept group's state; a group no entry holds yet is only kept while its plan executes. */
+const ladderGroupState = (state: KernelState | undefined, groupId: Hex): LadderGroupState => {
+  const entry = state?.entries[midnightCommitmentId(groupId)]
+  if (entry?.state === 'revoking')
+    return entry.retireEvidence === undefined ? 'withdrawing' : 'cancelled'
+  if (entry?.state === 'exposed' || entry?.state === 'live')
+    return entry.compensate ? 'withdrawing' : 'live'
+  return 'pending'
+}
+
 /**
  * The maker's holdings from the kernel's entries and this run's publications. A publication whose
  * plan still executes is reserved while none of its groups is retired; once the plan ends it stays
@@ -83,12 +88,15 @@ export const holdingsOf = (
   publications: readonly Publication[],
   {
     v0GroupIds,
-    cache = new Map()
+    cache = new Map(),
+    accepted = {}
   }: {
     /** Configured V0 bootstrap group ids, always counted as owned. */
     v0GroupIds: readonly Hex[]
     /** Groups decoded by earlier reads, trimmed to `state`'s entries; fresh per call by default. */
     cache?: GroupCache
+    /** Each ladder desk's settled components; none for a reader that decides nothing. */
+    accepted?: WorldOwnership['accepted']
   }
 ): WorldOwnership => {
   const groups = groupsOf(state, cache)
@@ -99,12 +107,23 @@ export const holdingsOf = (
     executing(intentId) ? !retired.has(lower(groupId)) : held.has(lower(groupId))
   const ladderPublications = publications.flatMap(publication => {
     if (publication.workflow !== 'ladder') return []
-    const groupsKept = publication.groups.filter(group => kept(publication.intentId, group.groupId))
-    if (groupsKept.length === 0) return []
-    const status = executing(publication.intentId) ? 'reserved' : 'confirmed'
-    const { marketId, quote } = publication
-    return [{ marketId, quote, groups: groupsKept, status } as const]
+    const { intentId, deskId } = publication
+    const components = Object.fromEntries(
+      Object.entries(publication.components).map(([componentId, component]) => [
+        componentId,
+        { ...component, funded: component.funded.filter(group => kept(intentId, group.groupId)) }
+      ])
+    )
+    if (Object.values(components).every(component => component.funded.length === 0)) return []
+    const status = executing(intentId) ? 'reserved' : 'confirmed'
+    return [{ intentId, deskId, components, status } as const]
   })
+  const ladderGroupStates = Object.fromEntries(
+    durableLadderGroups(ladderPublications).map(group => [
+      group.groupId,
+      ladderGroupState(state, group.groupId)
+    ])
+  )
   const bootstrap = publications.flatMap(publication =>
     publication.workflow === 'bootstrap' && kept(publication.intentId, publication.groupId)
       ? [publication]
@@ -115,6 +134,8 @@ export const holdingsOf = (
     .map(group => group.groupId)
   return {
     ladderPublications,
+    ladderGroupStates,
+    accepted,
     bootstrapGroupIds: [
       ...new Set([
         ...v0GroupIds.map(lower),
@@ -158,7 +179,7 @@ export const createQuoterOwnership = (
       return [
         ...new Set([
           ...owned.bootstrapGroupIds,
-          ...owned.ladderPublications.flatMap(p => p.groups.map(group => lower(group.groupId))),
+          ...durableLadderGroups(owned.ladderPublications).map(group => lower(group.groupId)),
           ...groupsOf(state(), cache).map(group => group.groupId)
         ])
       ]

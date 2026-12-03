@@ -1,10 +1,8 @@
 import fs from 'node:fs'
 import { defineConfig } from 'vitest/config'
 
-// Workspace runner: every member that carries tests is a project. The bots with soltag lenses hold
-// their own vitest.config.ts (soltag `sol``` transform + fork-suite env files); the rest run with
-// defaults rooted at their own directory. The public mirror ships a subset of these members, so
-// absent ones are dropped rather than failing the run.
+// Bots with soltag lenses need their own config for the transform and fork env. Other members
+// use project defaults; the public mirror omits members it doesn't ship.
 const members = [
   'packages/contracts',
   'packages/utils',

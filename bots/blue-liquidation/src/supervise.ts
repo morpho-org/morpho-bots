@@ -1,10 +1,8 @@
 import type { ReportCommand } from '@repo/kernel'
 import type { JournalRunCap, LiveLog, Logger } from '@repo/kit'
 
-import { GraphFailedError } from '@repo/engine'
+import { runnerFailure } from '@repo/kit'
 import { tryCatch } from '@repo/utils'
-
-import { revertReason } from './revert.utils'
 
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM'] as const
 
@@ -19,8 +17,7 @@ export async function superviseKernelBot(
     live: Pick<LiveLog, 'flush'>
   }>,
   runCapReached: Promise<JournalRunCap>,
-  logger: Logger,
-  shutdownFields: () => Record<string, unknown>
+  { logger, shutdownFields }: { logger: Logger; shutdownFields: () => Record<string, unknown> }
 ): Promise<0 | 1> {
   let settled = false
   const shutdown = (signal: NodeJS.Signals) => {
@@ -38,13 +35,7 @@ export async function superviseKernelBot(
   for (const signal of STOP_SIGNALS) process.off(signal, shutdown)
   running.live.flush()
   if (stopped.error) {
-    const failed = stopped.error instanceof GraphFailedError ? stopped.error : undefined
-    const report = failed?.stop as ReportCommand | undefined
-    logger.error('runner.failed', {
-      error: revertReason(failed ? failed.cause : stopped.error),
-      ...(failed && { origin: failed.origin }),
-      ...(report && { outcome: report.outcome, reason: report.reason, open: report.open })
-    })
+    logger.error('runner.failed', runnerFailure(stopped.error))
     return 1
   }
   const { outcome, reason, open } = stopped.data

@@ -218,8 +218,7 @@ const finalizeHead = async (handle: AnvilHandle) => {
 const whileMining = async <T>(
   handle: AnvilHandle,
   work: Promise<T>,
-  what: string,
-  ms = 120_000
+  { what, ms = 120_000 }: { what: string; ms?: number }
 ) => {
   const miner = setInterval(
     () =>
@@ -284,8 +283,7 @@ const reportedResults = (records: readonly Completed[]) =>
 const startWriter = async (
   handle: AnvilHandle,
   config: ConfigService,
-  strategies: Readonly<Record<Strategy, boolean>>,
-  loaded?: QuoterSigner
+  { strategies, loaded }: { strategies: Readonly<Record<Strategy, boolean>>; loaded?: QuoterSigner }
 ) => {
   const identity = config.identity
   if (identity.readOnly) throw new TypeError('a writer needs a signing identity')
@@ -307,7 +305,7 @@ const startWriter = async (
           cycles[event.workflow] = [...(cycles[event.workflow] ?? []), event]
       }
     }),
-    'the kernel to start'
+    { what: 'the kernel to start' }
   )
   writers.push(engine)
   /** Waits until every market is steady, and returns the cycle that shows it. */
@@ -340,7 +338,7 @@ const startWriter = async (
     /** Withdraws everything and stops, as a graceful shutdown does. */
     stop: async () => {
       engine.stop()
-      return whileMining(handle, engine.stopped, 'the kernel to stop')
+      return whileMining(handle, engine.stopped, { what: 'the kernel to stop' })
     }
   }
 }
@@ -399,7 +397,9 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
     const externalOfferTimestamp = baselineBlock.timestamp + 1n
     await anvil.client.setNextBlockTimestamp({ timestamp: externalOfferTimestamp })
     await publishMakerSell(anvil, api, 6_744n)
-    const probe = await startWriter(anvil, config, { ladder: false, bootstrap: true })
+    const probe = await startWriter(anvil, config, {
+      strategies: { ladder: false, bootstrap: true }
+    })
     expect(await probe.steady('bootstrap')).toMatchObject([
       { status: 'applied', action: 'publish' }
     ])
@@ -425,7 +425,9 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
         await anvil.client.setNextBlockTimestamp({ timestamp: externalOfferTimestamp })
         expect((await publishMakerSell(anvil, api, spreadCase.sellTick)).status).toBe('success')
         expect(await api.activeOffers()).toHaveLength(1)
-        const writer = await startWriter(anvil, config, { ladder: false, bootstrap: true })
+        const writer = await startWriter(anvil, config, {
+          strategies: { ladder: false, bootstrap: true }
+        })
         const result = await writer.steady('bootstrap')
         expect(result, spreadCase.label).toMatchObject([{ status: 'applied', action: 'publish' }])
         const active = await api.activeOffers()
@@ -452,7 +454,9 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
     const baseline = await anvil.client.snapshot()
     try {
       const config = ConfigService.from(environment(anvil.rpcUrl, api.baseUrl))
-      const runtime = await startWriter(anvil, config, { ladder: true, bootstrap: false })
+      const runtime = await startWriter(anvil, config, {
+        strategies: { ladder: true, bootstrap: false }
+      })
       expect(await runtime.steady('ladder')).toMatchObject([{ action: 'publish' }])
       expect(await api.activeOffers()).toHaveLength(3)
       expect((await publishMakerSell(anvil, api, 6_744n)).status).toBe('success')
@@ -468,7 +472,9 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
     try {
       const config = ConfigService.from(environment(anvil.rpcUrl, api.baseUrl))
       expect((await publishMakerSell(anvil, api, 0n)).status).toBe('success')
-      const runtime = await startWriter(anvil, config, { ladder: true, bootstrap: false })
+      const runtime = await startWriter(anvil, config, {
+        strategies: { ladder: true, bootstrap: false }
+      })
       expect(await runtime.steady('ladder')).toMatchObject([
         { status: 'applied', action: 'publish' }
       ])
@@ -500,14 +506,18 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
 
     // An enrolling start beside an existing ledger is refused, and the writer fails to start.
     const refused = await startWriter(anvil, ConfigService.from(applicationEnvironment), {
-      ladder: false,
-      bootstrap: true
+      strategies: {
+        ladder: false,
+        bootstrap: true
+      }
     }).catch((error: unknown) => error)
     expect(refused).toBeInstanceOf(QuoterStartError)
     expect((refused as QuoterStartError).report.outcome).toBe('refused')
     // A later process holds no quote for what it adopts, so it withdraws it before quoting again.
     const config = ConfigService.from({ ...applicationEnvironment, KERNEL_ENROLLMENT: 'enrolled' })
-    const bootstrap = await startWriter(anvil, config, { ladder: false, bootstrap: true })
+    const bootstrap = await startWriter(anvil, config, {
+      strategies: { ladder: false, bootstrap: true }
+    })
     expect(await bootstrap.steady('bootstrap')).toMatchObject([
       { status: 'applied', action: 'publish' }
     ])
@@ -545,8 +555,10 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
       LADDER_MARKETS: ladderConfiguration('0', '10', '1000000000')
     }
     const ladder = await startWriter(anvil, ConfigService.from(ladderEnvironment), {
-      ladder: true,
-      bootstrap: false
+      strategies: {
+        ladder: true,
+        bootstrap: false
+      }
     })
     expect(await ladder.steady('ladder')).toEqual([
       { marketId: MARKET_ID, status: 'applied', action: 'publish', reason: 'publish' }
@@ -575,7 +587,7 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
         KERNEL_ENROLLMENT: 'enrolled',
         LADDER_MARKETS: ladderConfiguration('500', '10', '1000000000')
       }),
-      { ladder: true, bootstrap: false }
+      { strategies: { ladder: true, bootstrap: false } }
     )
     expect(await recentered.steady('ladder')).toMatchObject([
       { action: 'publish', reason: 'publish' }
@@ -595,7 +607,7 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
         ...ladderEnvironment,
         LADDER_MARKETS: ladderConfiguration('-100', '1000', '1000000000')
       }),
-      { ladder: true, bootstrap: false }
+      { strategies: { ladder: true, bootstrap: false } }
     )
     expect(await sellRuntime.steady('ladder')).toMatchObject([
       { action: 'publish', reason: 'publish' }
@@ -632,7 +644,9 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
         ...environment(handle.rpcUrl, api.baseUrl),
         REDEEM_WITHDRAWABLE: 'true'
       })
-      const bootstrap = await startWriter(handle, config, { ladder: false, bootstrap: true })
+      const bootstrap = await startWriter(handle, config, {
+        strategies: { ladder: false, bootstrap: true }
+      })
       expect(await bootstrap.steady('bootstrap')).toMatchObject([
         { status: 'applied', action: 'publish' }
       ])
@@ -670,7 +684,7 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
           if (record.event?.startsWith('kernel.')) console.info(JSON.stringify(event, jsonBigint))
         }
       }),
-      'a read-only bootstrap'
+      { what: 'a read-only bootstrap' }
     )
 
     expect(result).toMatchObject([{ action: 'publish' }])
@@ -733,12 +747,10 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
     try {
       await setMakerAuthorization(anvil, DELEGATED_SIGNER.address, true)
       const config = ConfigService.from(delegatedEnvironment(anvil.rpcUrl, api.baseUrl))
-      const bootstrap = await startWriter(
-        anvil,
-        config,
-        { ladder: false, bootstrap: true },
-        await delegatedSigner(config)
-      )
+      const bootstrap = await startWriter(anvil, config, {
+        strategies: { ladder: false, bootstrap: true },
+        loaded: await delegatedSigner(config)
+      })
 
       expect(await bootstrap.steady('bootstrap')).toMatchObject([
         { status: 'applied', action: 'publish' }
@@ -758,12 +770,10 @@ describe('quoter-bot workflow on a pinned Base fork', () => {
     try {
       await setMakerAuthorization(anvil, DELEGATED_SIGNER.address, true)
       const config = ConfigService.from(delegatedEnvironment(anvil.rpcUrl, api.baseUrl))
-      const bootstrap = await startWriter(
-        anvil,
-        config,
-        { ladder: false, bootstrap: true },
-        await delegatedSigner(config)
-      )
+      const bootstrap = await startWriter(anvil, config, {
+        strategies: { ladder: false, bootstrap: true },
+        loaded: await delegatedSigner(config)
+      })
       expect(await bootstrap.steady('bootstrap')).toMatchObject([
         { status: 'applied', action: 'publish' }
       ])

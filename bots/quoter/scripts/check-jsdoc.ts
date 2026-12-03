@@ -161,9 +161,7 @@ const returnsPromise = (node: ts.Node, sourceFile: ts.SourceFile) => {
 const inspectCallable = (
   sourceFile: ts.SourceFile,
   node: ts.Node,
-  declaration: string,
-  file: string,
-  failures: JSDocFailure[]
+  { declaration, file, failures }: { declaration: string; file: string; failures: JSDocFailure[] }
 ) => {
   const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
   const fail = (rule: Rule, message: string) =>
@@ -242,7 +240,7 @@ export const inspectJSDocSource = (file: string, source: string): JSDocInspectio
   const failures: JSDocFailure[] = []
   const inspect = (node: ts.Node, declaration: string) => {
     declarations.push(declaration)
-    inspectCallable(sourceFile, node, declaration, file, failures)
+    inspectCallable(sourceFile, node, { declaration, file, failures })
   }
 
   // oxlint-disable-next-line complexity

@@ -11,6 +11,7 @@ import {
   createJournalFileSink,
   createLogger,
   simulateLiquidationExec,
+  startupErrorLine,
   withLogging
 } from '@repo/kit'
 import {
@@ -26,14 +27,15 @@ import { join } from 'node:path'
 import { erc20Abi } from 'viem'
 import { getBalance, readContract } from 'viem/actions'
 
+import type { LensInput } from './state/lens.sol'
+
 import { loadConfig } from './config'
 import { createApiCandidateSource, discoverCandidates } from './discovery/borrowers'
-import { CandidatesApiRefusedError } from './errors'
+import { CandidatesApiRefusedError, InvalidConfigError } from './errors'
 import { describeFailure } from './failure'
 import { LIQUIDATOR_GRAPH } from './graph'
 import { liquidatorAccount, liquidatorKernel } from './kernel'
 import { composeQuoting } from './quotes'
-import { revertReason } from './revert.utils'
 import { startLiquidator } from './run'
 import { liquidatorSettings } from './settings'
 import { readBlueLiquidationLens } from './state/lens.sol'
@@ -61,13 +63,11 @@ async function main() {
   })
 
   const client = createDeploylessClient(config)
-  await assertContractDeployed(
-    client,
-    config.executooorAddress,
-    'EXECUTOOOR_ADDRESS',
-    'deploy it with `bun run --filter @repo/contracts deploy:executor`'
-  )
-  await assertContractDeployed(client, config.morpho, 'Morpho singleton')
+  await assertContractDeployed(client, config.executooorAddress, {
+    label: 'EXECUTOOOR_ADDRESS',
+    hint: 'deploy it with `bun run --filter @repo/contracts deploy:executor`'
+  })
+  await assertContractDeployed(client, config.morpho, { label: 'Morpho singleton' })
 
   // Enabled venues are inferred from which venue API keys are present (loadConfig already enforced
   // the no-key → detection-only opt-in). Keys are read HERE, at the point of use, and live only in
@@ -109,10 +109,8 @@ async function main() {
     timeoutMs: config.quoting.quoteTimeoutMs
   })
 
-  // Venue selector: caches each venue's rate curve per pair from log-scaled indicative probes.
-  // Decimals are read once per collateral (memoized in the selector); the collateral set is bounded
-  // by the discovered markets, so these are a handful of one-off reads over the process lifetime. No
-  // `usdPriceOf` is wired here, so the ladder stays denominated in whole collateral tokens.
+  // The probe ladder uses whole collateral tokens because this bot has no USD price source.
+  // The selector memoizes decimals per discovered collateral.
   const venueSelector = createVenueSelector({
     venues,
     chainId: config.chainId,
@@ -124,12 +122,9 @@ async function main() {
     logger
   })
 
-  // Pre-swap converters for exotic collateral (ERC-4626 shares, Pendle PTs → underlying).
-  // Auto-detecting with per-process memoization. `erc4626` first: a memoized eth_call beats consulting
-  // the markets list. Pendle is only constructed on chains it is deployed to — elsewhere a
-  // cold-cache markets outage would fail plain-collateral quotes too. The Pendle markets list is
-  // cached in-process for the bot's lifetime (a 6h TTL inside the unwrapper handles staleness), so
-  // it is built once here.
+  // Try the memoized ERC-4626 detection before consulting Pendle's markets list.
+  // Construct Pendle only where deployed so an unsupported chain's cold-cache failure
+  // can't block plain collateral. The unwrapper refreshes the list on its own TTL.
   const pendle = PENDLE_CHAIN_IDS.has(config.chainId)
     ? createPendlePtUnwrapper({
         client: httpClient,
@@ -152,11 +147,8 @@ async function main() {
     logger
   })
 
-  // Borrower discovery: poll the Morpho API's liquidation candidates (cursor-paginated, listed
-  // markets only, over-inclusive by health-factor cutoff). Only (marketId, borrower) is consumed —
-  // the market's immutable params are recovered onchain via idToMarketParams(id) and cached (params
-  // never change per id), and the lens re-reads every pair fresh, so the API is a coverage source,
-  // never the source of truth.
+  // The listed-market API discovers candidate IDs and borrowers; it doesn't supply sizing data.
+  // Recover immutable params from `idToMarketParams` and re-read positions in the lens.
   const fetchPage = createApiCandidateSource({
     url: config.discovery.apiUrl,
     apiKey: config.discovery.apiKey,
@@ -172,7 +164,7 @@ async function main() {
     const probe = await tryCatch(discover())
     if (probe.error instanceof CandidatesApiRefusedError) throw probe.error
     if (probe.error) {
-      logger.warn('discovery.startup_error', { detail: revertReason(probe.error) })
+      logger.warn('discovery.startup_error')
     } else {
       logger.info('discovery.startup', {
         chainId: config.chainId,
@@ -196,11 +188,14 @@ async function main() {
   void heartbeatMonitor.start()
 
   // Scoped to the lens read: viem-dlc emits per outermost request inside the scope.
-  const readLens = (pairs: Parameters<typeof readBlueLiquidationLens>[2], at: KernelHead) =>
-    withLogging(() => readBlueLiquidationLens(client, config.morpho, pairs, at.hash as Hex), {
-      logger: logger.layer,
-      lens: 'blue-liquidation'
-    })
+  const readLens = (pairs: readonly LensInput[], at: KernelHead) =>
+    withLogging(
+      () => readBlueLiquidationLens(client, config.morpho, { pairs, blockHash: at.hash as Hex }),
+      {
+        logger: logger.layer,
+        lens: 'blue-liquidation'
+      }
+    )
   const kernel = liquidatorKernel(settings, { config, account, logger })
   const journal = await createJournalFileSink({
     directory: join(config.kernel.stateDirectory, 'journal'),
@@ -228,15 +223,20 @@ async function main() {
     logger
   })
 
-  process.exitCode = await superviseKernelBot(running, journal.runCapReached, logger, () => ({
-    venues: venueSelector.snapshot()
-  }))
+  process.exitCode = await superviseKernelBot(running, journal.runCapReached, {
+    logger,
+    shutdownFields: () => ({
+      venues: venueSelector.snapshot()
+    })
+  })
 }
 
 main().catch(error => {
-  // Config/client never came up, so we cannot honor LOG_LEVEL — emit the failure directly, exit non-zero.
   console.error(
-    JSON.stringify({ level: 'error', event: 'startup.error', error: revertReason(error) })
+    startupErrorLine(error, [
+      [InvalidConfigError, 'invalid_config'],
+      [CandidatesApiRefusedError, 'candidates_api_refused']
+    ])
   )
   process.exitCode = 1
 })

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../src/logger'
 
 import { createCpuProfiler, summarizeProfile } from '../src/cpu-profile'
+import { poisoned, SECRET } from '../src/testing'
 import { about, leaves, lists } from './log-values'
 
 const frame = (functionName: string, url: string) => ({
@@ -154,11 +155,11 @@ describe('createCpuProfiler', () => {
     expect(listening()).toBe(0)
   })
 
-  it('swallows a profiling failure, logging only its name', async () => {
+  it('swallows a profiling failure, logging none of its error', async () => {
     vi.useFakeTimers()
     const { logger, logged } = lines()
     const fake = fakeSession(async () => {
-      throw new TypeError('inspector unavailable at /secret/path')
+      throw poisoned(new TypeError(SECRET))
     })
     const profiler = createCpuProfiler({
       logger,
@@ -171,6 +172,8 @@ describe('createCpuProfiler', () => {
     profiler.stop()
     expect(fake.session.disconnect).toHaveBeenCalledOnce()
     expect(logged).toHaveLength(1)
-    expect(equalSets(leaves(logged[0]), ['delay', 'TypeError'])).toBe(true)
+    expect(leaves(logged[0])).toStrictEqual(['delay'])
+    expect(JSON.stringify(logged)).not.toContain(SECRET)
+    expect(JSON.stringify(logged)).not.toContain('rpc.example')
   })
 })

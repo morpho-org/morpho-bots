@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
  * The intent id of a run's `n`th submission for a key, and of the task it carries out when it names
  * one; its prefix attributes the key's entries. A task name holds no `.` or `#`.
  */
-export const intentIdOf = (key: string, runId: string, n: number, task?: string) =>
+export const intentIdOf = (key: string, runId: string, { n, task }: { n: number; task?: string }) =>
   `${key}#${runId}.${n}${task === undefined ? '' : `.${task}`}`
 
 /** The key, run and task of an intent id this library issued, or undefined for any other. */

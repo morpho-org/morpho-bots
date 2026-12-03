@@ -9,14 +9,9 @@ import { createTestClient, createWalletClient, http, parseEther, publicActions }
 import { privateKeyToAccount } from 'viem/accounts'
 import { base } from 'viem/chains'
 
-// The 0xAdedD8ab… deployment is fresh, so it has no organic debt positions to pin. Instead the suite
-// MINTS its own liquidatable WETH/USDC position inside the fork via `seedLiquidatablePosition`
-// (test/fork/seed.ts): it clones a real curator-trusted WETH/USDC oracle + params, opens a healthy
-// position through the real `take` offer-book path (exercising the new 336b924a offer typehashes
-// end-to-end), then the suite warps past `maturity` to make it post-maturity liquidatable. FORK_BLOCK
-// is a fixed block shortly after the deploy so the WETH oracle price and the WETH/USDC pool are
-// deterministic; RPC_URL_8453 must be an archive endpoint that serves it (CI secret; locally set it in
-// .env.test.local — loaded explicitly by vitest.config.ts via vite's loadEnv).
+// Seed a healthy WETH/USDC position through the real offer path, then warp past maturity.
+// The pinned Base block stabilizes oracle prices and pool state; this needs an archive
+// `RPC_URL_8453` (use `.env.test.local` locally).
 const FORK_BLOCK = 48_300_000n
 export const MIDNIGHT = '0xAdedD8ab6dE832766Fedf0FaC4992E5C4D3EA18A' as Address
 
@@ -33,17 +28,13 @@ export const WETH_USDC_ORACLE = '0xFEa2D58cEfCb9fcb597723c6bAE66fFE4193aFE4' as 
 export const LLTV = 860000000000000000n // 0.86 WAD (enabled onchain)
 export const LIQUIDATION_CURSOR = 250000000000000000n // 0.25 WAD (enabled by the seeder via configurator)
 
-// Loan-as-collateral params, matching the live Base markets: the loan token (USDC) is its own
-// collateral, priced by an identity oracle (price = 1e36, i.e. 1 USDC = 1 USDC). The 98% lltv is
-// deliberate — it exists so the ~60bps incentive covers a liquidator's gas. Both values may be
-// unenabled on this deployment; the seeder enables them via the configurator.
+// The identity oracle prices loan-as-collateral at 1:1. Use 98% LLTV to exercise the live
+// market shape with an incentive that covers gas; the seeder enables unsupported parameters.
 export const LOAN_COLLATERAL_LLTV = 980000000000000000n // 0.98 WAD
 export const LOAN_COLLATERAL_CURSOR = 300000000000000000n // 0.30 WAD
 
-// Fork-local address for the identity oracle stand-in — arbitrary, nothing is deployed here on Base.
-// The protocol ships a real one at 0x4429112b3C00b40Cf295db81cfcdE39d7d5ADC1d, but it was deployed
-// for the Aug-2026 loan-as-collateral markets, i.e. AFTER FORK_BLOCK, so calling it on this fork
-// reverts with "returned no data". See {@link deployIdentityOracle}.
+// Install a fork-local identity oracle: the live one was deployed after `FORK_BLOCK`.
+// See {@link deployIdentityOracle}.
 export const IDENTITY_ORACLE = '0x00000000000000000000000000000000000d0c01' as Address
 export const CONFIGURATOR = '0xcBa28b38103307Ec8dA98377ffF9816C164f9AFa' as Address
 export const ECRECOVER_RATIFIER = '0xd6e70365C8E8DDa9a4ca662C07bbE663b017755E' as Address
@@ -103,19 +94,9 @@ async function waitForRpc(url: string, timeoutMs = 30_000): Promise<void> {
   throw new Error(`anvil RPC at ${url} not ready within ${timeoutMs}ms${detail}`)
 }
 
-// Anvil port registry — vitest runs test FILES IN PARALLEL, so every fork suite in the repo must
-// claim a distinct port:
-//   8545 bots/blue-liquidation      fork/liquidation
-//   8546 bots/quoter         e2e/setup-check
-//   8547 bots/midnight-liquidation  fork/liquidation
-//   8549 bots/quoter            e2e/quoter-bot
-//   8551 packages/kit               kernel.anvil (local chain, no fork)
-//   8552 framework/kernel           host.anvil (local chain, no fork)
-//   8553 bots/quoter            e2e/market-lens.fork
-//   8554 bots/roller                fork/rehearsal
 /**
  * Boots an anvil instance forking Base at FORK_BLOCK (chain id pinned to Base so signatures match).
- * `port` is explicit so parallel fork test files never collide — see the registry above.
+ * Use a distinct port for parallel suites; see docs/CONVENTIONS.md#anvil-ports.
  * Requires the `anvil` binary on PATH (Foundry locally; foundry-toolchain in CI) and `FORK_URL`.
  */
 export async function startFork(port = 8545): Promise<{ anvil: ForkHandle; rpcUrl: string }> {

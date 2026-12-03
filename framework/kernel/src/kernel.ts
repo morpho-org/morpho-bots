@@ -1,3 +1,4 @@
+import { FrameworkInvariantError, required } from '@repo/engine'
 import { createHash } from 'node:crypto'
 
 import type { Pruned } from './activity'
@@ -32,7 +33,6 @@ import type {
   RefusalCode,
   ValidatorReading,
   Release,
-  ReleasePayload,
   Resolution,
   Resources,
   SignedBid,
@@ -173,7 +173,7 @@ const stepsDefect = (steps: unknown): string | undefined => {
 }
 
 const originOf = (step: Step): Origin => ({
-  payload: step.payload!,
+  payload: required(step.payload, 'step.payload'),
   ...(step.witness === undefined ? {} : { witness: step.witness })
 })
 
@@ -195,9 +195,17 @@ const remainingOf = (entry: Entry): Resources =>
  * of its own: the record at its terms holds a candidate of this step, or is a recovery plan's target.
  */
 export const occupiesNonce = (state: KernelState, plan: Plan): boolean =>
-  plan.terms !== undefined &&
-  state.nonces[plan.terms.nonce] !== undefined &&
-  (plan.recovery !== undefined || stepCandidates(state, plan).length > 0)
+  occupiedNonce(state, plan) !== undefined
+
+const occupiedNonce = (state: KernelState, plan: Plan): NonceRecord | undefined => {
+  if (!plan.terms) return undefined
+  const record = state.nonces[plan.terms.nonce]
+  if (!record) return undefined
+  return plan.recovery !== undefined ||
+    record.candidates.some(c => c.intentId === plan.intentId && c.step === plan.cursor)
+    ? record
+    : undefined
+}
 
 /** The candidates the plan's current step has committed, all at the one nonce its terms name. */
 const stepCandidates = (state: KernelState, plan: Plan): Candidate[] =>
@@ -220,7 +228,8 @@ export const holds = (config: KernelConfig, state: KernelState): Record<string, 
     const exclusive: Record<string, bigint> = {}
     for (const candidate of record.candidates) {
       for (const [key, amount] of Object.entries(candidate.consumes)) {
-        exclusive[key] = (exclusive[key] ?? 0n) > amount ? exclusive[key]! : amount
+        const previous = exclusive[key]
+        exclusive[key] = previous !== undefined && previous > amount ? previous : amount
       }
     }
     addTo(total, exclusive)
@@ -364,7 +373,11 @@ export const createKernel = (config: KernelConfig) => {
       s.lifecycle.kind === 'stopped' || (s.lifecycle.kind === 'idle' && event.type !== 'Start')
     if (closed) {
       answerClosed(out, event, s.lifecycle.kind)
-      return { state: s, commands: out, activity: activityOf(previous, event, s, out, NO_PRUNE) }
+      return {
+        state: s,
+        commands: out,
+        activity: activityOf(previous, event, { after: s, commands: out, pruned: NO_PRUNE })
+      }
     }
     const pruned: Pruned = { nonces: [], plans: [] }
     prunedFrom.set(s, pruned)
@@ -376,8 +389,24 @@ export const createKernel = (config: KernelConfig) => {
     } catch {
       refuseUncloneable(s, out, event)
     }
-    if (cloned) handle(s, out, cloned)
-    if (s.lifecycle.kind !== 'stopped') afterEvent(s, out)
+    try {
+      if (cloned) handle(s, out, cloned)
+      if (s.lifecycle.kind !== 'stopped') afterEvent(s, out)
+    } catch (error) {
+      if (!(error instanceof FrameworkInvariantError)) throw error
+      const stopped = structuredClone(previous)
+      const report: Command[] = []
+      stop(stopped, report, { outcome: 'unsafe', reason: error.message })
+      return {
+        state: stopped,
+        commands: report,
+        activity: activityOf(previous, event, {
+          after: stopped,
+          commands: report,
+          pruned: NO_PRUNE
+        })
+      }
+    }
     if (event.type === 'Head') {
       pruneHeaders(s)
       pruneRetired(s)
@@ -385,7 +414,9 @@ export const createKernel = (config: KernelConfig) => {
     return {
       state: s,
       commands: structuredClone(out),
-      activity: structuredClone(activityOf(previous, event, s, out, pruned, alarms))
+      activity: structuredClone(
+        activityOf(previous, event, { after: s, commands: out, pruned, alarms })
+      )
     }
   }
 
@@ -394,7 +425,7 @@ export const createKernel = (config: KernelConfig) => {
     if (event.type === 'Submit' && typeof event.plan?.intentId === 'string')
       refuse(out, event.plan.intentId, asRefusal('lifecycle', lifecycle))
     if (event.type === 'Advance' && typeof event.intentId === 'string')
-      notify(out, event.intentId, 'stalled', lifecycle)
+      notify(out, event.intentId, { notice: 'stalled', reason: lifecycle })
   }
 
   /** An event holding a function or other uncloneable value is refused or ignored, never thrown. */
@@ -405,7 +436,7 @@ export const createKernel = (config: KernelConfig) => {
       event.type === 'Materialized' && Number.isSafeInteger(event.request)
         ? take(s, event.request, ['materialize'])
         : undefined
-    if (taken) return failPlan(s, out, taken.plan, UNSTORABLE)
+    if (taken) return failPlan(s, out, { plan: taken.plan, reason: UNSTORABLE })
     alarm(s, `malformed ${event.type} event ignored`)
   }
 
@@ -415,8 +446,7 @@ export const createKernel = (config: KernelConfig) => {
   const notify = (
     out: Command[],
     intentId: Id,
-    notice: Exclude<Notice, 'refused'>,
-    reason?: string
+    { notice, reason }: { notice: Exclude<Notice, 'refused'>; reason?: string }
   ): void => emit(out, { type: 'notify', intentId, notice, ...(reason ? { reason } : {}) })
   const refuse = (out: Command[], intentId: Id, refusal: Refusal): void =>
     emit(out, { type: 'notify', intentId, notice: 'refused', ...refusal })
@@ -428,9 +458,11 @@ export const createKernel = (config: KernelConfig) => {
   const notifyEnded = (
     out: Command[],
     plan: Plan,
-    notice: Exclude<Notice, 'refused'>,
-    reason?: string,
-    code?: Exclude<EndCode, 'cancelled'>
+    {
+      notice,
+      reason,
+      code
+    }: { notice: Exclude<Notice, 'refused'>; reason?: string; code?: Exclude<EndCode, 'cancelled'> }
   ): void => {
     const included = [...(plan.included ?? [])]
     const body = {
@@ -459,9 +491,10 @@ export const createKernel = (config: KernelConfig) => {
         return { ok: false, reason: `validator ${v.id} threw in claims` }
       }
     }
-    if (claimed.length === 0) return { ok: false, reason: 'no validator recognizes the action' }
+    const [validator] = claimed
+    if (!validator) return { ok: false, reason: 'no validator recognizes the action' }
     if (claimed.length > 1) return { ok: false, reason: 'ambiguous validator' }
-    return claimed[0]!
+    return validator
   }
 
   const readSafely = (
@@ -623,9 +656,10 @@ export const createKernel = (config: KernelConfig) => {
 
   /** Policy is the mode in force now, not at admission: a halt narrows every later step. */
   const reauthorized = (s: KernelState, plan: Plan): string | undefined => {
-    const step = plan.steps[plan.cursor]!
+    const step = plan.steps[plan.cursor]
+    if (!step?.payload) return 'no materialized action to authorize'
     const mode = plan.recovery || !mayIncreaseRisk(s) ? 'recovery' : 'normal'
-    const reading = authorize(step.payload!, step.witness, mode)
+    const reading = authorize(step.payload, step.witness, mode)
     return reading.ok ? undefined : `policy now refuses: ${reading.reason}`
   }
 
@@ -679,12 +713,12 @@ export const createKernel = (config: KernelConfig) => {
     if (s.lifecycle.kind !== 'running' && s.lifecycle.kind !== 'starting') return
     s.lifecycle = { kind: 'recovering', reason, since: s.now, alarmed: false }
     for (const id of s.planOrder) {
-      const plan = s.plans[id]!
+      const plan = required(s.plans[id], 's.plans[id]')
       if (plan.status !== 'executing' || !biddingUncommitted(plan) || lifecycleAllows(s, plan))
         continue
       const why = `recovering: ${reason}`
-      if (occupiesNonce(s, plan)) cancel(s, out, plan, why)
-      else failPlan(s, out, plan, why)
+      if (occupiesNonce(s, plan)) cancel(s, out, { plan, reason: why })
+      else failPlan(s, out, { plan, reason: why })
     }
   }
 
@@ -698,8 +732,7 @@ export const createKernel = (config: KernelConfig) => {
   const stop = (
     s: KernelState,
     out: Command[],
-    outcome: 'clean' | 'unsafe' | 'refused',
-    reason: string
+    { outcome, reason }: { outcome: 'clean' | 'unsafe' | 'refused'; reason: string }
   ) => {
     s.lifecycle = { kind: 'stopped', outcome, reason }
     emit(out, {
@@ -819,8 +852,7 @@ export const createKernel = (config: KernelConfig) => {
   const admittedPlan = (
     s: KernelState,
     input: PlanInput,
-    digest: string,
-    admitted: Admitted
+    { digest, admitted }: { digest: string; admitted: Admitted }
   ): Plan => ({
     intentId: input.intentId,
     ...(input.submissionId ? { submissionId: input.submissionId } : {}),
@@ -890,11 +922,14 @@ export const createKernel = (config: KernelConfig) => {
     if (trial !== s) alarmsFrom.set(trial, [])
     const setAside: Command[] = []
     if (replaced)
-      failPlan(trial, setAside, trial.plans[replaced.intentId]!, `superseded by ${input.intentId}`)
+      failPlan(trial, setAside, {
+        plan: required(trial.plans[replaced.intentId], 'trial.plans[replaced.intentId]'),
+        reason: `superseded by ${input.intentId}`
+      })
     const lifecycle = trial.lifecycle.kind
     const admitted = readSteps(trial, input, mayIncreaseRisk(trial) ? 'normal' : 'recovery')
     if ('code' in admitted) return admitted
-    const plan = admittedPlan(trial, input, digest, admitted)
+    const plan = admittedPlan(trial, input, { digest, admitted })
     const blocked = replaced && supersessionRefusal(replaced, plan)
     if (blocked) return blocked
     const conflict = conflicting(trial, plan)
@@ -918,8 +953,10 @@ export const createKernel = (config: KernelConfig) => {
   const submit = (
     s: KernelState,
     out: Command[],
-    submitted: PlanInput,
-    observations: readonly Observation[] = []
+    {
+      submitted,
+      observations = []
+    }: { submitted: PlanInput; observations?: readonly Observation[] }
   ): void => {
     const refuseAs = (refusal: Refusal) => refuse(out, submitted.intentId, refusal)
     const malformed = (reason: string) => refuseAs(asRefusal('malformed', reason))
@@ -947,8 +984,11 @@ export const createKernel = (config: KernelConfig) => {
         asRefusal('duplicate', `submission ${input.submissionId} conflicts with its first payload`)
       )
     }
-    if (first !== undefined) {
-      return notify(out, input.intentId, 'known', querySubmission(s, input.submissionId!))
+    if (first !== undefined && input.submissionId !== undefined) {
+      return notify(out, input.intentId, {
+        notice: 'known',
+        reason: querySubmission(s, input.submissionId)
+      })
     }
     const early = earlyRefusal(s, input)
     if (early) return refuseAs(early)
@@ -974,7 +1014,7 @@ export const createKernel = (config: KernelConfig) => {
     }
     s.plans[plan.intentId] = plan
     s.planOrder.push(plan.intentId)
-    notify(out, plan.intentId, 'admitted')
+    notify(out, plan.intentId, { notice: 'admitted' })
     advance(s, out, plan)
   }
 
@@ -1020,10 +1060,10 @@ export const createKernel = (config: KernelConfig) => {
       expiries.set(id, Math.min(expiries.get(id) ?? expiry, expiry))
     }
     for (const plan of Object.values(s.plans)) {
-      if (plan.status !== 'executing') continue
-      const seen = (plan.evidence ?? []).flatMap(fact => expiries.get(fact.id) ?? [])
+      if (plan.status !== 'executing' || plan.evidence === undefined) continue
+      const seen = plan.evidence.flatMap(fact => expiries.get(fact.id) ?? [])
       if (seen.length === 0) continue
-      const settled = !plan.evidence!.some(fact => seenTwice.has(fact.id))
+      const settled = !plan.evidence.some(fact => seenTwice.has(fact.id))
       const refreshed = settled && resting(s, plan) ? reread(s, plan) : undefined
       plan.notAfter =
         refreshed === undefined
@@ -1078,7 +1118,7 @@ export const createKernel = (config: KernelConfig) => {
     !plan.recovery &&
     !riskReducing(plan) &&
     plan.cursor > plan.stage &&
-    plan.steps[plan.cursor - 1]!.kind !== 'sign'
+    required(plan.steps[plan.cursor - 1], 'plan.steps[plan.cursor - 1]').kind !== 'sign'
 
   /**
    * A plan at a stage boundary parks before anything judges it, so the stage it just finished is
@@ -1091,11 +1131,11 @@ export const createKernel = (config: KernelConfig) => {
     if (atStageBoundary(plan)) {
       plan.phase = 'awaiting-advance'
       const lapsed = expired(s, plan)
-      return lapsed ? failPlan(s, out, plan, lapsed) : undefined
+      return lapsed ? failPlan(s, out, { plan, reason: lapsed }) : undefined
     }
     const refusal = decisionRefusal(s, plan)
-    if (refusal) return failPlan(s, out, plan, refusal)
-    const step = plan.steps[plan.cursor]!
+    if (refusal) return failPlan(s, out, { plan, reason: refusal })
+    const step = required(plan.steps[plan.cursor], 'plan.steps[plan.cursor]')
     if (!step.reading) {
       plan.phase = 'materialize'
       const n = request(s, plan, 'materialize')
@@ -1170,26 +1210,24 @@ export const createKernel = (config: KernelConfig) => {
   const materialized = (
     s: KernelState,
     out: Command[],
-    plan: Plan,
-    payload: Payload,
-    witness: unknown
+    { plan, payload, witness }: { plan: Plan; payload: Payload; witness: unknown }
   ): void => {
-    const step = plan.steps[plan.cursor]!
+    const step = required(plan.steps[plan.cursor], 'plan.steps[plan.cursor]')
     if (STEP_PAYLOAD[step.kind] !== payload.kind)
-      return failPlan(s, out, plan, 'step kind does not match payload')
+      return failPlan(s, out, { plan, reason: 'step kind does not match payload' })
     const mode = mayIncreaseRisk(s) ? 'normal' : 'recovery'
     const reading = authorize(payload, witness, mode)
-    if (!reading.ok) return failPlan(s, out, plan, reading.reason)
+    if (!reading.ok) return failPlan(s, out, { plan, reason: reading.reason })
     if (reading.retires.some(id => !owned(s, id))) {
-      return failPlan(s, out, plan, 'neutralizes a commitment the kernel does not own')
+      return failPlan(s, out, { plan, reason: 'neutralizes a commitment the kernel does not own' })
     }
     const envelopeRefusal = creationRefusal(s, plan, reading)
-    if (envelopeRefusal) return failPlan(s, out, plan, envelopeRefusal)
+    if (envelopeRefusal) return failPlan(s, out, { plan, reason: envelopeRefusal })
     if (exceeds(unallocated(plan), reading.consumes)) {
-      return failPlan(s, out, plan, 'consumes beyond the admitted envelope')
+      return failPlan(s, out, { plan, reason: 'consumes beyond the admitted envelope' })
     }
     if (reading.exposes.some(id => s.entries[id]?.intentId !== plan.intentId)) {
-      return failPlan(s, out, plan, 'exposes a commitment outside the plan')
+      return failPlan(s, out, { plan, reason: 'exposes a commitment outside the plan' })
     }
     plan.steps[plan.cursor] = { ...step, payload, witness, reading }
     plan.phase = 'ready'
@@ -1199,18 +1237,18 @@ export const createKernel = (config: KernelConfig) => {
   const dispatchSlot = (s: KernelState, out: Command[]) => {
     if (s.slot !== undefined) return
     const waiting = s.planOrder
-      .map(id => s.plans[id]!)
+      .map(id => required(s.plans[id], 's.plans[id]'))
       .filter(p => p.status === 'executing' && p.phase === 'await-slot')
       .toSorted((a, b) => Number(b.recovery !== undefined) - Number(a.recovery !== undefined))
     for (const plan of waiting) {
       const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)
       if (refusal) {
-        failPlan(s, out, plan, refusal)
+        failPlan(s, out, { plan, reason: refusal })
         continue
       }
-      const step = plan.steps[plan.cursor]!
+      const step = required(plan.steps[plan.cursor], 'plan.steps[plan.cursor]')
       if (step.kind === 'release') {
-        commit(s, out, plan)
+        commit(s, out, { plan })
         return
       }
       if (!simFresh(s, plan)) {
@@ -1220,7 +1258,7 @@ export const createKernel = (config: KernelConfig) => {
       }
       const unbound = targetRefusal(s, plan, plan.terms?.generation)
       if (unbound) {
-        failPlan(s, out, plan, unbound)
+        failPlan(s, out, { plan, reason: unbound })
         continue
       }
       const wait = waitingPhase(s, plan)
@@ -1231,12 +1269,12 @@ export const createKernel = (config: KernelConfig) => {
       const nonce = plan.terms?.nonce ?? s.nextNonce
       if (nonce === undefined) continue
       const feeLevel = 1 + Math.max(0, ...(s.nonces[nonce]?.candidates.map(c => c.feeLevel) ?? []))
-      const fee = feeFor(s, plan, nonce, feeLevel)
+      const fee = feeFor(s, plan, { nonce, level: feeLevel })
       if (fee === undefined) {
-        failPlan(s, out, plan, 'fee policy gave no usable fee')
+        failPlan(s, out, { plan, reason: 'fee policy gave no usable fee' })
         continue
       }
-      return askToSign(s, out, plan, { nonce, feeLevel, fee })
+      return askToSign(s, out, { plan, terms: { nonce, feeLevel, fee } })
     }
   }
 
@@ -1247,9 +1285,8 @@ export const createKernel = (config: KernelConfig) => {
   const targetRefusal = (s: KernelState, plan: Plan, generation: number | undefined) => {
     if (generation !== plan.terms?.generation) return 'its nonce resolved'
     if (!plan.terms) return undefined
-    return occupiesNonce(s, plan) && !s.nonces[plan.terms.nonce]!.resolution
-      ? undefined
-      : 'target nonce already resolved'
+    const record = occupiedNonce(s, plan)
+    return record && !record.resolution ? undefined : 'target nonce already resolved'
   }
 
   /** A step bids only after its earlier transactions executed, and never again at its nonce while latched. */
@@ -1273,11 +1310,15 @@ export const createKernel = (config: KernelConfig) => {
       )
     })
 
-  const askToSign = (s: KernelState, out: Command[], plan: Plan, terms: SignTerms) => {
+  const askToSign = (
+    s: KernelState,
+    out: Command[],
+    { plan, terms }: { plan: Plan; terms: SignTerms }
+  ) => {
     plan.phase = 'sign'
     const n = request(s, plan, 'sign')
     s.outstanding[n] = {
-      ...s.outstanding[n]!,
+      ...required(s.outstanding[n], 's.outstanding[n]'),
       terms,
       ...(plan.terms ? { generation: plan.terms.generation } : {})
     }
@@ -1287,7 +1328,7 @@ export const createKernel = (config: KernelConfig) => {
       type: 'sign',
       request: n,
       intentId: plan.intentId,
-      payload: plan.steps[plan.cursor]!.payload as TxPayload,
+      payload: required(plan.steps[plan.cursor], 'plan.steps[plan.cursor]').payload as TxPayload,
       kind: plan.recovery?.kind ?? 'step',
       ...terms,
       ...(outbid ? { outbid } : {})
@@ -1307,7 +1348,11 @@ export const createKernel = (config: KernelConfig) => {
    * A plan's own candidates are bounded by the tighter of the policy and plan ceilings; recovery
    * candidates only by the policy's, so a low plan ceiling can never stop its exposure being cancelled.
    */
-  const feeFor = (s: KernelState, plan: Plan, nonce: number, level: number) => {
+  const feeFor = (
+    s: KernelState,
+    plan: Plan,
+    { nonce, level }: { nonce: number; level: number }
+  ) => {
     const kind: CandidateKind = plan.recovery?.kind ?? 'step'
     const ceiling =
       kind === 'step' && plan.maxSpendWei !== undefined && plan.maxSpendWei < config.feeReserve
@@ -1353,7 +1398,7 @@ export const createKernel = (config: KernelConfig) => {
         ours(id, ['exposed']) &&
         creating.length > 0 &&
         creating.every(c => c.intentId === plan.intentId && c.step === plan.cursor) &&
-        s.entries[id]!.creators.every(n => n === nonce)
+        required(s.entries[id], 's.entries[id]').creators.every(n => n === nonce)
       )
     }
     if (!reading.creates.every(c => ours(c.id, ['intended', 'signed']) || recreates(c.id))) {
@@ -1383,18 +1428,22 @@ export const createKernel = (config: KernelConfig) => {
   const commit = (
     s: KernelState,
     out: Command[],
-    plan: Plan,
-    signed?: { hash: string; raw: string; bid: SignedBid; terms: SignTerms }
+    {
+      plan,
+      signed
+    }: { plan: Plan; signed?: { hash: string; raw: string; bid: SignedBid; terms: SignTerms } }
   ): void => {
-    const step = plan.steps[plan.cursor]!
-    const reading = step.reading!
+    const step = required(plan.steps[plan.cursor], 'plan.steps[plan.cursor]')
+    const reading = required(step.reading, 'step.reading')
     const refusal = commitRefusal(s, plan, reading)
     if (refusal) {
       s.slot = undefined
-      return failPlan(s, out, plan, refusal)
+      return failPlan(s, out, { plan, reason: refusal })
     }
-    for (const id of reading.exposes)
-      if (s.entries[id]!.state === 'signed') s.entries[id]!.state = 'exposed'
+    for (const id of reading.exposes) {
+      const entry = required(s.entries[id], 'exposed commitment')
+      if (entry.state === 'signed') entry.state = 'exposed'
+    }
     if (signed) recordCandidate(s, plan, signed)
     else s.releases[plan.intentId] = releaseOf(s, plan)
     plan.exposed = plan.exposed || !plan.recovery
@@ -1415,8 +1464,8 @@ export const createKernel = (config: KernelConfig) => {
     plan: Plan,
     signed: { hash: string; raw: string; bid: SignedBid; terms: SignTerms }
   ) => {
-    const step = plan.steps[plan.cursor]!
-    const reading = step.reading!
+    const step = required(plan.steps[plan.cursor], 'plan.steps[plan.cursor]')
+    const reading = required(step.reading, 'step.reading')
     const { nonce, feeLevel, fee } = signed.terms
     const firstOfStep = stepCandidates(s, plan).length === 0
     const sendHead = s.head?.number ?? 0
@@ -1458,14 +1507,15 @@ export const createKernel = (config: KernelConfig) => {
 
   /** The entries a committed candidate at `nonce` creates or retires, recorded against that nonce. */
   const recordEntries = (s: KernelState, step: Step, nonce: number) => {
-    for (const c of step.reading!.creates) {
-      const entry = s.entries[c.id]!
+    const reading = required(step.reading, 'transaction reading')
+    for (const c of reading.creates) {
+      const entry = required(s.entries[c.id], 's.entries[c.id]')
       entry.state = 'exposed'
       if (!entry.creators.includes(nonce)) entry.creators.push(nonce)
       entry.origin = originOf(step)
     }
-    for (const id of step.reading!.retires) {
-      const entry = s.entries[id]!
+    for (const id of reading.retires) {
+      const entry = required(s.entries[id], 's.entries[id]')
       if (OPEN_ENTRY.has(entry.state)) entry.prior = entry.state as 'exposed' | 'live'
       entry.state = 'revoking'
       entry.neutralizing = { nonce }
@@ -1481,7 +1531,7 @@ export const createKernel = (config: KernelConfig) => {
         status: 'settled',
         digest: plan.digest
       }
-    if (!plan.recovery) notifyEnded(out, plan, 'settled')
+    if (!plan.recovery) notifyEnded(out, plan, { notice: 'settled' })
   }
 
   const dropUnexposed = (s: KernelState, plan: Plan) => {
@@ -1512,18 +1562,20 @@ export const createKernel = (config: KernelConfig) => {
   }
 
   /** Ends a plan whose current transaction is out at its nonce, which a fill then races. */
-  const cancel = (s: KernelState, out: Command[], plan: Plan, reason: string) => {
+  const cancel = (
+    s: KernelState,
+    out: Command[],
+    { plan, reason }: { plan: Plan; reason: string }
+  ) => {
     plan.cancelled = true
-    failPlan(s, out, plan, reason)
+    failPlan(s, out, { plan, reason })
   }
 
   /** `code` says why an unexposed plan was abandoned; an exposed one's compensation carries none. */
   const failPlan = (
     s: KernelState,
     out: Command[],
-    plan: Plan,
-    reason: string,
-    code?: Exclude<EndCode, 'cancelled'>
+    { plan, reason, code }: { plan: Plan; reason: string; code?: Exclude<EndCode, 'cancelled'> }
   ): void => {
     withdraw(s, plan)
     plan.reason = reason
@@ -1540,7 +1592,7 @@ export const createKernel = (config: KernelConfig) => {
     dropUnexposed(s, plan)
     if (!plan.exposed) {
       plan.status = 'abandoned'
-      return notifyEnded(out, plan, 'abandoned', reason, code)
+      return notifyEnded(out, plan, { notice: 'abandoned', reason, code })
     }
     plan.status = 'compensating'
     for (const entry of Object.values(s.entries)) {
@@ -1552,7 +1604,7 @@ export const createKernel = (config: KernelConfig) => {
         status: 'exposed',
         digest: plan.digest
       }
-    notify(out, plan.intentId, 'compensating', reason)
+    notify(out, plan.intentId, { notice: 'compensating', reason })
   }
 
   const markStuck = (s: KernelState, out: Command[], entry: Entry) => {
@@ -1589,10 +1641,16 @@ export const createKernel = (config: KernelConfig) => {
   const startRecovery = (
     s: KernelState,
     out: Command[],
-    kind: 'neutralizer' | 'fill',
-    { entry, nonce, continued }: { entry?: Entry; nonce?: number; continued?: true } = {}
+    {
+      kind,
+      options: { entry, nonce, continued } = {}
+    }: {
+      kind: 'neutralizer' | 'fill'
+      options?: { entry?: Entry; nonce?: number; continued?: true }
+    }
   ) => {
-    const payload = kind === 'fill' ? fillPayload(config.account) : entry!.spec.neutralizer
+    const payload =
+      kind === 'fill' ? fillPayload(config.account) : required(entry, 'entry').spec.neutralizer
     const registered = !entry || readsVersion(entry.validator)
     const reading = registered ? authorize(payload, undefined, 'recovery') : undefined
     if (entry) {
@@ -1653,12 +1711,12 @@ export const createKernel = (config: KernelConfig) => {
     if (kind !== 'running' && kind !== 'recovering') return
     for (const entry of Object.values(s.entries)) {
       if (!owesNeutralizer(s, entry)) continue
-      startRecovery(s, out, 'neutralizer', { entry })
+      startRecovery(s, out, { kind: 'neutralizer', options: { entry } })
       if (s.lifecycle.kind !== kind) return
     }
     for (const record of Object.values(s.nonces).toSorted((a, b) => a.nonce - b.nonce)) {
       if (!occupiable(s, record) || !rejectedOnly(record) || fillFailedHere(s, record)) continue
-      startRecovery(s, out, 'fill', { nonce: record.nonce })
+      startRecovery(s, out, { kind: 'fill', options: { nonce: record.nonce } })
     }
   }
 
@@ -1680,7 +1738,7 @@ export const createKernel = (config: KernelConfig) => {
       s.watermarks[resource] = Math.max(s.watermarks[resource] ?? 0, block)
   }
 
-  const retire = (s: KernelState, entry: Entry, why: string, block: number) => {
+  const retire = (s: KernelState, entry: Entry, { why, block }: { why: string; block: number }) => {
     entry.state = 'retired'
     entry.retiredBy = why
     entry.retiredAt = s.head?.number ?? 0
@@ -1705,7 +1763,8 @@ export const createKernel = (config: KernelConfig) => {
           handBack(s, entry)
       } else if (!winner || !executedBy(resolution, winner) || !winner.retires.includes(id)) {
         handBack(s, entry)
-      } else if (isFinal(s, resolution)) retire(s, entry, 'neutralized', resolution.block)
+      } else if (isFinal(s, resolution))
+        retire(s, entry, { why: 'neutralized', block: resolution.block })
       else entry.retireEvidence = resolution
     }
   }
@@ -1750,7 +1809,7 @@ export const createKernel = (config: KernelConfig) => {
       if (ran?.creates.includes(id)) continue
       if (!entry.deadCreators.includes(record.nonce)) entry.deadCreators.push(record.nonce)
       if (entry.creators.every(n => entry.deadCreators.includes(n)))
-        retire(s, entry, 'creator did not execute', resolution.block)
+        retire(s, entry, { why: 'creator did not execute', block: resolution.block })
     }
     if (ran) raiseWatermark(s, Object.keys(ran.consumes), resolution.block)
   }
@@ -1817,11 +1876,11 @@ export const createKernel = (config: KernelConfig) => {
         raiseWatermark(s, Object.keys(entry.spec.resources), observed.block)
       }
       if (observed && isFinal(s, observed) && observed.neutralized)
-        retire(s, entry, 'neutralized', observed.block)
+        retire(s, entry, { why: 'neutralized', block: observed.block })
       else if (entry.consumedFinal >= entry.spec.cap)
-        retire(s, entry, 'filled', observed?.block ?? s.finalized.number)
+        retire(s, entry, { why: 'filled', block: observed?.block ?? s.finalized.number })
       else if (s.finalized.timestamp > entry.spec.expiry)
-        retire(s, entry, 'expired', s.finalized.number)
+        retire(s, entry, { why: 'expired', block: s.finalized.number })
     }
   }
 
@@ -1830,7 +1889,7 @@ export const createKernel = (config: KernelConfig) => {
     const mine = Object.values(s.entries).filter(e => e.intentId === plan.intentId)
     if (mine.some(e => e.stuck)) {
       plan.status = 'failed'
-      return notifyEnded(out, plan, 'failed', 'compensation could not complete')
+      return notifyEnded(out, plan, { notice: 'failed', reason: 'compensation could not complete' })
     }
     if (mine.some(e => UNRETIRED.has(e.state))) return
     const ids = mine.map(e => e.spec.id)
@@ -1845,19 +1904,20 @@ export const createKernel = (config: KernelConfig) => {
         status: 'compensated',
         digest: plan.digest
       }
-    notifyEnded(out, plan, 'compensated', plan.reason)
+    notifyEnded(out, plan, { notice: 'compensated', reason: plan.reason })
   }
 
   const progressPlans = (s: KernelState, out: Command[]) => {
     for (const id of s.planOrder) {
-      const plan = s.plans[id]!
+      const plan = required(s.plans[id], 's.plans[id]')
       if (plan.status === 'compensating') {
         settleCompensation(s, out, plan)
         continue
       }
       if (plan.status !== 'executing') continue
-      if (occupiesNonce(s, plan) && s.nonces[plan.terms!.nonce]!.resolution)
-        settleByWinner(s, out, plan)
+      const record = occupiedNonce(s, plan)
+      const resolution = record?.resolution
+      if (record && resolution) settleByWinner(s, out, { plan, record, resolution })
       else if (plan.phase === 'ready') advance(s, out, plan)
     }
   }
@@ -1866,9 +1926,11 @@ export const createKernel = (config: KernelConfig) => {
    * Once its nonce resolves, in whatever phase, a plan withdraws what it has in flight and the
    * winner settles it: one of its own step's candidates, or for recovery one of its own kind.
    */
-  const settleByWinner = (s: KernelState, out: Command[], plan: Plan) => {
-    const record = s.nonces[plan.terms!.nonce]!
-    const resolution = record.resolution!
+  const settleByWinner = (
+    s: KernelState,
+    out: Command[],
+    { plan, record, resolution }: { plan: Plan; record: NonceRecord; resolution: Resolution }
+  ) => {
     withdraw(s, plan)
     const winner = record.candidates.find(c => c.hash === resolution.winner)
     const recovery = plan.recovery
@@ -1888,8 +1950,8 @@ export const createKernel = (config: KernelConfig) => {
         }
       ]
     }
-    if (!ours || !executedBy(resolution, winner!))
-      return failPlan(s, out, plan, 'step did not execute')
+    if (!ours || !winner || !executedBy(resolution, winner))
+      return failPlan(s, out, { plan, reason: 'step did not execute' })
     plan.lastInclusion = resolution.block
     plan.cursor++
     plan.phase = 'ready'
@@ -1909,10 +1971,12 @@ export const createKernel = (config: KernelConfig) => {
   const resolveWith = (
     s: KernelState,
     record: NonceRecord,
-    winner: string,
-    at: BlockRef,
-    status: 'success' | 'reverted',
-    logs: readonly Log[]
+    {
+      winner,
+      at,
+      status,
+      logs
+    }: { winner: string; at: BlockRef; status: 'success' | 'reverted'; logs: readonly Log[] }
   ) => {
     const candidate = record.candidates.find(c => c.hash === winner)
     const validator = candidate ? validatorFor(candidate.payload) : undefined
@@ -1928,7 +1992,7 @@ export const createKernel = (config: KernelConfig) => {
     if (status === 'success' && !confirmed)
       alarm(s, `${winner} succeeded without its expected transition`)
     if (candidate) raiseConflictMarks(s, candidate.writes, at.block)
-    reinclude(s, candidate, at.block, status === 'success')
+    reinclude(s, candidate, { block: at.block, success: status === 'success' })
   }
 
   const staleTerms = (s: KernelState, nonce: number) => {
@@ -1943,8 +2007,7 @@ export const createKernel = (config: KernelConfig) => {
   const reinclude = (
     s: KernelState,
     candidate: Candidate | undefined,
-    block: number,
-    success: boolean
+    { block, success }: { block: number; success: boolean }
   ) => {
     if (candidate?.kind !== 'step') return
     const plan = s.plans[candidate.intentId]
@@ -1958,7 +2021,8 @@ export const createKernel = (config: KernelConfig) => {
 
   /** Why the current policy, validators, and caps refuse to keep a loaded entry; checked against those kept so far. */
   const adoptionRefusal = (entry: Entry, adopted: Record<string, bigint>): string | undefined => {
-    const reading = authorize(entry.origin!.payload, entry.origin!.witness, 'normal')
+    if (!entry.origin) return 'entry has no recorded origin'
+    const reading = authorize(entry.origin.payload, entry.origin.witness, 'normal')
     if (!reading.ok) return `policy now refuses: ${reading.reason}`
     const current = reading.creates.find(c => c.id === entry.spec.id)
     if (!current) return 'the validator no longer reads it as this commitment'
@@ -1992,7 +2056,10 @@ export const createKernel = (config: KernelConfig) => {
         continue
       }
       entry.compensate = true
-      notify(out, entry.intentId, 'compensating', `restart withdraws ${entry.spec.id}: ${refusal}`)
+      notify(out, entry.intentId, {
+        notice: 'compensating',
+        reason: `restart withdraws ${entry.spec.id}: ${refusal}`
+      })
     }
   }
 
@@ -2001,29 +2068,31 @@ export const createKernel = (config: KernelConfig) => {
     out: Command[],
     event: Extract<KernelEvent, { type: 'Start' }>
   ): void => {
-    if (!isBlockOrTime(event.now)) return stop(s, out, 'refused', 'malformed clock reading')
+    if (!isBlockOrTime(event.now))
+      return stop(s, out, { outcome: 'refused', reason: 'malformed clock reading' })
     s.now = event.now
     if (event.accountCode !== '0x')
-      return stop(s, out, 'refused', 'the account has code, so a nonce fill would run it')
+      return stop(s, out, {
+        outcome: 'refused',
+        reason: 'the account has code, so a nonce fill would run it'
+      })
     if (event.enrollment === 'enrolled' && !event.ledger)
-      return stop(s, out, 'refused', 'ledger missing for enrolled account')
+      return stop(s, out, { outcome: 'refused', reason: 'ledger missing for enrolled account' })
     if (event.enrollment === 'enrolling' && event.ledger)
-      return stop(s, out, 'refused', 'account already has a ledger')
+      return stop(s, out, { outcome: 'refused', reason: 'account already has a ledger' })
     if (event.ledger) {
       const ledger = validateLedger(event.ledger, config)
-      if (typeof ledger === 'string') return stop(s, out, 'refused', ledger)
+      if (typeof ledger === 'string') return stop(s, out, { outcome: 'refused', reason: ledger })
       for (const [id, stored] of Object.entries(ledger.entries)) {
         const registered = readsVersion(stored.validator)
         const reading = registered
           ? authorize(stored.spec.neutralizer, undefined, 'recovery')
           : undefined
         if (!reading?.ok || !reading.retires.includes(id)) {
-          return stop(
-            s,
-            out,
-            'refused',
-            `recovery cannot neutralize ${id} under current policy and validators`
-          )
+          return stop(s, out, {
+            outcome: 'refused',
+            reason: `recovery cannot neutralize ${id} under current policy and validators`
+          })
         }
         const { affirmedBy, ...rest } = stored
         s.entries[id] = {
@@ -2068,12 +2137,12 @@ export const createKernel = (config: KernelConfig) => {
     s.chainNonce = event.latest
     if (s.nextNonce === undefined) {
       if (event.pending !== event.latest)
-        return stop(s, out, 'refused', 'unrecorded pending transaction')
+        return stop(s, out, { outcome: 'refused', reason: 'unrecorded pending transaction' })
       if (event.safe !== event.latest) return
       s.nextNonce = event.latest
     } else if (event.latest > s.nextNonce || event.pending > s.nextNonce) {
       if (s.lifecycle.kind === 'starting')
-        return stop(s, out, 'refused', 'chain nonce ahead of the ledger')
+        return stop(s, out, { outcome: 'refused', reason: 'chain nonce ahead of the ledger' })
       const through = Math.max(event.latest, event.pending)
       for (let nonce = s.nextNonce; nonce < through; nonce++) {
         s.nonces[nonce] = {
@@ -2138,10 +2207,10 @@ export const createKernel = (config: KernelConfig) => {
 
   /** Why an advance is not well formed for the plan it names, before anything of it is taken in. */
   const advanceDefect = (
-    plan: Plan | undefined,
+    plan: Plan,
     event: Extract<KernelEvent, { type: 'Advance' }>
   ): string | undefined => {
-    if (plan?.status !== 'executing' || plan.recovery) return 'no executing plan'
+    if (plan.status !== 'executing' || plan.recovery) return 'no executing plan'
     if (plan.phase !== 'awaiting-advance' || event.stage !== plan.cursor)
       return `not awaiting stage ${event.stage}`
     const times = [event.basisBlock, event.notAfter, event.validUntil ?? 0]
@@ -2160,25 +2229,45 @@ export const createKernel = (config: KernelConfig) => {
       return
     }
     const plan = s.plans[event.intentId]
+    if (plan === undefined)
+      return notify(out, event.intentId, { notice: 'stalled', reason: 'no executing plan' })
     const defect = advanceDefect(plan, event)
-    if (defect) return notify(out, event.intentId, 'stalled', defect)
-    const lapsed = expired(s, plan!)
-    if (lapsed) return failPlan(s, out, plan!, lapsed)
+    if (defect) return notify(out, event.intentId, { notice: 'stalled', reason: defect })
+    const lapsed = expired(s, plan)
+    if (lapsed) return failPlan(s, out, { plan, reason: lapsed })
     observe(s, event.observations ?? [])
-    const next = nextStage(s, plan!, event)
+    const next = nextStage(s, plan, event)
     const refusal = stageRefusal(s, next)
-    if (refusal) return notify(out, event.intentId, 'stalled', refusal)
+    if (refusal) return notify(out, event.intentId, { notice: 'stalled', reason: refusal })
     s.plans[next.intentId] = next
-    notify(out, next.intentId, 'advanced')
+    notify(out, next.intentId, { notice: 'advanced' })
     advance(s, out, next)
   }
 
   const simulated: Handler<'Simulated'> = (s, out, event) => {
     const taken = take(s, event.request, ['simulate'])
     if (!taken) return
-    if (!event.ok) return failPlan(s, out, taken.plan, 'simulation failed', 'reverted')
+    if (!event.ok)
+      return failPlan(s, out, { plan: taken.plan, reason: 'simulation failed', code: 'reverted' })
     taken.plan.sim = { block: event.block, blockHash: event.blockHash }
     taken.plan.phase = 'await-slot'
+  }
+
+  const signedTransaction = (
+    { hash, raw, bid }: Extract<KernelEvent, { type: 'Signed' }>,
+    terms: SignTerms | undefined
+  ) => {
+    if (
+      !terms ||
+      typeof hash !== 'string' ||
+      typeof raw !== 'string' ||
+      typeof bid?.gas !== 'bigint' ||
+      typeof bid.maxFeePerGas !== 'bigint' ||
+      typeof bid.maxPriorityFeePerGas !== 'bigint'
+    )
+      return undefined
+    const { gas, maxFeePerGas, maxPriorityFeePerGas } = bid
+    return { hash, raw, bid: { gas, maxFeePerGas, maxPriorityFeePerGas }, terms }
   }
 
   /** The last check before the commit point: only a condition no event reports is new here. */
@@ -2186,12 +2275,16 @@ export const createKernel = (config: KernelConfig) => {
     const taken = take(s, event.request, ['sign'])
     if (!taken) return
     const plan = taken.plan
-    const step = plan.steps[plan.cursor]!
+    const step = plan.steps[plan.cursor]
+    if (!step?.reading)
+      return failPlan(s, out, { plan, reason: 'no validated step for the signature' })
     if (step.kind === 'sign') {
+      if (typeof event.signature !== 'string')
+        return failPlan(s, out, { plan, reason: 'malformed typed signature' })
       const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)
-      if (refusal) return failPlan(s, out, plan, `final check: ${refusal}`)
-      plan.signatures.push(event.signature!)
-      for (const c of step.reading!.creates) {
+      if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })
+      plan.signatures.push(event.signature)
+      for (const c of step.reading.creates) {
         const entry = s.entries[c.id]
         if (entry?.intentId === plan.intentId && entry.state === 'intended') {
           entry.state = 'signed'
@@ -2203,7 +2296,9 @@ export const createKernel = (config: KernelConfig) => {
       return advance(s, out, plan)
     }
     s.slot = undefined
-    const terms = taken.outstanding.terms!
+    const transaction = signedTransaction(event, taken.outstanding.terms)
+    if (!transaction || step.kind !== 'tx')
+      return failPlan(s, out, { plan, reason: 'malformed signed transaction' })
     if (targetRefusal(s, plan, taken.outstanding.generation)) return resolvedMeanwhile(s, out, plan)
     const wait = waitingPhase(s, plan)
     if (wait) {
@@ -2211,19 +2306,19 @@ export const createKernel = (config: KernelConfig) => {
       return
     }
     const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)
-    if (refusal) return failPlan(s, out, plan, `final check: ${refusal}`)
+    if (refusal) return failPlan(s, out, { plan, reason: `final check: ${refusal}` })
     if (!simFresh(s, plan)) {
       plan.phase = 'ready'
       return advance(s, out, plan)
     }
     s.slot = event.request
-    commit(s, out, plan, { hash: event.hash!, raw: event.raw!, bid: event.bid!, terms })
+    commit(s, out, { plan, signed: transaction })
   }
 
   /** Nothing is signed at a nonce that resolved since it was asked for; a step's candidate settles it. */
   const resolvedMeanwhile = (s: KernelState, out: Command[], plan: Plan) => {
     if (plan.recovery || stepCandidates(s, plan).length === 0)
-      return failPlan(s, out, plan, 'target nonce resolved while signing')
+      return failPlan(s, out, { plan, reason: 'target nonce resolved while signing' })
     plan.phase = 'include'
   }
 
@@ -2236,12 +2331,15 @@ export const createKernel = (config: KernelConfig) => {
     const taken = take(s, event.request, ['sign'])
     if (!taken) return
     const plan = taken.plan
-    if (!occupiesNonce(s, plan))
-      return plan.recovery ? failPlan(s, out, plan, 'no bid fits under the fee ceiling') : undefined
-    plan.terms!.capped = true
+    const { terms } = plan
+    const record = occupiedNonce(s, plan)
+    if (!terms || !record)
+      return plan.recovery
+        ? failPlan(s, out, { plan, reason: 'no bid fits under the fee ceiling' })
+        : undefined
+    terms.capped = true
     plan.phase = 'include'
     if (!plan.recovery) return
-    const record = s.nonces[plan.terms!.nonce]!
     alarm(s, `nonce ${record.nonce} waits at the fee ceiling`)
     if (!ceilingBytes(record)) enterRecovering(s, out, NOTHING_TO_RESEND)
   }
@@ -2269,12 +2367,10 @@ export const createKernel = (config: KernelConfig) => {
       return released(s, out, { type: 'Released', request: event.request, outcome: 'unknown' })
     const taken = take(s, event.request, [outstanding.kind])
     if (taken)
-      failPlan(
-        s,
-        out,
-        taken.plan,
-        `${outstanding.kind} ${event.type === 'TimedOut' ? 'timed out' : 'failed'}`
-      )
+      failPlan(s, out, {
+        plan: taken.plan,
+        reason: `${outstanding.kind} ${event.type === 'TimedOut' ? 'timed out' : 'failed'}`
+      })
   }
 
   /** Bytes known to be obsolete before dispatch stay home; the record already makes that conservative. */
@@ -2289,9 +2385,12 @@ export const createKernel = (config: KernelConfig) => {
 
   /** The candidate a committed plan awaits dispatch of, found at the nonce its terms name. */
   const pendingAtNonce = (s: KernelState, plan: Plan): [NonceRecord, Candidate] | undefined => {
-    const record = plan.pending && plan.terms ? s.nonces[plan.terms.nonce] : undefined
-    const candidate = record?.candidates.find(c => c.hash === plan.pending!.hash)
-    return candidate && [record!, candidate]
+    const { pending, terms } = plan
+    if (!pending || !terms) return undefined
+    const record = s.nonces[terms.nonce]
+    if (!record) return undefined
+    const candidate = record.candidates.find(c => c.hash === pending.hash)
+    return candidate && [record, candidate]
   }
 
   /** A candidate's uncertainty starts once, when it becomes `unknown`, and ends once it is accepted. */
@@ -2333,31 +2432,28 @@ export const createKernel = (config: KernelConfig) => {
     s.ackedSeq = Math.max(s.ackedSeq, event.seq)
     for (const plan of Object.values(s.plans)) {
       if (!waitsOn(plan, event.seq)) continue
-      const step = plan.steps[plan.cursor]!
+      const payload = plan.steps[plan.cursor]?.payload
       const withheld = withholdReason(s, plan)
       if (withheld) {
         const found = pendingAtNonce(s, plan)
         if (found) withhold(s, ...found)
         s.slot = undefined
         plan.phase = 'include'
-        failPlan(s, out, plan, `withheld: ${withheld}`)
+        failPlan(s, out, { plan, reason: `withheld: ${withheld}` })
         continue
       }
-      plan.phase = 'expose'
-      if (step.kind === 'release') {
+      if (payload?.kind === 'release') {
+        plan.phase = 'expose'
         s.slot = request(s, plan, 'release')
-        emit(out, { type: 'release', request: s.slot, payload: step.payload as ReleasePayload })
-      } else {
-        const candidate = findCandidate(s, plan.pending!.hash)?.[1]
-        if (candidate?.sent === 'unsent') candidate.sendHead = s.head?.number ?? candidate.sendHead
-        s.slot = request(s, plan, 'broadcast')
-        emit(out, {
-          type: 'broadcast',
-          request: s.slot,
-          hash: plan.pending!.hash,
-          raw: plan.pending!.raw
-        })
+        emit(out, { type: 'release', request: s.slot, payload })
+        continue
       }
+      const { hash, raw } = required(plan.pending, 'pending transaction bytes')
+      const candidate = findCandidate(s, hash)?.[1]
+      if (candidate?.sent === 'unsent') candidate.sendHead = s.head?.number ?? candidate.sendHead
+      plan.phase = 'expose'
+      s.slot = request(s, plan, 'broadcast')
+      emit(out, { type: 'broadcast', request: s.slot, hash, raw })
     }
   }
 
@@ -2372,25 +2468,28 @@ export const createKernel = (config: KernelConfig) => {
       const found = pendingAtNonce(s, plan)
       if (found) withhold(s, ...found)
       plan.phase = 'include'
-      if (!found) failPlan(s, out, plan, 'flush failed')
+      if (!found) failPlan(s, out, { plan, reason: 'flush failed' })
     }
     s.slot = undefined
-    if (event.reason === 'fenced') return stop(s, out, 'unsafe', 'another process holds the ledger')
+    if (event.reason === 'fenced')
+      return stop(s, out, { outcome: 'unsafe', reason: 'another process holds the ledger' })
     const recovering = s.lifecycle.kind === 'recovering'
     enterRecovering(s, out, `flush failed: ${event.reason}`)
-    if (recovering) stop(s, out, 'unsafe', `flush failed: ${event.reason}`)
+    if (recovering) stop(s, out, { outcome: 'unsafe', reason: `flush failed: ${event.reason}` })
   }
 
   const broadcasted: Handler<'Broadcasted'> = (s, out, event) => {
     const found = findCandidate(s, event.hash)
-    if (event.outcome === 'withheld') return withheldAtHandoff(s, out, event, found)
+    if (event.outcome === 'withheld') return withheldAtHandoff(s, out, { event, found })
     const candidate = found?.[1]
     if (candidate && answerable(candidate) && event.outcome === 'unknown') markUnknown(s, candidate)
     else if (candidate && answerable(candidate)) candidate.sent = event.outcome
     else if (candidate?.sent === 'unknown' && event.outcome === 'accepted') markAccepted(candidate)
-    const outstanding = event.request === undefined ? undefined : s.outstanding[event.request]
+    const { request } = event
+    if (request === undefined) return
+    const outstanding = s.outstanding[request]
     if (outstanding?.kind !== 'broadcast') return
-    releaseSlot(s, event.request!)
+    releaseSlot(s, request)
     const plan = s.plans[outstanding.plan]
     if (plan && plan.request === event.request && plan.phase === 'expose') plan.phase = 'include'
   }
@@ -2399,19 +2498,29 @@ export const createKernel = (config: KernelConfig) => {
   const withheldAtHandoff = (
     s: KernelState,
     out: Command[],
-    event: Extract<KernelEvent, { type: 'Broadcasted' }>,
-    found: [NonceRecord, Candidate] | undefined
+    {
+      event,
+      found
+    }: {
+      event: Extract<KernelEvent, { type: 'Broadcasted' }>
+      found: [NonceRecord, Candidate] | undefined
+    }
   ) => {
     if (found?.[1].sent === 'unsent') withhold(s, ...found)
-    const outstanding = event.request === undefined ? undefined : s.outstanding[event.request]
+    const { request } = event
+    if (request === undefined) return
+    const outstanding = s.outstanding[request]
     if (outstanding?.kind !== 'broadcast') return
-    releaseSlot(s, event.request!)
+    releaseSlot(s, request)
     const plan = s.plans[outstanding.plan]
     if (plan?.status !== 'executing' || plan.request !== event.request || plan.phase !== 'expose')
       return
     plan.phase = 'include'
     if (found?.[0].resolution) return
-    failPlan(s, out, plan, `withheld at handoff: ${withholdReason(s, plan) ?? 'guard refused'}`)
+    failPlan(s, out, {
+      plan,
+      reason: `withheld at handoff: ${withholdReason(s, plan) ?? 'guard refused'}`
+    })
   }
 
   const released: Handler<'Released'> = (s, out, event) => {
@@ -2428,14 +2537,18 @@ export const createKernel = (config: KernelConfig) => {
   }
 
   /** A different hash at a known height is a reorg just below it. */
-  const learnHeader = (s: KernelState, out: Command[], number: number, hash: Hash) => {
+  const learnHeader = (
+    s: KernelState,
+    out: Command[],
+    { number, hash }: { number: number; hash: Hash }
+  ) => {
     const known = s.headers[number]
     if (known !== undefined && known !== hash) reorg(s, out, { type: 'Reorg', fork: number - 1 })
     s.headers[number] = hash
   }
 
   const head: Handler<'Head'> = (s, out, event) => {
-    learnHeader(s, out, event.number, event.hash)
+    learnHeader(s, out, { number: event.number, hash: event.hash })
     s.head = { number: event.number, hash: event.hash, timestamp: event.timestamp }
     if (event.finalized > s.finalized.number) {
       s.finalized = { number: event.finalized, timestamp: event.finalizedTimestamp }
@@ -2449,7 +2562,7 @@ export const createKernel = (config: KernelConfig) => {
   /** A historical header vouched for by the kernel's own chain source, so older evidence can be checked. */
   const header: Handler<'Header'> = (s, out, event) => {
     if (!isBlockOrTime(event.number) || s.head === undefined || event.number > s.head.number) return
-    learnHeader(s, out, event.number, event.hash)
+    learnHeader(s, out, { number: event.number, hash: event.hash })
   }
 
   /** Heights that stored evidence still names; their headers stay until the evidence is gone. */
@@ -2517,14 +2630,24 @@ export const createKernel = (config: KernelConfig) => {
   const receipt: Handler<'Receipt'> = (s, _out, event) => {
     const found = findCandidate(s, event.hash)
     if (!found || found[0].resolution || !canonical(s, event)) return
-    resolveWith(s, found[0], event.hash, event, event.status, event.logs)
+    resolveWith(s, found[0], {
+      winner: event.hash,
+      at: event,
+      status: event.status,
+      logs: event.logs
+    })
   }
 
   const nonceTx: Handler<'NonceTx'> = (s, out, event) => {
     const record = s.nonces[event.nonce]
     if (!record || record.resolution || !canonical(s, event)) return
     if (record.candidates.some(c => c.hash === event.hash)) {
-      return resolveWith(s, record, event.hash, event, event.status, event.logs)
+      return resolveWith(s, record, {
+        winner: event.hash,
+        at: event,
+        status: event.status,
+        logs: event.logs
+      })
     }
     const { block, blockHash } = event
     record.resolution = { block, blockHash, winner: null, success: false, confirmed: false }
@@ -2554,14 +2677,15 @@ export const createKernel = (config: KernelConfig) => {
     for (const plan of Object.values(s.plans)) {
       if (plan.status !== 'executing' || plan.recovery) continue
       const reason = expired(s, plan)
-      if (reason && occupiesNonce(s, plan)) cancel(s, out, plan, reason)
-      else if (reason) failPlan(s, out, plan, reason)
+      if (reason && occupiesNonce(s, plan)) cancel(s, out, { plan, reason })
+      else if (reason) failPlan(s, out, { plan, reason })
     }
   }
 
   const handlers: { [T in KernelEvent['type']]: Handler<T> } = {
     Start: start,
-    Submit: (s, out, event) => submit(s, out, event.plan, event.observations),
+    Submit: (s, out, event) =>
+      submit(s, out, { submitted: event.plan, observations: event.observations }),
     Observed: (s, _out, event) =>
       observe(
         s,
@@ -2573,18 +2697,20 @@ export const createKernel = (config: KernelConfig) => {
         alarm(s, 'malformed Affirm event ignored')
         return
       }
-      for (const id of event.ids)
-        if (Object.hasOwn(s.entries, id)) s.entries[id]!.affirmedAt = s.now
+      for (const id of event.ids) {
+        const entry = s.entries[id]
+        if (entry && Object.hasOwn(s.entries, id)) entry.affirmedAt = s.now
+      }
     },
     Materialized: (s, out, event) => {
       const taken = take(s, event.request, ['materialize'])
       if (!taken) return
       const stored = asStored({ payload: event.payload, witness: event.witness })
-      if (!stored) return failPlan(s, out, taken.plan, UNSTORABLE)
+      if (!stored) return failPlan(s, out, { plan: taken.plan, reason: UNSTORABLE })
       const { payload, witness } = stored.value as { payload: Payload; witness?: unknown }
       const malformed = payloadDefect(payload, 'materialized payload')
-      if (malformed) return failPlan(s, out, taken.plan, malformed)
-      materialized(s, out, taken.plan, payload, witness)
+      if (malformed) return failPlan(s, out, { plan: taken.plan, reason: malformed })
+      materialized(s, out, { plan: taken.plan, payload, witness })
     },
     Simulated: simulated,
     Signed: signed,
@@ -2617,7 +2743,8 @@ export const createKernel = (config: KernelConfig) => {
     Halt: (s, out, event) => enterRecovering(s, out, event.reason),
     Alarm: (s, _out, event) => alarm(s, event.reason),
     Refuse: (s, out, event) => {
-      if (s.lifecycle.kind === 'starting') stop(s, out, 'refused', event.reason)
+      if (s.lifecycle.kind === 'starting')
+        stop(s, out, { outcome: 'refused', reason: event.reason })
     }
   }
 
@@ -2628,7 +2755,8 @@ export const createKernel = (config: KernelConfig) => {
   ) => (handlers[event.type] as Handler<T>)(s, out, event)
 
   const afterEvent = (s: KernelState, out: Command[]) => {
-    if (s.nextRequest >= REQUEST_CEILING) return stop(s, out, 'unsafe', 'request ids exhausted')
+    if (s.nextRequest >= REQUEST_CEILING)
+      return stop(s, out, { outcome: 'unsafe', reason: 'request ids exhausted' })
     progressPlans(s, out)
     settleNonces(s)
     settleEntries(s)
@@ -2722,7 +2850,7 @@ export const createKernel = (config: KernelConfig) => {
       if (live.length === 0) continue
       const uncertain = live.some(c => c.sent === 'unknown')
       if (uncertain && !resentInVain(s, out, record)) continue
-      bidAgain(s, out, record, uncertain)
+      bidAgain(s, out, { record, uncertain })
     }
   }
 
@@ -2734,7 +2862,7 @@ export const createKernel = (config: KernelConfig) => {
       .at(-1)
     if (!candidate) return true
     ;(record.resent ??= []).push(candidate.hash)
-    resend(s, out, record, candidate)
+    resend(s, out, { record, candidate })
     return false
   }
 
@@ -2743,14 +2871,22 @@ export const createKernel = (config: KernelConfig) => {
    * signed and flushed, whatever their send status, so they land once the base fee falls below them.
    */
   const resendAtCeiling = (s: KernelState, out: Command[], record: NonceRecord) => {
-    if (sending(s, record) || s.head!.number - record.lastActionHead < config.stuckBlocks) return
+    if (
+      sending(s, record) ||
+      required(s.head, 's.head').number - record.lastActionHead < config.stuckBlocks
+    )
+      return
     const bytes = ceilingBytes(record)
     if (!bytes) return enterRecovering(s, out, NOTHING_TO_RESEND)
-    resend(s, out, record, bytes)
+    resend(s, out, { record, candidate: bytes })
   }
 
-  const resend = (s: KernelState, out: Command[], record: NonceRecord, candidate: Candidate) => {
-    record.lastActionHead = s.head!.number
+  const resend = (
+    s: KernelState,
+    out: Command[],
+    { record, candidate }: { record: NonceRecord; candidate: Candidate }
+  ) => {
+    record.lastActionHead = required(s.head, 's.head').number
     const n = s.nextRequest++
     s.outstanding[n] = { kind: 'broadcast', plan: candidate.intentId, hash: candidate.hash }
     emit(out, { type: 'broadcast', request: n, hash: candidate.hash, raw: candidate.raw })
@@ -2776,18 +2912,24 @@ export const createKernel = (config: KernelConfig) => {
    * The plan bound to a stuck nonce bids there again, a step only while it may add risk; otherwise
    * recovery continues the nonce's obligation. A step at an uncertain nonce is cancelled for it.
    */
-  const bidAgain = (s: KernelState, out: Command[], record: NonceRecord, uncertain: boolean) => {
+  const bidAgain = (
+    s: KernelState,
+    out: Command[],
+    { record, uncertain }: { record: NonceRecord; uncertain: boolean }
+  ) => {
     const lifecycle = s.lifecycle.kind
     if (lifecycle !== 'running' && lifecycle !== 'recovering') return
     const bound = boundTo(s, record)
     const recovery = bound.find(p => p.recovery)
     const step = bound.find(p => !p.recovery)
-    if (step && uncertain) cancel(s, out, step, 'its nonce stayed uncertain after a re-send')
+    if (step && uncertain)
+      cancel(s, out, { plan: step, reason: 'its nonce stayed uncertain after a re-send' })
     else if (step && !recovery) {
-      const mayBid = step.phase === 'include' && !step.terms!.capped && !latched(s)
+      const mayBid =
+        step.phase === 'include' && step.terms !== undefined && !step.terms.capped && !latched(s)
       if (mayBid && lifecycleAllows(s, step)) return rebid(s, out, step)
       if (s.lifecycle.kind !== 'recovering') return
-      cancel(s, out, step, `recovering: ${s.lifecycle.reason}`)
+      cancel(s, out, { plan: step, reason: `recovering: ${s.lifecycle.reason}` })
     }
     if (recovery) return recovery.phase === 'include' ? rebid(s, out, recovery) : undefined
     continueObligation(s, out, record)
@@ -2809,8 +2951,12 @@ export const createKernel = (config: KernelConfig) => {
             .find(e => e?.state === 'revoking' && e.neutralizing?.nonce === record.nonce)
         : undefined
     if (entry)
-      return startRecovery(s, out, 'neutralizer', { entry, nonce: record.nonce, continued: true })
-    if (!fillFailedHere(s, record)) startRecovery(s, out, 'fill', { nonce: record.nonce })
+      return startRecovery(s, out, {
+        kind: 'neutralizer',
+        options: { entry, nonce: record.nonce, continued: true }
+      })
+    if (!fillFailedHere(s, record))
+      startRecovery(s, out, { kind: 'fill', options: { nonce: record.nonce } })
   }
 
   /** Waiting on a startup read never suspends the dead-man switch: a lapsed affirmation recovers from what is stored. */
@@ -2842,9 +2988,9 @@ export const createKernel = (config: KernelConfig) => {
       Object.values(s.plans).some(p => p.status === 'executing' && occupiesNonce(s, p))
     const durable = s.ackedSeq >= s.seq
     if (!openEntries && !openNonces && !inFlight && durable)
-      return stop(s, out, 'clean', s.lifecycle.reason)
+      return stop(s, out, { outcome: 'clean', reason: s.lifecycle.reason })
     if (s.now - s.lifecycle.since >= config.recoveryBoundMs)
-      stop(s, out, 'unsafe', 'recovery bound exceeded')
+      stop(s, out, { outcome: 'unsafe', reason: 'recovery bound exceeded' })
   }
 
   /**
@@ -2858,7 +3004,8 @@ export const createKernel = (config: KernelConfig) => {
       p => p.status === 'executing' && p.phase === 'commit' && (p.flushSeq ?? 0) > s.seq
     )
     if (digest === s.lastDurable && !awaited) return
-    if (s.seq + 1 >= NEVER) return stop(s, out, 'unsafe', 'flush sequence exhausted')
+    if (s.seq + 1 >= NEVER)
+      return stop(s, out, { outcome: 'unsafe', reason: 'flush sequence exhausted' })
     s.lastDurable = digest
     s.seq++
     emit(out, {
@@ -2875,10 +3022,11 @@ export const createKernel = (config: KernelConfig) => {
    */
   const withholds = (
     state: KernelState,
-    intentId: Id,
-    now: number,
-    hash?: string
+    intentId: Id | undefined,
+    { now, hash }: { now: number; hash?: string }
   ): string | undefined => {
+    if (state.lifecycle.kind === 'stopped') return 'kernel stopped'
+    if (intentId === undefined) return undefined
     const s = { ...state, now }
     const resent = hash === undefined ? undefined : findCandidate(s, hash)
     if (resent?.[0].resolution) return 'its nonce resolved'
@@ -2896,6 +3044,7 @@ export const createKernel = (config: KernelConfig) => {
   const signRefusal = (state: KernelState, request: number, now: number): string | undefined => {
     const outstanding = state.outstanding[request]
     if (outstanding?.kind !== 'sign') return 'the request was withdrawn'
+    if (state.lifecycle.kind === 'stopped') return 'kernel stopped'
     const plan = state.plans[outstanding.plan]
     if (plan?.status !== 'executing') return `plan ${plan?.status ?? 'gone'}`
     const s = { ...state, now }

@@ -66,8 +66,7 @@ export const liquidatorKernelConfig = (settings: LiquidatorSettings) =>
   transactionKernelConfig(
     limitsOf(settings),
     { id: settings.chainId },
-    settings.account,
-    validatorOf(settings)
+    { account: settings.account, validator: validatorOf(settings) }
   )
 
 /**

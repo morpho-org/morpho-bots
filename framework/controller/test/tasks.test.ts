@@ -30,11 +30,19 @@ type Position = { bid: bigint; read?: number }
 const family = (
   policy: (bid: bigint, key: string) => Task,
   factValue = (_bid: bigint): unknown => true,
-  timeoutMs = 60_000,
-  maxReservations = 4,
-  runId = 'run',
-  concurrency = 2,
-  quoted = false
+  {
+    timeoutMs = 60_000,
+    maxReservations = 4,
+    runId = 'run',
+    concurrency = 2,
+    quoted = false
+  }: {
+    timeoutMs?: number
+    maxReservations?: number
+    runId?: string
+    concurrency?: number
+    quoted?: boolean
+  } = {}
 ) => {
   const asked: {
     id: string
@@ -48,9 +56,14 @@ const family = (
     const raw = b.raw(g => {
       const writes = g.occurrences<KeyedWrite<Position>>('positions.writes')
       const positions = keyedLevel(g, 'positions', writes)
-      const candidates = keyedMap(g, 'candidates', positions, ({ bid }) => ({ bid }))
+      const candidates = keyedMap(g, 'candidates', {
+        over: positions,
+        project: ({ value: { bid } }) => ({ bid })
+      })
       const domain = kernelDomain('tasks')
-      const facts = domain.fact(keyedMap(g, 'facts', positions, ({ bid }) => factValue(bid)))
+      const facts = domain.fact(
+        keyedMap(g, 'facts', { over: positions, project: ({ value: { bid } }) => factValue(bid) })
+      )
       const quoteWrites = g.occurrences<KeyedWrite<string>>('quotes.writes')
       const quotes = domain.fact(keyedLevel(g, 'quotes', quoteWrites))
       const activity = g.occurrences<readonly KernelActivity[]>('kernel.activity')
@@ -272,7 +285,14 @@ describe('a key after our own effect on what it writes', () => {
 })
 
 describe('an act on a chain fact and an offchain fact', () => {
-  const quotedFamily = () => family(PER_KEY, undefined, 60_000, 4, 'run', 2, true)
+  const quotedFamily = () =>
+    family(PER_KEY, undefined, {
+      timeoutMs: 60_000,
+      maxReservations: 4,
+      runId: 'run',
+      concurrency: 2,
+      quoted: true
+    })
 
   it('rests on both, based at the chain fact, and holds until the earlier expiry', async () => {
     const bot = quotedFamily()
@@ -413,10 +433,7 @@ describe('a key that fails closed', () => {
     const bot = family(
       (bid, key) => (invalid && key === 'a' ? (undefined as unknown as Task) : PER_KEY(bid, key)),
       undefined,
-      60_000,
-      4,
-      'run',
-      1
+      { timeoutMs: 60_000, maxReservations: 4, runId: 'run', concurrency: 1 }
     )
     bot.acceptingNewWork(true)
     bot.write({ a: { bid: 2n } })
@@ -795,7 +812,7 @@ describe('a preparation the runtime answers itself', () => {
 
   it('times out a handler that ignores its signal, freeing its slot and backing its key off', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const bot = family(PER_KEY, undefined, 20)
+    const bot = family(PER_KEY, undefined, { timeoutMs: 20 })
     bot.acceptingNewWork(true)
     bot.write({ a: { bid: 3n }, b: { bid: 2n }, c: { bid: 1n } })
     const [a, b] = bot.asked
@@ -866,23 +883,23 @@ describe('a preparation the runtime answers itself', () => {
 
   it('is refused at build without a timeout it can arm', () => {
     for (const timeoutMs of [0, 1.5, 2 ** 31, Number.NaN])
-      expect(() => family(PER_KEY, undefined, timeoutMs)).toThrow(
+      expect(() => family(PER_KEY, undefined, { timeoutMs })).toThrow(
         'acts needs prepare.timeoutMs, a whole number of milliseconds from 1 to 2147483647'
       )
   })
 
   it('is refused at build without a reservation cap it can reach', () => {
     for (const maxReservations of [-1, 1.5, Number.POSITIVE_INFINITY, Number.NaN])
-      expect(() => family(PER_KEY, undefined, 60_000, maxReservations)).toThrow(
+      expect(() => family(PER_KEY, undefined, { timeoutMs: 60_000, maxReservations })).toThrow(
         'acts needs maxReservations, a whole number from 0'
       )
   })
 
   it('is refused at build with a runId its intent ids cannot be parsed back to', () => {
     for (const runId of ['v1.2', 'a#b'])
-      expect(() => family(PER_KEY, undefined, 60_000, 4, runId)).toThrow(
-        "acts needs a runId that holds neither '.' nor '#'"
-      )
+      expect(() =>
+        family(PER_KEY, undefined, { timeoutMs: 60_000, maxReservations: 4, runId })
+      ).toThrow("acts needs a runId that holds neither '.' nor '#'")
   })
 })
 
@@ -892,10 +909,14 @@ describe('a key whose act an earlier run left behind', () => {
     bot.acceptingNewWork(true)
     bot.runner.push(bot.nodes.heads, { number: 1, hash: '0x1' })
     bot.runner.push(bot.nodes.activity, [
-      { type: 'notice', intentId: intentIdOf('a', 'earlier', 0, 'act'), notice: 'failed' },
       {
         type: 'notice',
-        intentId: intentIdOf('b', 'earlier', 1, 'act'),
+        intentId: intentIdOf('a', 'earlier', { n: 0, task: 'act' }),
+        notice: 'failed'
+      },
+      {
+        type: 'notice',
+        intentId: intentIdOf('b', 'earlier', { n: 1, task: 'act' }),
         notice: 'compensating',
         reason: 'restart withdraws b: policy now refuses: x'
       }
@@ -933,10 +954,7 @@ describe("a family's phase node", () => {
         return PER_KEY(bid, key)
       },
       undefined,
-      60_000,
-      10,
-      'run',
-      10
+      { timeoutMs: 60_000, maxReservations: 10, runId: 'run', concurrency: 10 }
     )
     const view = (acceptingNewWork: boolean) =>
       bot.runner.push(bot.nodes.view, {
@@ -1011,7 +1029,12 @@ describe("a family's phase node", () => {
   })
 
   it('names the first slot rule an eligible key waits on', async () => {
-    const bot = family(PER_KEY, undefined, 60_000, 2, 'run', 1)
+    const bot = family(PER_KEY, undefined, {
+      timeoutMs: 60_000,
+      maxReservations: 2,
+      runId: 'run',
+      concurrency: 1
+    })
     bot.acceptingNewWork(true)
     bot.write({ a: { bid: 3n }, b: { bid: 2n }, c: { bid: 1n } })
     expect(phasesOf(bot)).toMatchObject({

@@ -2,12 +2,14 @@ import type { KernelState } from '@repo/kernel'
 import type { Address } from 'viem'
 
 import { keyRecord } from '@repo/engine'
+import { recordingJournal, until } from '@repo/engine/testing'
 import { factId } from '@repo/kernel'
 import { FakeChain, MemoryStore } from '@repo/kernel/testing'
+import { SECRET } from '@repo/kit/testing'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { recordingJournal, startBot, until, vaultAt } from './bot'
+import { startBot, vaultAt } from './bot'
 
 type Bot = Awaited<ReturnType<typeof startBot>>
 
@@ -171,10 +173,7 @@ describe('the Vault V1 reallocator on the engine', () => {
     })
     bot.mining(true)
     await until(() => bot.events('reallocation.sim_revert').length >= 2, 'reverts on two reads')
-    expect(fieldsOf(bot, 'reallocation.sim_revert')[0]).toStrictEqual({
-      vault,
-      reason: 'SupplyCapExceeded'
-    })
+    expect(fieldsOf(bot, 'reallocation.sim_revert')[0]?.vault).toBe(vault)
     expect(bot.chain.signed).toStrictEqual([])
     bot.world.simulateReverts = false
     await until(() => bot.events('tx.included').length === 1, 'the settlement')
@@ -244,6 +243,11 @@ describe('the Vault V1 reallocator on the engine', () => {
       'the failed tick.end'
     )
     expect(fieldsOf(bot, 'vault.error')).toContainEqual({ vault: a, reason: expect.any(String) })
+    const logged = JSON.stringify(bot.lines, (_key, value: unknown) =>
+      typeof value === 'bigint' ? `${value}` : value
+    )
+    expect(logged).not.toContain(SECRET)
+    expect(logged).not.toContain('rpc.example')
   })
 })
 

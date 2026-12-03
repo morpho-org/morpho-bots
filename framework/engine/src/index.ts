@@ -2,6 +2,7 @@ export type { Data } from './data'
 export { decode, encode, freezeData } from './data'
 export {
   CycleBoundError,
+  FrameworkInvariantError,
   GraphDefinitionError,
   GraphFailedError,
   JournalFailedError,
@@ -51,9 +52,17 @@ export type {
   Written
 } from './graph'
 export { createGraph, emitTo, every, lane, latest, sample, sourceWrite, watch } from './graph'
-export type { KeyedMapOptions, KeyRecord, Keyed, KeyedWrite, KeyRead } from './keyed'
+export type {
+  Keyed,
+  KeyedMapOptions,
+  KeyedMapParameters,
+  KeyedWrite,
+  KeyRead,
+  KeyRecord
+} from './keyed'
 export { isKeyed, keyedLevel, keyedMap, keyRecord, UNREAD } from './keyed'
 export { reachable } from './reach'
+export { required } from './required'
 export type {
   EffectDescription,
   EffectPolicy,

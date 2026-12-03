@@ -73,7 +73,8 @@ describe('fetchWithRetry', () => {
       label: 'markets',
       sleep: async () => {
         slept += 1
-      }
+      },
+      maxWaitMs: 1_000
     })
     expect(body).toEqual({ value: 1 })
     expect(slept).toBe(0)
@@ -91,7 +92,8 @@ describe('fetchWithRetry', () => {
         label: 'markets',
         sleep: async () => {
           slept += 1
-        }
+        },
+        maxWaitMs: 1_000
       }
     )
     expect(attempts).toBe(2)
@@ -107,7 +109,7 @@ describe('fetchWithRetry', () => {
         if (attempts === 1) throw new Error('socket hang up')
         return ok({ value: 3 })
       },
-      { label: 'markets', sleep: async () => {} }
+      { label: 'markets', sleep: async () => {}, maxWaitMs: 1_000 }
     )
     expect(attempts).toBe(2)
     expect(body).toEqual({ value: 3 })
@@ -121,7 +123,7 @@ describe('fetchWithRetry', () => {
           attempts += 1
           throw new Error('socket hang up')
         },
-        { label: 'liquidation-candidates', sleep: async () => {}, maxRetries: 2 }
+        { label: 'liquidation-candidates', sleep: async () => {}, maxWaitMs: 1_000, maxRetries: 2 }
       )
     ).rejects.toThrow('liquidation-candidates request failed: socket hang up')
     // Initial attempt + maxRetries retries.
@@ -133,6 +135,7 @@ describe('fetchWithRetry', () => {
       fetchWithRetry(async () => ok({}, 500), {
         label: 'markets',
         sleep: async () => {},
+        maxWaitMs: 1_000,
         maxRetries: 1
       })
     ).rejects.toThrow('markets HTTP 500')
@@ -151,7 +154,8 @@ describe('fetchWithRetry', () => {
           label: 'liquidation-candidates',
           sleep: async () => {
             slept += 1
-          }
+          },
+          maxWaitMs: 1_000
         }
       )
     ).rejects.toThrow('liquidation-candidates HTTP 400')
@@ -161,7 +165,58 @@ describe('fetchWithRetry', () => {
 
   it('throws a labeled parse error when a 2xx response has an empty body', async () => {
     await expect(
-      fetchWithRetry(async () => ok(undefined), { label: 'markets', sleep: async () => {} })
+      fetchWithRetry(async () => ok(undefined), {
+        label: 'markets',
+        sleep: async () => {},
+        maxWaitMs: 1_000
+      })
     ).rejects.toThrow('markets parse error: empty body')
+  })
+
+  it('sleeps for a Retry-After no longer than maxWaitMs, then retries', async () => {
+    const sleeps: number[] = []
+    let attempts = 0
+    const body = await fetchWithRetry(
+      async () => {
+        attempts += 1
+        return attempts === 1 ? ok({}, 429, { 'retry-after': '2' }) : ok({ value: 4 })
+      },
+      { label: 'markets', sleep: async ms => void sleeps.push(ms), maxWaitMs: 2_000 }
+    )
+    expect(body).toEqual({ value: 4 })
+    expect(sleeps).toEqual([2_000])
+  })
+
+  it.each([429, 503])(
+    'fails at once without sleeping on HTTP %i whose Retry-After exceeds maxWaitMs',
+    async status => {
+      const sleeps: number[] = []
+      let attempts = 0
+      await expect(
+        fetchWithRetry(
+          async () => {
+            attempts += 1
+            return ok({}, status, { 'retry-after': '7200' })
+          },
+          { label: 'markets', sleep: async ms => void sleeps.push(ms), maxWaitMs: 5_000 }
+        )
+      ).rejects.toThrow(`markets HTTP ${status}`)
+      expect(attempts).toBe(1)
+      expect(sleeps).toEqual([])
+    }
+  )
+
+  it('backs off exponentially when no Retry-After is sent, however small maxWaitMs is', async () => {
+    const sleeps: number[] = []
+    let attempts = 0
+    const body = await fetchWithRetry(
+      async () => {
+        attempts += 1
+        return attempts <= 3 ? ok({}, 503) : ok({ value: 5 })
+      },
+      { label: 'markets', sleep: async ms => void sleeps.push(ms), maxWaitMs: 0 }
+    )
+    expect(body).toEqual({ value: 5 })
+    expect(sleeps).toEqual([200, 400, 800])
   })
 })

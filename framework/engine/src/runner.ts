@@ -89,7 +89,14 @@ export type RunnerMeter = CoreMeter &
     /** A committed or rolled-back step's propagation. */
     step: (ms: number) => void
     /** An entry encoded when queued or when appended, and the bytes queued plus in flight after. */
-    journal: (stage: 'queued' | 'appended', bytes: number, ms: number, backlogBytes: number) => void
+    journal: (
+      cost: Readonly<{
+        stage: 'queued' | 'appended'
+        bytes: number
+        ms: number
+        backlogBytes: number
+      }>
+    ) => void
     /** What the sink reported spending on an append it completed. */
     journalSink: (cost: JournalAppendCost) => void
     /** The run finished: stopped, halted or abandoned. Called once; its journal may still drain. */
@@ -119,10 +126,10 @@ const guardMeter = (meter: RunnerMeter): RunnerMeter => {
     }
   return {
     step: guard((...args) => meter.step(...args)),
-    write: guard((...args) => meter.write(...args)),
+    write: guard(cost => meter.write(cost)),
     operator: guard((...args) => meter.operator(...args)),
     roundTrip: guard((...args) => meter.roundTrip(...args)),
-    journal: guard((...args) => meter.journal(...args)),
+    journal: guard(cost => meter.journal(cost)),
     journalSink: guard((...args) => meter.journalSink(...args)),
     finish: guard(() => meter.finish())
   }
@@ -343,7 +350,12 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
         queued.entry = entry
         const bytes = Buffer.byteLength(encode(entry))
         const added = bytes - queued.bytes
-        meter?.journal('appended', bytes, performance.now() - started, journal.bytes + added)
+        meter?.journal({
+          stage: 'appended',
+          bytes,
+          ms: performance.now() - started,
+          backlogBytes: journal.bytes + added
+        })
         if (added > 0 && journal.bytes + added > journal.capacityBytes) {
           journal.writing = false
           journal.writingBytes = 0
@@ -385,7 +397,12 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
     if (!journal || journal.closed || journal.closing) return
     const started = meter ? performance.now() : 0
     const bytes = Buffer.byteLength(encode(entry))
-    meter?.journal('queued', bytes, performance.now() - started, journal.bytes + bytes)
+    meter?.journal({
+      stage: 'queued',
+      bytes,
+      ms: performance.now() - started,
+      backlogBytes: journal.bytes + bytes
+    })
     if (journal.bytes + bytes > journal.capacityBytes)
       return closeJournal(new JournalOverflowError(journal.capacityBytes))
     journal.bytes += bytes

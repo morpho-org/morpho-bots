@@ -10,38 +10,46 @@ import {
 } from '../../src/domain/offer-cap'
 
 describe('remainingCap', () => {
-  test.each([
-    ['assets', 100n, 30n, 70n],
-    ['units', 100n, 30n, 70n],
-    ['units', 100n, 100n, 0n],
-    ['assets', 100n, 150n, 0n],
-    ['units', 100n, MAX_OFFER_CAP, 0n]
-  ] as const)('a %s cap of %i consumed %i leaves %i', (kind, maximum, consumed, remaining) => {
-    expect(remainingCap({ kind, maximum }, consumed)).toBe(remaining)
-  })
+  for (const { kind, maximum, consumed, remaining } of [
+    { kind: 'assets', maximum: 100n, consumed: 30n, remaining: 70n },
+    { kind: 'units', maximum: 100n, consumed: 30n, remaining: 70n },
+    { kind: 'units', maximum: 100n, consumed: 100n, remaining: 0n },
+    { kind: 'assets', maximum: 100n, consumed: 150n, remaining: 0n },
+    { kind: 'units', maximum: 100n, consumed: MAX_OFFER_CAP, remaining: 0n }
+  ] as const) {
+    test(`a ${kind} cap of ${maximum}n consumed ${consumed}n leaves ${remaining}n`, () => {
+      expect(remainingCap({ kind, maximum }, consumed)).toBe(remaining)
+    })
+  }
 })
 
 describe('isGroupClosed', () => {
   test.each([
     [
       'a units buy at its cap, whose recorded kind is not trusted',
-      { kind: 'units', maximum: 100n },
-      true,
-      100n,
-      false
+      { cap: { kind: 'units', maximum: 100n }, buy: true, consumed: 100n, closed: false }
     ],
-    ['a units sell at its cap', { kind: 'units', maximum: 100n }, false, 100n, true],
-    ['a cash sell at its cap', { kind: 'assets', maximum: 100n }, false, 100n, true],
+    [
+      'a units sell at its cap',
+      { cap: { kind: 'units', maximum: 100n }, buy: false, consumed: 100n, closed: true }
+    ],
+    [
+      'a cash sell at its cap',
+      { cap: { kind: 'assets', maximum: 100n }, buy: false, consumed: 100n, closed: true }
+    ],
     [
       'a cash buy at its cap, still takeable for zero-asset units',
-      { kind: 'assets', maximum: 100n },
-      true,
-      100n,
-      false
+      { cap: { kind: 'assets', maximum: 100n }, buy: true, consumed: 100n, closed: false }
     ],
-    ['a cancelled cash buy', { kind: 'assets', maximum: 100n }, true, MAX_OFFER_CAP, true],
-    ['a partly consumed units buy', { kind: 'units', maximum: 100n }, true, 99n, false]
-  ] as const)('%s', (_label, cap, buy, consumed, closed) => {
+    [
+      'a cancelled cash buy',
+      { cap: { kind: 'assets', maximum: 100n }, buy: true, consumed: MAX_OFFER_CAP, closed: true }
+    ],
+    [
+      'a partly consumed units buy',
+      { cap: { kind: 'units', maximum: 100n }, buy: true, consumed: 99n, closed: false }
+    ]
+  ] as const)('%s', (_label, { cap, buy, consumed, closed }) => {
     expect(isGroupClosed({ cap, buy }, consumed)).toBe(closed)
   })
 })

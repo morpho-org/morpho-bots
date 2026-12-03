@@ -120,8 +120,11 @@ export const pricingOf = (
 }
 
 /** The USD value of `units` of `token` at `now`; `null` while its price is unknown or expired. */
-export const usdValueAt = (pricing: Pricing, token: Address, units: bigint, now: number) =>
-  usdValueOf(liveAt(pricing.prices, getAddress(token), now), units)
+export const usdValueAt = (
+  pricing: Pricing,
+  token: Address,
+  { units, now }: { units: bigint; now: number }
+) => usdValueOf(liveAt(pricing.prices, getAddress(token), now), units)
 
 /**
  * `units` of `token` in wei of `native`, the chain's wrapped native token, through their USD prices
@@ -132,7 +135,7 @@ export const nativeValueAt = (
   { token, units, native }: Readonly<{ token: Address; units: bigint; native: Address }>,
   now: number
 ) => {
-  const usd = usdValueAt(pricing, token, units, now)
+  const usd = usdValueAt(pricing, token, { units, now })
   const price = liveAt(pricing.prices, getAddress(native), now)
   if (usd === null || !price || price.priceE8 <= 0n) return null
   return mulDivDown(usd, parseUnits('1', price.decimals), price.priceE8)
@@ -149,8 +152,7 @@ export const probedPlans = (sizing: Pick<Sizing, 'plans'>) =>
 export const pairOf = (
   plan: LiquidationPlan,
   sizing: Pick<Sizing, 'loanToken' | 'collateralTokens'>,
-  routes: Readings<RouteLevel>,
-  now: number
+  { routes, now }: { routes: Readings<RouteLevel>; now: number }
 ): VenuePair | null => {
   const token = sizing.collateralTokens[plan.collateralIndex]
   return (token && liveAt(routes, routeKeyOf(token, sizing.loanToken), now)?.pair) ?? null
@@ -164,15 +166,17 @@ export const pairOf = (
 export const routeCostOf = (
   plan: LiquidationPlan,
   sizing: Pick<Sizing, 'loanToken' | 'collateralTokens'>,
-  pricing: Pricing,
-  now: number
+  { pricing, now }: { pricing: Pricing; now: number }
 ): Readonly<{ shortfall: bigint; bps: number }> | null => {
   if (sellsNothing(plan)) return { shortfall: 0n, bps: 0 }
-  const pair = pairOf(plan, sizing, pricing.routes, now)
+  const pair = pairOf(plan, sizing, { routes: pricing.routes, now })
   const curve = pair && liveAt(pricing.curves, venuePairKey(pair), now)
   if (!curve) return null
   const reference = expectedLoanOut(plan)
-  const estimates = selectFromCurve(curve, plan.seizedAssets, reference, now)
+  const estimates = selectFromCurve(curve, plan.seizedAssets, {
+    referenceAmountOut: reference,
+    now
+  })
   const [best] = estimates
   if (!curveIsTrusted(estimates, pricing.venues) || !best || best.costBps === null) return null
   return {
@@ -190,10 +194,10 @@ const UNRANKED_BID = -(2n ** 256n)
  * alternative's route cost is unknown or unpriced, and it orders positions without ever gating one.
  */
 export const positionBid = (sizing: Sizing, pricing: Pricing, now: number): bigint => {
-  const value = (units: bigint) => usdValueAt(pricing, sizing.loanToken, units, now)
+  const value = (units: bigint) => usdValueAt(pricing, sizing.loanToken, { units, now })
   const scored = scoreNetOfRouteCost(
     probedPlans(sizing).map(plan => {
-      const cost = routeCostOf(plan, sizing, pricing, now)
+      const cost = routeCostOf(plan, sizing, { pricing, now })
       return {
         label: '',
         surplusUsd: value(planSurplus(plan)),

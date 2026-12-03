@@ -27,7 +27,11 @@ import { replayGraph } from '../src/replay'
 import { liquidatorSettings } from '../src/settings'
 
 /** A node answering only what signing reads, estimating `gas` for every transaction. */
-const mockRpc = (chainId: number, gas: bigint, l1Fee?: bigint, baseFee = 7n) =>
+const mockRpc = (
+  chainId: number,
+  gas: bigint,
+  { l1Fee, baseFee = 7n }: { l1Fee?: bigint; baseFee?: bigint } = {}
+) =>
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
     const body = JSON.parse(init?.body as string) as { id: number; method: string }
     const results: Record<string, unknown> = {
@@ -140,8 +144,7 @@ describe('liquidatorKernel', () => {
           )
         },
         config.chain,
-        account.address,
-        live.config.validators[0]!
+        { account: account.address, validator: live.config.validators[0]! }
       )
       const data = ({ validators: _validators, feePolicy: _feePolicy, ...rest }: KernelConfig) =>
         rest
@@ -183,7 +186,7 @@ describe('liquidationFees', () => {
   ])(
     'prices the first bid the kernel signs, beside the L1 data fee only where one is charged: $chainId',
     async ({ chainId, l1Data }) => {
-      mockRpc(chainId, 100_000n, 5n)
+      mockRpc(chainId, 100_000n, { l1Fee: 5n })
       const fees = await feesOn(chainId)
       expect(fees).toMatchObject({ l1Data, baseFee: 7n, gasLimit: 120_000n })
       expect(fees.firstBid(2_520_000n)).toStrictEqual({
@@ -196,7 +199,7 @@ describe('liquidationFees', () => {
   )
 
   const feesAt = async (gas: bigint, baseFee: bigint) => {
-    mockRpc(1, gas, undefined, baseFee)
+    mockRpc(1, gas, { l1Fee: undefined, baseFee })
     return feesOn(1)
   }
 

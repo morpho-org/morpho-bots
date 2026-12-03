@@ -194,6 +194,7 @@ export class ConfigValidationError extends Error {
    * @param message - Operator-facing message that must not interpolate secrets or provider URLs.
    * @param options - Optional internal cause; callers must not serialize nested third-party errors.
    */
+  // oxlint-disable-next-line max-params -- Keep the public validation error's positional ErrorOptions contract.
   constructor(
     readonly field: string,
     readonly reason: string,
@@ -427,6 +428,7 @@ export type ProviderOperation =
   | 'ratifier-root'
   | 'ratifier-authorization'
   | 'market-listing'
+  | 'market-collaterals'
   | 'book-market'
   | 'book-tick-spacing'
   | 'market-loss-factor'
@@ -595,6 +597,7 @@ export class QuoterTransactionError extends Error {
       | 'transaction-pending'
       | 'reconciliation-required'
       | 'unknown-pending-nonce'
+      | 'oversized-cancellation'
     >
   ) {
     super(`Quoter transaction ${operation}`)

@@ -7,6 +7,8 @@ import { zeroAddress } from 'viem'
 import type { WorldOwnership, WorldReading } from '../../../src/application/engine/world'
 import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils'
 
+import { groupStates } from '../../infrastructure/ladder/ladder-publication.fixtures'
+
 export const maker: Address = '0x1111111111111111111111111111111111111111'
 export const marketId: Hex = `0x${'11'.repeat(32)}`
 export const otherMarketId: Hex = `0x${'12'.repeat(32)}`
@@ -92,6 +94,8 @@ export const world = (
     bootstrapOffers: [],
     heldBuyGroups: [],
     retiredGroupIds: [],
+    ladderGroupStates: groupStates(ownership?.ladderPublications ?? []),
+    accepted: {},
     ...ownership
   }
   const known = [
@@ -99,7 +103,9 @@ export const world = (
     ...ownershipValue.bootstrapGroupIds,
     ...ownershipValue.bootstrapOffers.map(offer => offer.groupId),
     ...ownershipValue.ladderPublications.flatMap(publication =>
-      publication.groups.map(group => group.groupId)
+      Object.values(publication.components).flatMap(component =>
+        component.funded.map(group => group.groupId)
+      )
     )
   ]
   return {

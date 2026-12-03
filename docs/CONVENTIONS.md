@@ -27,8 +27,6 @@ prose as much as to code.
 
 - **Encode meaning in the code first** — signatures, names, named constants, types. A behavior only
   visible in a comment is an API-design smell; fix the API instead.
-- **A comment justifies its existence, and runs to ~3 lines at most.** If it needs more, the code
-  needs restructuring or the explanation belongs in an ADR or the plan.
 - **TSDoc on exports** only where there is real nuance, complexity, or high fan-in. State the
   guarantee or the hazard — never the algorithm, which the body already shows. Pithy is not absent:
   `bots/quoter`'s public surface is checked by `jsdoc:check`, and a docstring passes by naming
@@ -55,8 +53,6 @@ instead.
 
 ### Function and method organization
 
-- **Parameter Count**: Functions with more than 3 parameters should be refactored to accept ≤3
-  parameters, with the last one being a destructured object
 - **Arrow Constants**: Prefer declaring utilities as arrow constants (`export const helper = () => {}`)
   over `function` declarations, so hoisting never masks a definition-order mistake. This is a
   preference for new code, not a defect to churn. Overloaded signatures require `function` (see
@@ -91,9 +87,11 @@ instead.
   the API, because its value is compared, not just displayed. Never re-derive the key at a call site.
 - **Log shapes are not a contract.** No test pins a log line's event name, fields or shape: no
   snapshots of log output, no exact field sets. A BetterStack dashboard or query that parses a field
-  never blocks a rename or a simplification. Change the log, and say in the PR which dashboards to
-  update. The one exception is the `live.*` lines, a protocol versioned by their `v` field between
-  `@repo/kit`'s live log and the live view; still, no bot test pins one.
+  never blocks a rename or a simplification. Change the log, and update the bot's
+  `deploy/<bot>/betterstack/staging.ts` in the same PR; the matching `prod.ts` change goes in the
+  bot's pin PR (ADR-2026-11-23). Source label rules are still set by hand: name any the change
+  breaks in the PR. The one exception is the `live.*` lines, a protocol versioned by their `v` field
+  between `@repo/kit`'s live log and the live view; still, no bot test pins one.
 - **`tx.included` is not final.** Kernel bots log a successful receipt as `tx.included`
   (`@repo/kit`'s tx reporter); a reorg can still undo the inclusion.
 - **Promises**: Use `tryCatch` from `@repo/utils` to handle promise throws.
@@ -131,6 +129,21 @@ instead.
   `test/`, except those provided via a package's `./testing` entry point.
 - **One file per module**: If a test file already exists for the module, add to it rather than
   creating a new one.
+
+#### Anvil ports
+
+Vitest runs test files in parallel. Assign each suite that starts Anvil on a fixed port a
+distinct port.
+
+| Port | Suite                             |
+| ---- | --------------------------------- |
+| 8545 | Blue liquidation fork             |
+| 8546 | Quoter setup-check fork           |
+| 8547 | Midnight liquidation fork         |
+| 8549 | Quoter end-to-end fork            |
+| 8551 | Kit kernel (local chain, no fork) |
+| 8553 | Quoter market lens fork           |
+| 8554 | Roller rehearsal fork             |
 
 ### Test quality
 

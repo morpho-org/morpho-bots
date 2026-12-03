@@ -219,7 +219,7 @@ const decide = (input: BootstrapInput, derived: { planned?: Planned }): Decision
       halt: planned.halt,
       detail: { status: 'halted', stage: planned.stage, errorName: planned.errorName }
     })
-  return decided(input, planned, ids, at)
+  return decided(input, planned, { ids, at })
 }
 
 /** What a bootstrap market observed and derived, from its decision's inputs and its sizing. */
@@ -252,8 +252,7 @@ const targetOf = (config: ValidBootstrapConfig, rate: BootstrapRate) => {
 const decided = (
   input: BootstrapInput,
   { decision, diagnostics }: Extract<Planned, { decision: PositionBootstrapDecision }>,
-  ids: readonly string[],
-  at: (decision: DecisionWithDetail) => DecisionWithDetail
+  { ids, at }: { ids: readonly string[]; at: (decision: DecisionWithDetail) => DecisionWithDetail }
 ): DecisionWithDetail => {
   const withdraw = (condition: string, report: Classification) =>
     ids.length > 0
@@ -292,7 +291,7 @@ const decided = (
       })
     case 'publish':
     case 'replace':
-      return replacement(input, decision, boundBySpendableCash(diagnostics), ids, at)
+      return replacement(input, decision, { cashBound: boundBySpendableCash(diagnostics), ids, at })
     default: {
       const unhandled: never = decision
       throw new TypeError(`unhandled bootstrap decision ${String(unhandled)}`)
@@ -313,9 +312,15 @@ const boundBySpendableCash = (diagnostics: BootstrapDecisionDiagnostics | undefi
 const unprepared = (
   prepare: BootstrapInput['prepare'],
   desire: string,
-  cashBound: boolean,
-  ids: readonly string[],
-  at: (decision: DecisionWithDetail) => DecisionWithDetail
+  {
+    cashBound,
+    ids,
+    at
+  }: {
+    cashBound: boolean
+    ids: readonly string[]
+    at: (decision: DecisionWithDetail) => DecisionWithDetail
+  }
 ): DecisionWithDetail => {
   const failure = prepare.status === 'ready' && !prepare.value.ok ? prepare.value : undefined
   const withhold = (condition: string, report: Classification) =>
@@ -364,9 +369,15 @@ const unprepared = (
 const replacement = (
   input: BootstrapInput,
   decision: Extract<PositionBootstrapDecision, { kind: 'publish' | 'replace' }>,
-  cashBound: boolean,
-  ids: readonly string[],
-  at: (decision: DecisionWithDetail) => DecisionWithDetail
+  {
+    cashBound,
+    ids,
+    at
+  }: {
+    cashBound: boolean
+    ids: readonly string[]
+    at: (decision: DecisionWithDetail) => DecisionWithDetail
+  }
 ): DecisionWithDetail => {
   const desire = bootstrapIdentity(decision.offer)
   const prepare = input.prepare
@@ -378,7 +389,7 @@ const replacement = (
       detail: { status: 'observed', action: 'preparing' }
     })
   if (prepare.status !== 'ready' || !prepare.value.ok)
-    return unprepared(prepare, desire, cashBound, ids, at)
+    return unprepared(prepare, desire, { cashBound, ids, at })
   const prepared = prepare.value.value
   const report: Classification = { status: 'applied', action: decision.kind }
   if (prepared.retainedGroupId !== undefined) {

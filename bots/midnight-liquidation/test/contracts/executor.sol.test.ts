@@ -7,12 +7,8 @@ import solc from 'solc'
 import { toFunctionSelector } from 'viem'
 import { describe, expect, test } from 'vitest'
 
-// Verifies the vendored Executor singleton (@repo/contracts/solidity/Executor.sol — a single
-// self-contained file with IExecutor/Placeholder inlined): it must compile clean for Cancun, its
-// ABI must stay byte-for-byte in sync with @repo/contracts/v2's soltag-generated Executor.abi, and its
-// only functional diff from upstream Rubilmax/executooor must remain the stripped owner gate (no
-// constructor, same call surface). solc runs once per file (~seconds), so all assertions share one
-// compile.
+// Compile for Cancun and check ABI parity with the soltag Executor. The only intended
+// behavior difference from upstream Executooor is removal of the owner gate.
 
 const CONTRACTS_DIR = join(
   dirname(fileURLToPath(import.meta.url)),

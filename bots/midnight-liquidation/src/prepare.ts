@@ -37,7 +37,12 @@ export type PrepareDeps = Readonly<{
   /** Surplus over break-even a quoted route must clear, in bps of the repay. */
   minSurplusBps: number
   quoteFor: (plan: LiquidationPlan, out: LensOut, label: string) => Promise<QuoteOutcome>
-  encode: (market: Market, borrower: Address, plan: LiquidationPlan, swap: SwapPlan | null) => Hex
+  encode: (parameters: {
+    market: Market
+    borrower: Address
+    plan: LiquidationPlan
+    swap: SwapPlan | null
+  }) => Hex
   simulate: (data: Hex) => Promise<SimulateResult>
   /**
    * What sending `data` takes at `baseFee`: `l1Data`, an OP-stack chain's data fee charged beside
@@ -80,17 +85,23 @@ type PreselectReason = 'probe_cap' | 'position_cap' | 'fall_through_bound'
 const attemptsOf = (sizing: Sizing, pricing: Pricing, now: number) => {
   const sized = sizing.plans.map((plan): Candidate => {
     const surplus = planSurplus(plan)
-    return { plan, surplus, surplusUsd: usdValueAt(pricing, sizing.loanToken, surplus, now) }
+    return {
+      plan,
+      surplus,
+      surplusUsd: usdValueAt(pricing, sizing.loanToken, { units: surplus, now })
+    }
   })
   const swapFree = (candidate: Candidate) => candidate.plan.swapFree
   const probed = capCandidates(sized, swapFree, MAX_PROBED_CANDIDATES_PER_POSITION)
   const costed = probed.map(candidate => {
-    const cost = routeCostOf(candidate.plan, sizing, pricing, now)
+    const cost = routeCostOf(candidate.plan, sizing, { pricing, now })
     return {
       ...candidate,
       label: '',
       routeCostUsd:
-        cost === null ? null : usdValueAt(pricing, sizing.loanToken, cost.shortfall, now),
+        cost === null
+          ? null
+          : usdValueAt(pricing, sizing.loanToken, { units: cost.shortfall, now }),
       routeCostBps: cost === null ? null : cost.bps
     }
   })
@@ -176,68 +187,58 @@ export const preparePosition = async (
   let backoff: 'failed' | 'gas_unaffordable' | undefined
   let retry = false
   let skipped: 'no_swap_path' | 'no_surplus' | 'reverted' = 'no_swap_path'
-  let firmCalls = 0
-  let firmCallsUnknown = 0
   const weiOf = (units: bigint) =>
     nativeValueAt(pricing, { token: sizing.loanToken, units, native: deps.nativeToken }, now)
-  try {
-    for (const { candidate, rank, attempted, attempts } of window) {
-      const { plan } = candidate
-      if (!attempted) {
-        preselected([candidate], 'fall_through_bound', { rank, attempts })
-        continue
-      }
-      deps.logger.info('plan.built', {
-        ...position,
-        rank,
-        collateralIndex: plan.collateralIndex,
-        seizedAssets: plan.seizedAssets,
-        repaidUnits: plan.repaidUnits,
-        postMaturityMode: plan.postMaturityMode,
-        surplus: candidate.surplus,
-        surplusUsd:
-          candidate.surplusUsd === null
-            ? null
-            : formatUnits(candidate.surplusUsd, USD_PRICE_SCALE_DECIMALS),
-        routeCostBps: candidate.routeCostBps,
-        netUsd:
-          candidate.netUsd === null ? null : formatUnits(candidate.netUsd, USD_PRICE_SCALE_DECIMALS)
-      })
-      const fields = {
-        ...position,
-        collateralIndex: plan.collateralIndex,
-        postMaturityMode: plan.postMaturityMode
-      }
-      const { verdict, calls } = await attempt(
-        candidate,
-        out,
-        { borrower, label, fields, weiOf },
-        deps
-      )
-      if (calls === undefined) firmCallsUnknown += 1
-      else firmCalls += calls
-      if (verdict.kind === 'sent')
-        return {
-          ok: true,
-          validUntil: deps.now() + deps.validForMs,
-          ...(onRamp(plan) && { exemptFromBackoff: RAMP_EXEMPT }),
-          ...(verdict.maxSpendWei !== undefined && { maxSpendWei: verdict.maxSpendWei }),
-          steps: [
-            {
-              kind: 'tx',
-              payload: { kind: 'tx', to: deps.executor, data: verdict.data, value: 0n }
-            }
-          ]
-        }
-      if (verdict.kind === 'backoff' && backoff !== 'failed') backoff = verdict.reason ?? 'failed'
-      if (verdict.kind === 'retry') retry = true
-      if (verdict.kind === 'skip' && skipped !== 'reverted') skipped = verdict.reason
+  for (const { candidate, rank, attempted, attempts } of window) {
+    const { plan } = candidate
+    if (!attempted) {
+      preselected([candidate], 'fall_through_bound', { rank, attempts })
+      continue
     }
-    if (retry) return decline('unprofitable', false)
-    return backoff ? decline(backoff, true) : decline(skipped, false)
-  } finally {
-    deps.stats.add({ firmCalls, firmCallsUnknown })
+    deps.logger.info('plan.built', {
+      ...position,
+      rank,
+      collateralIndex: plan.collateralIndex,
+      seizedAssets: plan.seizedAssets,
+      repaidUnits: plan.repaidUnits,
+      postMaturityMode: plan.postMaturityMode,
+      surplus: candidate.surplus,
+      surplusUsd:
+        candidate.surplusUsd === null
+          ? null
+          : formatUnits(candidate.surplusUsd, USD_PRICE_SCALE_DECIMALS),
+      routeCostBps: candidate.routeCostBps,
+      netUsd:
+        candidate.netUsd === null ? null : formatUnits(candidate.netUsd, USD_PRICE_SCALE_DECIMALS)
+    })
+    const fields = {
+      ...position,
+      collateralIndex: plan.collateralIndex,
+      postMaturityMode: plan.postMaturityMode
+    }
+    const verdict = await attempt(candidate, out, {
+      context: { borrower, label, fields, weiOf },
+      deps
+    })
+    if (verdict.kind === 'sent')
+      return {
+        ok: true,
+        validUntil: deps.now() + deps.validForMs,
+        ...(onRamp(plan) && { exemptFromBackoff: RAMP_EXEMPT }),
+        ...(verdict.maxSpendWei !== undefined && { maxSpendWei: verdict.maxSpendWei }),
+        steps: [
+          {
+            kind: 'tx',
+            payload: { kind: 'tx', to: deps.executor, data: verdict.data, value: 0n }
+          }
+        ]
+      }
+    if (verdict.kind === 'backoff' && backoff !== 'failed') backoff = verdict.reason ?? 'failed'
+    if (verdict.kind === 'retry') retry = true
+    if (verdict.kind === 'skip' && skipped !== 'reverted') skipped = verdict.reason
   }
+  if (retry) return decline('unprofitable', false)
+  return backoff ? decline(backoff, true) : decline(skipped, false)
 }
 
 /**
@@ -265,9 +266,11 @@ type AttemptContext = Readonly<{
 const spendFor = async (
   plan: LiquidationPlan,
   profit: bigint,
-  data: Hex,
-  { weiOf, fields }: AttemptContext,
-  deps: PrepareDeps
+  {
+    data,
+    context: { weiOf, fields },
+    deps
+  }: { data: Hex; context: AttemptContext; deps: PrepareDeps }
 ): Promise<Verdict> => {
   const profitWei = weiOf(profit)
   if (profitWei === null) {
@@ -296,34 +299,34 @@ const spendFor = async (
 const attempt = async (
   { plan, surplus, surplusUsd }: Candidate,
   out: LensOut,
-  context: AttemptContext,
-  deps: PrepareDeps
-): Promise<Readonly<{ verdict: Verdict; calls: number | undefined }>> => {
+  { context, deps }: { context: AttemptContext; deps: PrepareDeps }
+): Promise<Verdict> => {
   const { borrower, label, fields } = context
   const writeOff = isBadDebtRealization(plan)
   if (!writeOff && (surplus <= 0n || (surplusUsd !== null && surplusUsd <= 0n))) {
     deps.stats.add({ noSurplus: 1 })
     deps.logger.info('plan.no_surplus', { ...fields, surplus })
-    return { verdict: { kind: 'skip', reason: 'no_surplus' }, calls: 0 }
+    return { kind: 'skip', reason: 'no_surplus' }
   }
   let swap: SwapPlan | null = null
   let profit = surplus
-  let calls: number | undefined = 0
   if (!writeOff) {
     const quote = await deps.quoteFor(plan, out, label)
-    calls = quote.firmCalls
+    deps.stats.add(
+      quote.firmCalls === undefined ? { firmCallsUnknown: 1 } : { firmCalls: quote.firmCalls }
+    )
     if (quote.kind === 'no_config') {
       deps.stats.add({ noSwapPath: 1 })
       deps.logger.info('config.no_swap_path', fields)
-      return { verdict: { kind: 'skip', reason: 'no_swap_path' }, calls }
+      return { kind: 'skip', reason: 'no_swap_path' }
     }
     if (quote.kind === 'failed') {
       if (quote.reason === 'floor_unmet') {
         deps.stats.add({ quoteUnprofitable: 1 })
-        return { verdict: { kind: 'retry' }, calls }
+        return { kind: 'retry' }
       }
       deps.stats.add({ quoteFailed: 1 })
-      return { verdict: { kind: 'backoff' }, calls }
+      return { kind: 'backoff' }
     }
     const economics = assessProfitability({
       plan,
@@ -340,22 +343,19 @@ const attempt = async (
         shortfallBps: economics.shortfallBps,
         minSurplusBps: deps.minSurplusBps
       })
-      return { verdict: { kind: 'retry' }, calls }
+      return { kind: 'retry' }
     }
     swap = quote.plan
     profit = economics.achievableOut - economics.requiredRepay
   }
-  const data = deps.encode(out.market, borrower, plan, swap)
+  const data = deps.encode({ market: out.market, borrower, plan, swap })
   const result = await deps.simulate(data)
   if (result.status === 'ok') {
     deps.stats.add({ ok: 1 })
     deps.logger.info('simulate.ok', fields)
-    const verdict = writeOff
-      ? ({ kind: 'sent', data } as const)
-      : await spendFor(plan, profit, data, context, deps)
-    return { verdict, calls }
+    return writeOff ? { kind: 'sent', data } : spendFor(plan, profit, { data, context, deps })
   }
   deps.stats.add({ reverted: 1 })
-  deps.logger.warn('simulate.revert', { ...fields, reason: result.reason })
-  return { verdict: writeOff ? { kind: 'skip', reason: 'reverted' } : { kind: 'backoff' }, calls }
+  deps.logger.warn('simulate.revert', fields)
+  return writeOff ? { kind: 'skip', reason: 'reverted' } : { kind: 'backoff' }
 }

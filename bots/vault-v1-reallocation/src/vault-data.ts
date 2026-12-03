@@ -84,8 +84,7 @@ export const fetchVaults = async (
   const rows = await readVaultV1Lens(
     client,
     { morpho, adaptiveCurveIrm },
-    vaults.map(vault => ({ vault, eoa })),
-    at
+    { vaults: vaults.map(vault => ({ vault, eoa })), at }
   )
   return new Map(
     vaults

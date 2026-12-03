@@ -2,14 +2,18 @@ import type { Logger } from '@repo/kit'
 import type { CursorPage, FetchPage } from '@repo/utils'
 import type { Address, Hex } from 'viem'
 
-import { collectPages, delay, fetchWithRetry } from '@repo/utils'
+import { morphoApiClientOptions } from '@repo/kit'
+import { collectPages, delay, fetchWithRetry, tryCatch } from '@repo/utils'
 import createClient from 'openapi-fetch'
 import { getAddress, isAddress, isHex } from 'viem'
 
 import type { paths } from '../generated/markets-api'
 
-import { MalformedPageError } from '../errors'
-import { morphoApiClientOptions } from './morpho-api'
+import {
+  CandidatesApiRefusedError,
+  CandidatesApiUnavailableError,
+  MalformedPageError
+} from '../errors'
 
 /** A candidate position to evaluate: a (market, borrower) pair the API flagged as at-risk. */
 export type BorrowerCandidate = { marketId: Hex; borrower: Address }
@@ -145,25 +149,39 @@ export function createApiCandidateSource(deps: {
   })
 
   return async cursor => {
-    const body = await fetchWithRetry(
-      () =>
-        client.GET(LIQUIDATION_CANDIDATES_PATH, {
-          params: {
-            query: {
-              chain_ids: [deps.chainId],
-              health_factor_lte: deps.healthFactorLte,
-              // `include_matured` is always sent: a matured market is liquidatable regardless of
-              // health factor and the onchain gate liquidates on maturity, so those positions must
-              // be in the candidate set even when their health factor sits above `healthFactorLte`.
-              include_matured: 'true',
-              limit: deps.limit ?? PAGE_LIMIT,
-              ...(cursor ? { cursor } : {})
-            }
-          },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-        }),
-      { label: 'liquidation-candidates', sleep }
+    let status: number | undefined
+    const fetched = await tryCatch(
+      fetchWithRetry(
+        async () => {
+          const result = await client.GET(LIQUIDATION_CANDIDATES_PATH, {
+            params: {
+              query: {
+                chain_ids: [deps.chainId],
+                health_factor_lte: deps.healthFactorLte,
+                // `include_matured` is always sent: a matured market is liquidatable regardless of
+                // health factor and the onchain gate liquidates on maturity, so those positions must
+                // be in the candidate set even when their health factor sits above `healthFactorLte`.
+                include_matured: 'true',
+                limit: deps.limit ?? PAGE_LIMIT,
+                ...(cursor ? { cursor } : {})
+              }
+            },
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+          })
+          status = result.response.status
+          return result
+        },
+        { label: 'liquidation-candidates', sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
+      )
     )
+    if (fetched.error) {
+      if (status !== undefined && status >= 200 && status < 300)
+        throw new MalformedPageError('liquidation-candidates')
+      if (status !== undefined && status >= 300 && status < 500 && status !== 429)
+        throw new CandidatesApiRefusedError(status)
+      throw new CandidatesApiUnavailableError({ cause: fetched.error })
+    }
+    const body = fetched.data
 
     const nextCursor =
       typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null

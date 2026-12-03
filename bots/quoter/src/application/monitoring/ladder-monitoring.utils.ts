@@ -44,8 +44,13 @@ const sideBook = (marketId: Hex, side: MonitoringSide, quote?: LadderQuoteSet): 
 const rateOmitted = (
   marketId: Hex,
   side: MonitoringSide,
-  facts: LadderFacts,
-  omission: { bound: 'minimum' | 'maximum'; rungs: number; assets: bigint; rateBps?: bigint }
+  {
+    facts,
+    omission
+  }: {
+    facts: LadderFacts
+    omission: { bound: 'minimum' | 'maximum'; rungs: number; assets: bigint; rateBps?: bigint }
+  }
 ): readonly MonitoringEvent[] =>
   omission.rungs > 0 && omission.rateBps !== undefined
     ? [
@@ -68,24 +73,29 @@ const rateOmitted = (
 const sideGuardrails = (
   marketId: Hex,
   side: MonitoringSide,
-  diagnostics: LadderSideDiagnostics,
-  facts: LadderFacts
+  { diagnostics, facts }: { diagnostics: LadderSideDiagnostics; facts: LadderFacts }
 ): readonly MonitoringEvent[] => [
-  ...rateOmitted(marketId, side, facts, {
-    bound: 'minimum',
-    rungs: diagnostics.omittedBelowMinimumRungs,
-    assets: diagnostics.omittedBelowMinimumAssets,
-    ...(diagnostics.lowestOmittedRateBps === undefined
-      ? {}
-      : { rateBps: diagnostics.lowestOmittedRateBps })
+  ...rateOmitted(marketId, side, {
+    facts,
+    omission: {
+      bound: 'minimum',
+      rungs: diagnostics.omittedBelowMinimumRungs,
+      assets: diagnostics.omittedBelowMinimumAssets,
+      ...(diagnostics.lowestOmittedRateBps === undefined
+        ? {}
+        : { rateBps: diagnostics.lowestOmittedRateBps })
+    }
   }),
-  ...rateOmitted(marketId, side, facts, {
-    bound: 'maximum',
-    rungs: diagnostics.omittedAboveMaximumRungs,
-    assets: diagnostics.omittedAboveMaximumAssets,
-    ...(diagnostics.highestOmittedRateBps === undefined
-      ? {}
-      : { rateBps: diagnostics.highestOmittedRateBps })
+  ...rateOmitted(marketId, side, {
+    facts,
+    omission: {
+      bound: 'maximum',
+      rungs: diagnostics.omittedAboveMaximumRungs,
+      assets: diagnostics.omittedAboveMaximumAssets,
+      ...(diagnostics.highestOmittedRateBps === undefined
+        ? {}
+        : { rateBps: diagnostics.highestOmittedRateBps })
+    }
   }),
   ...(diagnostics.clearedRungs > 0
     ? [
@@ -161,7 +171,7 @@ export const ladderFactEvents = (marketId: Hex, facts: LadderFacts): readonly Mo
     })
   if (diagnostics)
     for (const side of SIDES)
-      events.push(...sideGuardrails(marketId, side, diagnostics[side], facts))
+      events.push(...sideGuardrails(marketId, side, { diagnostics: diagnostics[side], facts }))
   for (const side of SIDES) {
     const crossing = facts.bookCrossing?.[side]
     if (crossing?.crossed)

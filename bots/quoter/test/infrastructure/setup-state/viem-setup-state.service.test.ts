@@ -259,24 +259,27 @@ const createState = (
     chainReadCalls,
     requestBudgets,
     referenceAbis,
-    state: new ViemSetupStateService(chain, reference, request, {
-      chainId: base.id,
-      ...(overrides.readOnly
-        ? { readOnly: true as const }
-        : { readOnly: false as const, deriveSignerAddress: async () => maker }),
-      midnight,
-      loanAsset,
-      morphoApiBaseUrl: 'https://api.example',
-      marketIds: overrides.marketIds ?? [marketId],
-      referenceMarketId,
-      v0OfferGroupIds: overrides.v0OfferGroupIds ?? [knownGroup],
-      readWithdrawnGroupIds: async () => overrides.withdrawnGroupIds ?? [],
-      readOwnedGroupIds:
-        overrides.readOwnedGroupIds ?? (async () => overrides.persistedGroupIds ?? []),
-      readBootstrapGroupIds: async () => overrides.bootstrapGroupIds ?? [],
-      readLadderSellGroupIds: async () => overrides.ladderSellGroupIds ?? [],
-      referenceLookbackSeconds: overrides.referenceLookbackSeconds ?? 2n,
-      requestTimeoutMs: overrides.requestTimeoutMs
+    state: new ViemSetupStateService(chain, reference, {
+      request,
+      options: {
+        chainId: base.id,
+        ...(overrides.readOnly
+          ? { readOnly: true as const }
+          : { readOnly: false as const, deriveSignerAddress: async () => maker }),
+        midnight,
+        loanAsset,
+        morphoApiBaseUrl: 'https://api.example',
+        marketIds: overrides.marketIds ?? [marketId],
+        referenceMarketId,
+        v0OfferGroupIds: overrides.v0OfferGroupIds ?? [knownGroup],
+        readWithdrawnGroupIds: async () => overrides.withdrawnGroupIds ?? [],
+        readOwnedGroupIds:
+          overrides.readOwnedGroupIds ?? (async () => overrides.persistedGroupIds ?? []),
+        readBootstrapGroupIds: async () => overrides.bootstrapGroupIds ?? [],
+        readLadderSellGroupIds: async () => overrides.ladderSellGroupIds ?? [],
+        referenceLookbackSeconds: overrides.referenceLookbackSeconds ?? 2n,
+        requestTimeoutMs: overrides.requestTimeoutMs
+      }
     })
   }
 }
@@ -291,63 +294,79 @@ describe('ViemSetupStateService', () => {
   test.each([
     [
       'getChainId',
-      'chain-id',
-      'rpc',
-      'chain-id',
-      (state: ViemSetupStateService) => state.getChainId()
+      {
+        surface: 'chain-id',
+        provider: 'rpc',
+        operation: 'chain-id',
+        run: (state: ViemSetupStateService) => state.getChainId()
+      }
     ],
     [
       'getCode',
-      'code',
-      'rpc',
-      'contract-code',
-      (state: ViemSetupStateService) => state.getCode(ratifier)
+      {
+        surface: 'code',
+        provider: 'rpc',
+        operation: 'contract-code',
+        run: (state: ViemSetupStateService) => state.getCode(ratifier)
+      }
     ],
     [
       'getNativeBalance',
-      'balance',
-      'rpc',
-      'native-balance',
-      (state: ViemSetupStateService) => state.getNativeBalance(maker)
+      {
+        surface: 'balance',
+        provider: 'rpc',
+        operation: 'native-balance',
+        run: (state: ViemSetupStateService) => state.getNativeBalance(maker)
+      }
     ],
     [
       'getLoanAllowance',
-      'allowance',
-      'rpc',
-      'loan-allowance',
-      (state: ViemSetupStateService) => state.getLoanAllowance(maker, loanAsset)
+      {
+        surface: 'allowance',
+        provider: 'rpc',
+        operation: 'loan-allowance',
+        run: (state: ViemSetupStateService) => state.getLoanAllowance(maker, loanAsset)
+      }
     ],
     [
       'getRatifier compound reads',
-      'other-contract',
-      'rpc',
-      'ratifier-authorization',
-      (state: ViemSetupStateService) => state.getRatifier(maker, ratifier)
+      {
+        surface: 'other-contract',
+        provider: 'rpc',
+        operation: 'ratifier-authorization',
+        run: (state: ViemSetupStateService) => state.getRatifier(maker, ratifier)
+      }
     ],
     [
       'getBook listing read',
-      'market-listing',
-      'morpho-api',
-      'market-listing',
-      (state: ViemSetupStateService) => state.getBook(marketId)
+      {
+        surface: 'market-listing',
+        provider: 'morpho-api',
+        operation: 'market-listing',
+        run: (state: ViemSetupStateService) => state.getBook(marketId)
+      }
     ],
     [
       'checkReference compound reads',
-      'reference',
-      'archive-rpc',
-      'reference-latest-block',
-      (state: ViemSetupStateService) => state.checkReference()
+      {
+        surface: 'reference',
+        provider: 'archive-rpc',
+        operation: 'reference-latest-block',
+        run: (state: ViemSetupStateService) => state.checkReference()
+      }
     ],
     [
       'inspectOffers compound reads',
-      'request',
-      'morpho-api',
-      'offer-groups',
-      (state: ViemSetupStateService) => state.inspectOffers(maker)
+      {
+        surface: 'request',
+        provider: 'morpho-api',
+        operation: 'offer-groups',
+        run: (state: ViemSetupStateService) => state.inspectOffers(maker)
+      }
     ]
   ])(
     'sanitizes third-party rejection at %s boundary',
-    async (_name, surface, provider, operation, run) => {
+    async (_name, { surface, provider, operation, run }) => {
       const raw = new Error(
         'provider https://reader-user:reader-pass@rpc-secret.example/private?apiKey=credential-secret',
         { cause: new Error('nested-body-secret') }
@@ -379,17 +398,20 @@ describe('ViemSetupStateService', () => {
               cursor: null,
               data: []
             })
-      const state = new ViemSetupStateService(chain, reference, request, {
-        chainId: base.id,
-        deriveSignerAddress: async () => maker,
-        midnight,
-        loanAsset,
-        morphoApiBaseUrl: 'https://api.example',
-        marketIds: [marketId],
-        v0OfferGroupIds: [knownGroup],
-        readOwnedGroupIds: async () => [],
-        referenceMarketId,
-        referenceLookbackSeconds: 2n
+      const state = new ViemSetupStateService(chain, reference, {
+        request,
+        options: {
+          chainId: base.id,
+          deriveSignerAddress: async () => maker,
+          midnight,
+          loanAsset,
+          morphoApiBaseUrl: 'https://api.example',
+          marketIds: [marketId],
+          v0OfferGroupIds: [knownGroup],
+          readOwnedGroupIds: async () => [],
+          referenceMarketId,
+          referenceLookbackSeconds: 2n
+        }
       })
 
       const error = await run(state).catch((value: unknown) => value)

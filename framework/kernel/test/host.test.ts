@@ -1861,7 +1861,7 @@ describe('kernels in one process', () => {
   it('tells the kernel when a fact known absent becomes unknown, though a duplicate was refused', async () => {
     const g = createGraph('bot')
     const raw = g.level<Keyed<{ open: boolean }>>('positions.raw')
-    const positions = keyedMap(g, 'positions', raw, value => value)
+    const positions = keyedMap(g, 'positions', { over: raw, project: ({ value }) => value })
     const held = Promise.withResolvers<void>()
     const kernel = declareKernel(g, {
       ...options(new FakeChain()),
@@ -1914,9 +1914,13 @@ describe('kernels in one process', () => {
       const writes = g.occurrences<KeyedWrite<{ open: boolean }>>('positions.writes')
       const positions = keyedLevel(g, 'positions', writes)
       const listing = g.level<{ validUntil: number }>('listing')
-      const listed = keyedMap(g, 'listed', positions, () => true, {
-        with: { listing: latest(listing) },
-        expiry: (_value, _key, inputs) => inputs.listing.validUntil
+      const listed = keyedMap(g, 'listed', {
+        over: positions,
+        project: () => true,
+        options: {
+          with: { listing: latest(listing) },
+          expiry: ({ inputs: { listing } }) => listing.validUntil
+        }
       })
       const kernel = declareKernel(g, {
         ...options(new FakeChain(), { now: () => clock }),
@@ -1990,7 +1994,7 @@ describe('kernels in one process', () => {
   it('keeps a plan subscribed when a refused submission of its intent came first in a batch', async () => {
     const g = createGraph('bot')
     const raw = g.level<Keyed<{ open: boolean }>>('positions.raw')
-    const positions = keyedMap(g, 'positions', raw, value => value)
+    const positions = keyedMap(g, 'positions', { over: raw, project: ({ value }) => value })
     const held = Promise.withResolvers<void>()
     const kernel = declareKernel(g, {
       ...options(new FakeChain()),
@@ -2010,7 +2014,7 @@ describe('kernels in one process', () => {
       basis
     })
     const id = factId('positions', 'gone')
-    const unrecognized = encodeCall('0xNowhere', 'exec', { tag: 'x' })
+    const unrecognized = encodeCall('0xNowhere', 'exec', { args: { tag: 'x' } })
     runner.pushAll([
       sourceWrite(unauthored(kernel.nodes.requests), {
         type: 'Submit',
@@ -2034,7 +2038,7 @@ describe('kernels in one process', () => {
   it('answers a submission the kernel took before it started, so a later duplicate cannot unsubscribe a live plan', async () => {
     const g = createGraph('bot')
     const raw = g.level<Keyed<{ open: boolean }>>('positions.raw')
-    const positions = keyedMap(g, 'positions', raw, value => value)
+    const positions = keyedMap(g, 'positions', { over: raw, project: ({ value }) => value })
     const held = Promise.withResolvers<void>()
     const kernel = declareKernel(g, {
       ...options(new FakeChain()),

@@ -43,10 +43,8 @@ export function encodeLiquidationExec(params: {
   const collateralToken = market.collateralToken
   const loanToken = market.loanToken
 
-  // The callback queue the Executor runs when Blue calls back into `onMorphoLiquidate`. The seized
-  // collateral is already on the Executor; the steps convert it to the loan token, then the repay
-  // allowance pair approves Blue to pull `repaidAssets` — balance-based because that amount is
-  // recomputed onchain.
+  // Blue transfers collateral to the Executor before the callback. Swap it to fund repayment;
+  // approve against the balance because Blue derives `repaidAssets` onchain.
   const callbackQueue: Hex[] = [
     ...plan.steps.flatMap(step => stepCalls(step, executor)),
     ...approvePair(loanToken, morpho, executor)

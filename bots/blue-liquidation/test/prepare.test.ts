@@ -3,13 +3,14 @@ import type { Logger } from '@repo/kit'
 import type { SwapPlan } from '@repo/swaps'
 import type { Hex } from 'viem'
 
+import { LEAK_URL, recordLogs, SECRET } from '@repo/kit/testing'
 import { describe, expect, it } from 'vitest'
 
 import type { PrepareDeps, QuotedPosition } from '../src/prepare'
 import type { LensOut } from '../src/state/lens.sol'
 
 import { sizePosition } from '../src/liquidation'
-import { preparePosition } from '../src/prepare'
+import { createPositionPreparer, preparePosition } from '../src/prepare'
 import { createTickStats } from '../src/stats'
 import { borrowerAt, EXECUTOR, market, MARKET_ID } from './scenario/bot'
 
@@ -66,10 +67,10 @@ const deps = (overrides: Partial<PrepareDeps> = {}) => {
 
 describe('preparing a liquidation', () => {
   it('answers the simulated calldata as one Executor call, seizing what its route sells', async () => {
-    const encoded: unknown[][] = []
+    const encoded: Parameters<PrepareDeps['encode']>[0][] = []
     const simulated: Hex[] = []
     const { deps: d, stats } = deps({
-      encode: (...args) => {
+      encode: args => {
         encoded.push(args)
         return '0xabcd'
       },
@@ -83,7 +84,7 @@ describe('preparing a liquidation', () => {
       steps: [{ kind: 'tx', payload: { kind: 'tx', to: EXECUTOR, data: '0xabcd', value: 0n } }]
     })
     expect(stats.flush()).toMatchObject({ ok: 1 })
-    expect(encoded).toStrictEqual([[market, BORROWER, SEIZE - 1n, swap]])
+    expect(encoded).toStrictEqual([{ market, borrower: BORROWER, seizedAssets: SEIZE - 1n, swap }])
     expect(simulated).toStrictEqual(['0xabcd'])
   })
 
@@ -98,6 +99,21 @@ describe('preparing a liquidation', () => {
     })
   })
 
+  it('logs no revert reason, which can carry what the RPC answered', async () => {
+    const { lines, logger } = recordLogs()
+    const { deps: d } = deps({
+      simulate: async () => ({ status: 'revert' as const, reason: `${LEAK_URL} ${SECRET}` }),
+      logger
+    })
+    expect(await preparePosition(request(), d)).toMatchObject({ reason: 'reverted' })
+    expect(lines.some(line => line.event === 'simulate.revert')).toBe(true)
+    const logged = JSON.stringify(lines, (_, value) =>
+      typeof value === 'bigint' ? value.toString() : value
+    )
+    expect(logged).not.toContain(SECRET)
+    expect(logged).not.toContain('rpc.example')
+  })
+
   it('declines, without backing off, a route selling more than the position gives, or no plan', async () => {
     const { deps: d } = deps()
     expect(await preparePosition(request(unhealthy, SEIZE + 1n), d)).toMatchObject({
@@ -108,5 +124,28 @@ describe('preparing a liquidation', () => {
       reason: 'no_plan',
       backoff: false
     })
+  })
+
+  it('backs the position off with a fixed reason, sending nothing, when its simulation cannot run', async () => {
+    const secret = 'canary-credential-0123'
+    const lines: unknown[] = []
+    const log = (event: string, fields?: unknown) => void lines.push({ event, fields })
+    const { deps: d, stats } = deps({
+      simulate: async () => {
+        throw new Error(`rpc.example rejected key ${secret}`)
+      },
+      logger: { debug: log, info: log, warn: log, error: log }
+    })
+    expect(await createPositionPreparer(d)(request())).toStrictEqual({
+      ok: false,
+      reason: 'error',
+      backoff: true
+    })
+    expect(stats.flush()).toMatchObject({ ok: 0, reverted: 0 })
+    const logged = JSON.stringify(lines, (_, value) =>
+      typeof value === 'bigint' ? String(value) : value
+    )
+    expect(logged).not.toContain(secret)
+    expect(logged).not.toContain('rpc.example')
   })
 })

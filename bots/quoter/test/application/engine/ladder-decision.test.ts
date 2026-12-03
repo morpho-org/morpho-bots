@@ -65,7 +65,12 @@ const reading = (
   },
   active: overrides.activeRead ?? {
     ok: true,
-    value: { ...(overrides.active ? { quote: overrides.active } : {}), consumption: [] }
+    value: {
+      ...(overrides.active
+        ? { quote: overrides.active, retained: { quote: overrides.active, intact: true } }
+        : {}),
+      consumption: []
+    }
   },
   market: overrides.market ?? { ok: true, value: capacities() }
 })
@@ -565,5 +570,126 @@ describe('the borrowing cutoff', () => {
     reference: reference(),
     view: view(live),
     crossings: {}
+  })
+})
+
+describe('a ladder replaced as one component', () => {
+  const retained = (quote: LadderQuoteSet, more: { intact?: boolean; withdrawing?: true } = {}) =>
+    reading({
+      activeRead: {
+        ok: true,
+        value: {
+          quote,
+          consumption: [],
+          retained: { quote, intact: more.intact ?? true },
+          ...(more.withdrawing && { withdrawing: more.withdrawing })
+        }
+      }
+    })
+  const emptyPreparation: Prepared<LadderPrepareAnswer> = {
+    status: 'ready',
+    value: {
+      ok: true,
+      value: {
+        reconciliation: {
+          applied: true,
+          preparedAtTimestamp: 1_000n,
+          bookCrossing: {
+            lower: { crossed: false, clearable: false },
+            higher: { crossed: false, clearable: false }
+          }
+        }
+      }
+    }
+  }
+
+  test('changes once what it settled on is no longer intact, though it desires the same', () => {
+    const changed = decide({
+      reading: retained(quoteAt(500n), { intact: false }),
+      view: view(live),
+      prepare: prepared(quoteAt(500n))
+    })
+    expect(changed.act?.kind).toBe('replace')
+    expect(changed.detail).toMatchObject({ reason: 'resize' })
+    expect(
+      ladderPrepareRequest({
+        config: config(),
+        reading: retained(quoteAt(500n), { intact: false }),
+        reference: reference(),
+        view: view(live),
+        crossings: {}
+      })
+    ).toMatchObject({ reason: 'resize' })
+  })
+
+  test('keeps every live group affirmed while a replacement is only proposed, and targets its desire', () => {
+    const proposed = decide({
+      reading: retained(quoteAt(500n), { intact: false }),
+      view: view(live),
+      prepare: prepared(quoteAt(500n))
+    })
+    expect(proposed.keep).toStrictEqual(['sell', 'buy'])
+    expect(proposed.act?.payload).toMatchObject({ target: { ladder: [quoteAt(500n)] } })
+  })
+
+  test('starts no replacement and asks no preparation while a group is withdrawn', () => {
+    const input = {
+      config: config(),
+      reading: retained(quoteAt(500n), { intact: false, withdrawing: true }),
+      reference: reference(),
+      view: view(live),
+      crossings: {}
+    }
+    const waiting = decide({ ...input, prepare: prepared(quoteAt(500n)) })
+    expect(waiting.act).toBeUndefined()
+    expect(waiting).toMatchObject({ keep: ['sell', 'buy'], steady: false })
+    expect(waiting.detail).toMatchObject({ status: 'observed', action: 'withdrawing' })
+    expect(ladderPrepareRequest(input)).toBeUndefined()
+  })
+
+  test('accepts a fully clipped result at once with nothing live, and rests on it after', () => {
+    const clipped = decide({
+      reading: retained(quoteAt(500n), { intact: false }),
+      prepare: emptyPreparation
+    })
+    expect(clipped.act).toBeUndefined()
+    expect(clipped.accept).toStrictEqual({ ladder: { desired: [quoteAt(500n)], funded: [] } })
+    const resting = decide({ reading: retained(quoteAt(500n)) })
+    expect(resting.detail).toMatchObject({ action: 'rest' })
+    expect(resting.act).toBeUndefined()
+  })
+
+  test('supersedes a running operation with a cancel carrying the target when nothing is left to publish', () => {
+    const running = reading({
+      activeRead: {
+        ok: true,
+        value: {
+          consumption: [],
+          retained: { quote: quoteAt(500n), intact: true },
+          running: true
+        }
+      },
+      market: { ok: true, value: capacities(0n) }
+    })
+    const superseding = decide({ reading: running })
+    expect(superseding.accept).toBeUndefined()
+    expect(superseding.act).toMatchObject({
+      kind: 'cancel',
+      payload: { cancel: [], target: { ladder: [expect.anything()] } }
+    })
+  })
+
+  test('cancels what is live for a fully clipped result, keeping it affirmed until admitted', () => {
+    const clipped = decide({
+      reading: retained(quoteAt(500n), { intact: false }),
+      view: view(live),
+      prepare: emptyPreparation
+    })
+    expect(clipped.accept).toBeUndefined()
+    expect(clipped.keep).toStrictEqual(['sell', 'buy'])
+    expect(clipped.act?.payload).toMatchObject({
+      cancel: ['sell', 'buy'],
+      target: { ladder: [quoteAt(500n)] }
+    })
   })
 })

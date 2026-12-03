@@ -86,7 +86,9 @@ export const createMarketTip = (client: Client, logger: Logger | undefined) => {
       const tips = (reward ?? [])
         .flatMap(block => block.slice(0, 1))
         .toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-      if (tips.length > 0) return (tips[(tips.length - 1) >> 1]! + tips[tips.length >> 1]!) / 2n
+      const lower = tips[(tips.length - 1) >> 1]
+      const upper = tips[tips.length >> 1]
+      if (typeof lower === 'bigint' && typeof upper === 'bigint') return (lower + upper) / 2n
     } catch {}
     if (!warned) logger?.warn('fees.no_market_tip', { blocks: TIP_WINDOW_BLOCKS })
     warned = true

@@ -5,7 +5,11 @@ import type { LoanCollateral } from '../../domain/debt-ceiling'
 import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap'
 import type { OfferCap } from '../../domain/offer-cap'
 import type { BootstrapOffer } from '../../domain/position-bootstrap'
-import type { OwnedLadderPublication } from '../../infrastructure/ladder/ladder-group-ownership.utils'
+import type {
+  AcceptedComponent,
+  LadderGroupState,
+  OwnedLadderPublication
+} from '../../infrastructure/ladder/ladder-group-ownership.utils'
 import type { MakerOfferGroup } from '../../infrastructure/provider/offer-groups.utils'
 import type { LiveView } from './decision'
 import type { Read } from './readings'
@@ -44,6 +48,10 @@ export type HeldBuyGroup = Readonly<{ groupId: Hex; marketIds: readonly Hex[]; c
 /** What the maker holds, from the kernel's state and the publications this run submitted. */
 export type WorldOwnership = Readonly<{
   ladderPublications: readonly OwnedLadderPublication[]
+  /** The state of every group `ladderPublications` names. */
+  ladderGroupStates: Readonly<Record<Hex, LadderGroupState>>
+  /** Each ladder desk's last settled result per component, by desk key; this run's only. */
+  accepted: Readonly<Record<string, Readonly<Record<string, AcceptedComponent>>>>
   /** Configured V0, this run's, and kernel-held bootstrap group IDs. */
   bootstrapGroupIds: readonly Hex[]
   bootstrapOffers: readonly (BootstrapOffer & {
@@ -77,6 +85,8 @@ export type WorldValue = Readonly<{
   consumed: Read<Readonly<Record<string, bigint>>>
   /** A ladder market's takeable book; `null` when the response could not be used as an observation. */
   book?: Read<readonly OwnedOverlapBookOffer[] | null>
+  /** Every member's book, for a desk quoting several markets. */
+  books?: Readonly<Record<Hex, Read<readonly OwnedOverlapBookOffer[] | null>>>
 }>
 
 /** A {@link WorldValue} with the block and block timestamp every chain value of it was read at. */

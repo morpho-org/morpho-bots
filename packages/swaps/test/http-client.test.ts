@@ -51,7 +51,7 @@ describe('createRateLimitedClient', () => {
       },
       { apiKeys: { '1inch': 'TOK' } }
     )
-    await client.getJson({ venue: '1inch', url: 'https://api.1inch.dev/swap' })
+    await client.getJson({ venue: '1inch', url: 'https://api.1inch.com/swap/v6.1/8453/swap' })
     expect(headers?.Authorization).toBe('Bearer TOK')
   })
 
@@ -270,21 +270,70 @@ describe('createRateLimitedClient', () => {
     expect(sleeps).toEqual([])
   })
 
-  it('throws a no_route QuoteError on a non-429 4xx without retrying', async () => {
-    let calls = 0
-    const client = fastClient(
-      async () => {
-        calls += 1
-        return new Response('bad request', { status: 400 })
-      },
-      { maxRetries: 3 }
-    )
-    const reason = await client
-      .getJson({ venue: '1inch', url: 'https://x/y' })
-      .catch(e => (e instanceof QuoteError ? e.reason : 'other'))
-    expect(reason).toBe('no_route')
-    expect(calls).toBe(1) // 4xx is not retried
-  })
+  const ONEINCH_NO_LIQUIDITY = {
+    error: 'Bad Request',
+    description: 'No path can be built',
+    statusCode: 400,
+    code: 'INSUFFICIENT_LIQUIDITY'
+  }
+  const LIFI_NO_QUOTE = { message: 'No available quotes for the requested transfer', code: 1002 }
+
+  for (const { venue, status, body, expected } of [
+    { venue: '1inch', status: 400, body: ONEINCH_NO_LIQUIDITY, expected: 'no_route' },
+    {
+      venue: '1inch',
+      status: 400,
+      body: { ...ONEINCH_NO_LIQUIDITY, code: 'VALIDATION_FAILED' },
+      expected: 'api_error'
+    },
+    { venue: '1inch', status: 404, body: ONEINCH_NO_LIQUIDITY, expected: 'api_error' },
+    { venue: 'lifi', status: 404, body: LIFI_NO_QUOTE, expected: 'no_route' },
+    {
+      venue: 'lifi',
+      status: 404,
+      body: { message: 'Not found', code: 1003 },
+      expected: 'api_error'
+    },
+    {
+      venue: 'lifi',
+      status: 400,
+      body: { message: '/fromAmount must pass validation', code: 1011 },
+      expected: 'api_error'
+    },
+    { venue: 'lifi', status: 404, body: 'Not Found', expected: 'api_error' },
+    {
+      venue: '0x',
+      status: 400,
+      body: { name: 'INPUT_INVALID', message: 'Validation Failed' },
+      expected: 'api_error'
+    },
+    {
+      venue: '0x',
+      status: 422,
+      body: { name: 'SELL_TOKEN_NOT_AUTHORIZED_FOR_TRADE' },
+      expected: 'api_error'
+    },
+    { venue: 'liquidswap', status: 404, body: LIFI_NO_QUOTE, expected: 'api_error' },
+    { venue: '0x', status: 404, body: LIFI_NO_QUOTE, expected: 'api_error' },
+    { venue: 'lifi', status: 400, body: ONEINCH_NO_LIQUIDITY, expected: 'api_error' },
+    { venue: 'pendle', status: 400, body: ONEINCH_NO_LIQUIDITY, expected: 'api_error' }
+  ] as const) {
+    it(`fails a ${venue} HTTP ${status} (${JSON.stringify(body)}) as ${expected} without retrying`, async () => {
+      let calls = 0
+      const client = fastClient(
+        async () => {
+          calls += 1
+          return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
+        },
+        { maxRetries: 3 }
+      )
+      const reason = await client
+        .getJson({ venue, url: 'https://x/y' })
+        .catch(e => (e instanceof QuoteError ? e.reason : 'other'))
+      expect(reason).toBe(expected)
+      expect(calls).toBe(1)
+    })
+  }
 
   it('surfaces a non-JSON (HTML) body as an actionable api_error', async () => {
     const client = fastClient(

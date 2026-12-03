@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { SignedTx, TxBid, TxPayload } from '../src'
 
@@ -43,6 +43,21 @@ describe('the scenario fake chain', () => {
     await expect(
       chain.effects.signTx(payload, bid(1), { ...guard, mayAct: () => false })
     ).rejects.toThrow('withdrawn before signing')
+  })
+
+  it('mines a block every interval on the global timer while mining is on', async () => {
+    vi.useFakeTimers()
+    try {
+      const chain = new FakeChain()
+      chain.mining(true, { blockMs: 40 })
+      await vi.advanceTimersByTimeAsync(120)
+      expect(chain.height).toBe(4)
+      chain.mining(false)
+      await vi.advanceTimersByTimeAsync(120)
+      expect(chain.height).toBe(4)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

@@ -23,16 +23,14 @@ export const startResolver = async (
   const now = options.now ?? Date.now
   const { journal } = options
   let runner: Runner
-  let nodes: Omit<ReturnType<typeof declareResolver>, 'graph'>
+  let declared: ReturnType<typeof declareResolver>
   try {
-    const { graph, ...declared } = declareResolver({
-      ...options,
-      kernel: { ...options.kernel, now }
-    })
-    nodes = declared
-    runner = createRunner(graph, {
+    declared = declareResolver({ ...options, kernel: { ...options.kernel, now } })
+    declared.live.describe(declared.graph)
+    runner = createRunner(declared.graph, {
       now,
       journal,
+      observe: declared.live.observe,
       meter: createHealthMeter({ logger: options.logger, kernel: declared.kernel.nodes })
     })
   } catch (error) {
@@ -49,6 +47,7 @@ export const startResolver = async (
         )
       : error
   }
+  const { graph, ...nodes } = declared
   try {
     await nodes.kernel.start(runner)
   } catch (error) {
@@ -61,9 +60,11 @@ export const startResolver = async (
       : error
   }
   return {
+    graph,
     runner,
     nodes,
     stop: () => runner.push(nodes.kernel.nodes.requests, { type: 'Stop' }),
-    stopped: runner.stopped as Promise<ReportCommand>
+    stopped: runner.stopped as Promise<ReportCommand>,
+    live: nodes.live
   }
 }

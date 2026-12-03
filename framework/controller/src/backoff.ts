@@ -106,8 +106,7 @@ export const backoffWait = (policy: BackoffPolicy, failures: number) =>
 const widenedWait = (
   backoff: Backoff,
   key: string,
-  task: string,
-  policy: BackoffPolicy
+  { task, policy }: { task: string; policy: BackoffPolicy }
 ): KeyBackoff => {
   const failures = (taskEntryOf(backoff.keys, key, task)?.failures ?? 0) + 1
   return { failures, until: backoff.block + backoffWait(policy, failures) }
@@ -243,18 +242,21 @@ export const declareBackoff = (
       for (const { key, task } of settled) {
         const entry = taskEntryOf(keys, key, task)
         if (entry === undefined) continue
-        keys = withTaskEntry(keys, key, task, undefined)
+        keys = withTaskEntry(keys, key, { task, value: undefined })
         if (entry.failures > 0)
           emit.push(emitTo(events, { type: 'cleared', key, ...taskField(task) }))
       }
       const exempt = backoff.exempt
       for (const { key, task, reason, intentId, code } of failures) {
         if (intentId !== undefined && entryOf(exempt, intentId)?.some(end => end === code)) {
-          keys = withTaskEntry(keys, key, task, nextHead({ ...backoff, keys }, key, task))
+          keys = withTaskEntry(keys, key, {
+            task,
+            value: nextHead({ ...backoff, keys }, key, task)
+          })
           continue
         }
-        const entry = widenedWait({ ...backoff, keys }, key, task, policy)
-        keys = withTaskEntry(keys, key, task, entry)
+        const entry = widenedWait({ ...backoff, keys }, key, { task, policy })
+        keys = withTaskEntry(keys, key, { task, value: entry })
         emit.push(
           emitTo(events, {
             type: 'backoff',

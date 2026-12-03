@@ -47,12 +47,10 @@ const runs = (
 const marketId = `0x${'11'.repeat(32)}` as const
 
 const cli = (assertReady = async () => readyReport) => {
-  return new Cli(
-    new VersionService(),
-    () => ({ assertReady }),
-    () => runs(),
-    () => runs()
-  )
+  return new Cli(new VersionService(), () => ({ assertReady }), {
+    bootstrap: () => runs(),
+    ladder: () => runs()
+  })
 }
 
 const REPO_ROOT = `${dirname(fileURLToPath(import.meta.url))}/../../../../..`
@@ -78,8 +76,10 @@ const runInProcess = async (argv: readonly string[]) => {
   const stdout: string[] = []
   const stderr: string[] = []
   const exitCode = await runQuoterBotEntrypoint(createApplication({}), argv, {
-    writeOut: value => stdout.push(value),
-    writeError: value => stderr.push(value)
+    output: {
+      writeOut: value => stdout.push(value),
+      writeError: value => stderr.push(value)
+    }
   })
   return { exitCode, stdout: stdout.join('\n'), stderr: stderr.join('\n') }
 }
@@ -235,8 +235,7 @@ describe('Cli', () => {
         configPath = options.configPath
         return { assertReady: async () => readyReport }
       },
-      () => runs(),
-      () => runs()
+      { bootstrap: () => runs(), ladder: () => runs() }
     )
 
     await application.run(['--config', 'operator.yml', 'setup-check'])
@@ -252,8 +251,7 @@ describe('Cli', () => {
         readOnly = options.readOnly
         return { assertReady: async () => readyReport }
       },
-      () => runs(),
-      () => runs()
+      { bootstrap: () => runs(), ladder: () => runs() }
     )
 
     await application.run(['--readonly', 'setup-check'])
@@ -288,12 +286,10 @@ describe('Cli', () => {
       const other = vi.fn(async () => [])
       const assertReady = vi.fn(async () => readyReport)
       const controller = new AbortController()
-      const application = new Cli(
-        new VersionService(),
-        () => ({ assertReady }),
-        () => runs(workflow === 'bootstrap' ? { runOnce } : { runOnce: other }),
-        () => runs(workflow === 'ladder' ? { runOnce } : { runOnce: other })
-      )
+      const application = new Cli(new VersionService(), () => ({ assertReady }), {
+        bootstrap: () => runs(workflow === 'bootstrap' ? { runOnce } : { runOnce: other }),
+        ladder: () => runs(workflow === 'ladder' ? { runOnce } : { runOnce: other })
+      })
 
       expect(await application.run([workflow], { signal: controller.signal })).toEqual(reports)
       expect(runOnce).toHaveBeenCalledWith({ signal: controller.signal, verbose: false })
@@ -307,8 +303,7 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs({ runOnce }),
-      () => runs()
+      { bootstrap: () => runs({ runOnce }), ladder: () => runs() }
     )
 
     await application.run(['bootstrap', '--verbose'])
@@ -323,8 +318,7 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs({ runOnce, runContinuously }),
-      () => runs()
+      { bootstrap: () => runs({ runOnce, runContinuously }), ladder: () => runs() }
     )
 
     expect(
@@ -340,8 +334,7 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs({ runContinuously }),
-      () => runs()
+      { bootstrap: () => runs({ runContinuously }), ladder: () => runs() }
     )
 
     await application.run(['bootstrap', '--monitor', '--verbose'], {
@@ -374,8 +367,7 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => service,
-      () => service
+      { bootstrap: () => service, ladder: () => service }
     )
 
     await expect(application.run(command.split(' '))).rejects.toBe(failure)
@@ -411,9 +403,7 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs(),
-      () => runs(),
-      () => ({ run })
+      { bootstrap: () => runs(), ladder: () => runs(), invalidation: () => ({ run }) }
     )
 
     expect(
@@ -441,11 +431,13 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs(),
-      () => runs(),
-      options => {
-        readOnly = options.readOnly
-        return { run }
+      {
+        bootstrap: () => runs(),
+        ladder: () => runs(),
+        invalidation: options => {
+          readOnly = options.readOnly
+          return { run }
+        }
       }
     )
 
@@ -460,9 +452,7 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs(),
-      () => runs(),
-      invalidation
+      { bootstrap: () => runs(), ladder: () => runs(), invalidation }
     )
 
     const error = await application.run(['invalidate', '0x1234']).catch(value => value)
@@ -479,11 +469,13 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs(),
-      options => {
-        readOnly = options.readOnly
-        factoryWriteEvent = options.writeEvent
-        return runs({ runContinuously })
+      {
+        bootstrap: () => runs(),
+        ladder: options => {
+          readOnly = options.readOnly
+          factoryWriteEvent = options.writeEvent
+          return runs({ runContinuously })
+        }
       }
     )
     const writeEvent = () => {}
@@ -507,13 +499,15 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs(),
-      () => runs(),
-      undefined,
-      options => {
-        readOnly = options.readOnly
-        factoryWriteEvent = options.writeEvent
-        return { runContinuously }
+      {
+        bootstrap: () => runs(),
+        ladder: () => runs(),
+        invalidation: undefined,
+        quoterBot: options => {
+          readOnly = options.readOnly
+          factoryWriteEvent = options.writeEvent
+          return { runContinuously }
+        }
       }
     )
     const writeEvent = () => {}
@@ -534,10 +528,12 @@ describe('Cli', () => {
     const application = new Cli(
       new VersionService(),
       () => ({ assertReady: async () => readyReport }),
-      () => runs(),
-      () => runs(),
-      undefined,
-      () => ({ runContinuously: async () => Promise.reject(failure) })
+      {
+        bootstrap: () => runs(),
+        ladder: () => runs(),
+        invalidation: undefined,
+        quoterBot: () => ({ runContinuously: async () => Promise.reject(failure) })
+      }
     )
 
     await expect(application.run(['start'])).rejects.toBe(failure)
@@ -550,7 +546,7 @@ describe('Cli', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => ({ ready: true, checks: [{ name: 'chain', status: 'passed' }] }) },
       ['setup-check'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) }
+      { output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) } }
     )
 
     expect(exitCode).toBe(0)
@@ -582,7 +578,7 @@ describe('Cli', () => {
         }
       },
       ['--json', 'setup-check'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) }
+      { output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) } }
     )
 
     expect(exitCode).toBe(0)
@@ -605,8 +601,10 @@ describe('Cli', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(error) },
       ['start'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
-      { signal: controller.signal }
+      {
+        output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
+        runtime: { signal: controller.signal }
+      }
     )
 
     expect(exitCode).toBe(0)
@@ -620,7 +618,7 @@ describe('Cli', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(new Error('Bot cycle failed')) },
       ['--json', 'ladder'],
-      { writeOut: () => {}, writeError: value => stderr.push(value) }
+      { output: { writeOut: () => {}, writeError: value => stderr.push(value) } }
     )
 
     expect(exitCode).toBe(1)
@@ -661,9 +659,11 @@ describe('Cli', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(new QuoterRunFailedError(report)) },
       ['bootstrap'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
-      {},
-      { record: value => void records.push(value), unexpected: () => {} }
+      {
+        output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
+        runtime: {},
+        observability: { record: value => void records.push(value), unexpected: () => {} }
+      }
     )
 
     expect(exitCode).toBe(1)
@@ -694,7 +694,7 @@ describe('Cli', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(new OfferInvalidationFailedError(report)) },
       ['invalidate'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) }
+      { output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) } }
     )
 
     expect(exitCode).toBe(1)

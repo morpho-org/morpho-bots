@@ -192,8 +192,7 @@ export const fetchVaults = async (
       marketV1AdapterFactory: morphoMarketV1AdapterFactory ?? zeroAddress,
       marketV1AdapterV2Factory: morphoMarketV1AdapterV2Factory ?? zeroAddress
     },
-    vaults.map(vault => ({ vault, eoa })),
-    at
+    { vaults: vaults.map(vault => ({ vault, eoa })), at }
   )
 
   // Converted PER ROW, inside its own try: `toVaultV2Data` rejects a non-VaultV2 address and an

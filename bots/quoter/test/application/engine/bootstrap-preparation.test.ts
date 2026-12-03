@@ -2,9 +2,8 @@ import type { Hex } from 'viem'
 
 import { describe, expect, test } from 'vitest'
 
-import type { OwnedLadderPublication } from '../../../src/infrastructure/ladder/ladder-group-ownership.utils'
-
 import { prepareBootstrap } from '../../../src/application/engine/bootstrap-preparation'
+import { ownedPublication } from '../../infrastructure/ladder/ladder-publication.fixtures'
 import {
   groupId,
   indexedGroup,
@@ -33,8 +32,13 @@ const TICK = 4_380n
 const prepare = (
   value: ReturnType<typeof reading>,
   offer = desiredOffer,
-  config = { minimumRateBps: 700n, maximumRateBps: 2_000n },
-  v0OfferGroupIds: readonly Hex[] = []
+  {
+    config = { minimumRateBps: 700n, maximumRateBps: 2_000n },
+    v0OfferGroupIds = []
+  }: {
+    config?: { minimumRateBps: bigint; maximumRateBps: bigint }
+    v0OfferGroupIds?: readonly Hex[]
+  } = {}
 ) =>
   prepareBootstrap({
     reading: value,
@@ -83,22 +87,31 @@ describe('prepareBootstrap', () => {
   test('refuses to publish beside a configured V0 group the kernel cannot cancel', () => {
     const v0 = owned(101n, 1n)
     expect(() =>
-      prepare(reading(v0), { ...desiredOffer, assets: 99n }, undefined, [bootGroup])
+      prepare(
+        reading(v0),
+        { ...desiredOffer, assets: 99n },
+        { config: undefined, v0OfferGroupIds: [bootGroup] }
+      )
     ).toThrow(expect.objectContaining({ operation: 'unowned-group' }))
   })
 
   test('refuses to withhold a publication while a configured V0 group stays takeable', () => {
     const blocked = reading({
       ...owned(101n, 1n),
-      book: [row(false, 4_100n, asker, thirdParty, 500n)]
+      book: [row(false, 4_100n, { group: asker, owner: thirdParty, units: 500n })]
     })
-    expect(() => prepare(blocked, desiredOffer, undefined, [bootGroup])).toThrow(
-      expect.objectContaining({ operation: 'unowned-group' })
-    )
+    expect(() =>
+      prepare(blocked, desiredOffer, { config: undefined, v0OfferGroupIds: [bootGroup] })
+    ).toThrow(expect.objectContaining({ operation: 'unowned-group' }))
   })
 
   test('keeps a configured V0 group that already matches the desired offer', () => {
-    expect(prepare(reading(owned(100n)), desiredOffer, undefined, [bootGroup])).toEqual({
+    expect(
+      prepare(reading(owned(100n)), desiredOffer, {
+        config: undefined,
+        v0OfferGroupIds: [bootGroup]
+      })
+    ).toEqual({
       offer: desiredOffer,
       retainedGroupId: bootGroup
     })
@@ -150,13 +163,18 @@ describe('prepareBootstrap', () => {
 
   test('reprices clear of a third-party ask at or below its tick', () => {
     expect(
-      published(prepare(reading({ book: [row(false, TICK - 8n, asker, thirdParty, 500n)] })))
+      published(
+        prepare(
+          reading({
+            book: [row(false, TICK - 8n, { group: asker, owner: thirdParty, units: 500n })]
+          })
+        )
+      )
     ).toMatchObject({ offer: { ...desiredOffer, rateBps: 846n }, tick: TICK - 12n })
   })
 
   test('reprices clear of its own ladder sell the API has not indexed', () => {
-    const sell: OwnedLadderPublication = {
-      marketId,
+    const sell = ownedPublication({
       status: 'reserved',
       quote: {
         marketId,
@@ -166,7 +184,7 @@ describe('prepareBootstrap', () => {
         higher: []
       },
       groups: [{ groupId: ladderLow, side: 'lower', rungIndexes: [0], ticks: [TICK - 8n] }]
-    }
+    })
 
     expect(
       published(prepare(reading({ ownership: { ladderPublications: [sell] } })))
@@ -174,7 +192,11 @@ describe('prepareBootstrap', () => {
   })
 
   test('publishes nothing when no clearing tick is inside the rate range', () => {
-    expect(prepare(reading({ book: [row(false, 4_100n, asker, thirdParty, 500n)] }))).toEqual({})
+    expect(
+      prepare(
+        reading({ book: [row(false, 4_100n, { group: asker, owner: thirdParty, units: 500n })] })
+      )
+    ).toEqual({})
   })
 
   test('keeps every other live buy group reserved beside the publication', () => {
@@ -220,8 +242,10 @@ describe('prepareBootstrap', () => {
   test('refuses a range that holds no tick at the read block', () => {
     expect(() =>
       prepare(reading({ timestamp: maturity - 60n }), desiredOffer, {
-        minimumRateBps: 800n,
-        maximumRateBps: 801n
+        config: {
+          minimumRateBps: 800n,
+          maximumRateBps: 801n
+        }
       })
     ).toThrow(expect.objectContaining({ operation: 'rate-window-empty' }))
   })

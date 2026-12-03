@@ -6,6 +6,22 @@ export class MalformedPageError extends Error {
   }
 }
 
+/** The candidates API answered with a 3xx or a 4xx other than 429, which no retry fixes: the key or the URL is misconfigured. */
+export class CandidatesApiRefusedError extends Error {
+  constructor(status: number) {
+    super(`liquidation-candidates refused the request (HTTP ${status})`)
+    this.name = 'CandidatesApiRefusedError'
+  }
+}
+
+/** The candidates API gave no usable answer within its retries: a 5xx, a 429 that outlasted them, or a network failure. */
+export class CandidatesApiUnavailableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('liquidation-candidates unavailable', options)
+    this.name = 'CandidatesApiUnavailableError'
+  }
+}
+
 /** Raised when a required env var is missing or malformed — the bot must fail loud at startup. */
 export class InvalidConfigError extends Error {
   readonly code = 'invalid_config'

@@ -36,10 +36,9 @@ const erc4626Abi = [
   }
 ] as const
 
-// `redeem(uint256 shares, address receiver, address owner)`: the shares word sits right after the
-// 4-byte selector, so splicing the Executor's live share balance there makes the redeem burn
-// exactly what arrived — required for midnight's cap-binding branch (seizedAssets is derived
-// onchain) and it absorbs donations to the shared singleton.
+// The first `redeem` word after the selector is shares. Splice in the live Executor balance
+// to burn the actual seized shares, including when Midnight derives seizure onchain or the
+// singleton receives a donation.
 export const ERC4626_SHARES_OFFSET = 4n
 
 /**

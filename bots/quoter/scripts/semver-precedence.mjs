@@ -4,11 +4,8 @@ import { pathToFileURL } from 'node:url'
 // import natively, so the CLI still runs through plain `node` with no dependencies installed.
 import { SemverPrecedenceError } from './errors.ts'
 
-// SemVer §11 precedence for the publish workflow's dist-tag gates. GNU `sort -V` natural-sorts
-// nonnumeric prerelease identifiers (`alpha10` > `alpha2`) where SemVer compares them lexically
-// (`alpha10` < `alpha2`), so the gates call this comparator instead. Dependency-free on purpose:
-// it runs through plain `node` before any package install would be trustworthy. Mirrors the strict
-// release-version grammar of scripts/npm-package.utils.ts (no build metadata, no leading zeroes).
+// SemVer §11 compares nonnumeric prerelease identifiers lexically: alpha10 precedes alpha2.
+// GNU sort -V reverses them. Publishing needs this comparison before it trusts an install.
 
 const SEMVER_PATTERN =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$/

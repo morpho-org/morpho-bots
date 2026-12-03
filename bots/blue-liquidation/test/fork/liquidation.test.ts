@@ -111,7 +111,9 @@ describe.skipIf(!FORK_URL)(
       const account = liquidatorAccount(config)
       const logger = createLogger('info', { env: {} })
       const client = createDeploylessClient(config)
-      const seeded = await readBlueLiquidationLens(client, MORPHO, [{ params: MARKET, borrower }])
+      const seeded = await readBlueLiquidationLens(client, MORPHO, {
+        pairs: [{ params: MARKET, borrower }]
+      })
       const reading = seeded.get(lensKey(marketId(MARKET), borrower))
       expect(reading && isLiquidatable(reading), 'the seeded position reads as liquidatable').toBe(
         true
@@ -151,7 +153,8 @@ describe.skipIf(!FORK_URL)(
             candidates: [{ marketParams: MARKET, borrower }],
             complete: true
           }),
-          readLens: (pairs, at) => readBlueLiquidationLens(client, MORPHO, pairs, at.hash as Hex)
+          readLens: (pairs, at) =>
+            readBlueLiquidationLens(client, MORPHO, { pairs, blockHash: at.hash as Hex })
         },
         quoteFor: async (plan, out) => {
           const swap = quoteUniswapV3(

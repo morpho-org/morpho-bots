@@ -3,10 +3,14 @@ import type { Hex } from 'viem'
 
 import { keyRecord } from '@repo/engine'
 
-import type { MarketReport, Workflow } from '../../application/engine/market-report'
+import type { MarketReport, ReportIdentity } from '../../application/engine/market-report'
 import type { ActEvent, Decided } from './quoter-acts'
 
-import { outcomeReport, unavailableReport } from '../../application/engine/market-report'
+import {
+  marketIdentity,
+  outcomeReport,
+  unavailableReport
+} from '../../application/engine/market-report'
 
 /**
  * What the quoter reports: each poll's decisions and the markets it counts, each market not in
@@ -58,28 +62,27 @@ export const NO_POLLS: Polls = {
 
 type Reported = Readonly<{ state: Polls; report?: QuoterReport }>
 
-const workflowOf = (key: string) => key.split(':') as [Workflow, Hex]
-
 /** The action of a decision whose preparation has not answered for its read. */
 const PREPARING = 'preparing'
 
 /** A market whose preparation outlived its deadline. */
-const preparationTimedOut = (key: string): MarketReport => {
-  const [workflow, marketId] = workflowOf(key)
-  return { workflow, marketId, status: 'failed', stage: 'prepare', errorName: 'TimeoutError' }
-}
+const preparationTimedOut = (identity: ReportIdentity): MarketReport => ({
+  ...identity,
+  status: 'failed',
+  stage: 'prepare',
+  errorName: 'TimeoutError'
+})
 
 /** A market's current decision report, or its reading unavailable when it has none. */
-const decisionReport = (decided: Keyed<Decided> | undefined, key: string): MarketReport => {
-  const [workflow, marketId] = workflowOf(key)
+const decisionReport = (
+  decided: Keyed<Decided> | undefined,
+  key: string,
+  identity: ReportIdentity
+): MarketReport => {
   const fact = decided === undefined ? undefined : keyRecord(decided, key)
   if (decided?.coverage.status === 'complete' && fact?.status === 'present')
     return fact.value.decision.detail
-  return unavailableReport(
-    workflow,
-    marketId,
-    decided?.coverage.reason ?? 'QuoterReadingUnavailableError'
-  )
+  return unavailableReport(identity, decided?.coverage.reason ?? 'QuoterReadingUnavailableError')
 }
 
 /**
@@ -87,20 +90,28 @@ const decisionReport = (decided: Keyed<Decided> | undefined, key: string): Marke
  * outcome as logged, with the condition it would have signed.
  * @param keys - Controller keys of the run's markets, in report order.
  * @param dry - Whether the run signs and sends nothing.
+ * @param identityOf - Who each key reports as.
  * @returns The poll transitions, each returning the next state and any report.
  */
-export const createPolls = (keys: readonly string[], dry: boolean) => ({
+export const createPolls = (
+  keys: readonly string[],
+  dry: boolean,
+  identityOf: (key: string) => ReportIdentity = marketIdentity
+) => ({
   /** Records the latest decisions and reports each market's current decision. */
   decided: (state: Polls, decisions: Keyed<Decided> | undefined): Reported => ({
     state: { ...state, decisions },
-    report: { type: 'decided', decided: keys.map(key => decisionReport(decisions, key)) }
+    report: {
+      type: 'decided',
+      decided: keys.map(key => decisionReport(decisions, key, identityOf(key)))
+    }
   }),
 
   ticked: (state: Polls): Reported => ({ state: { ...state, tick: state.tick + 1 } }),
 
   /** Reports and counts a preparation that outlived its deadline. */
   timedOut: (state: Polls, key: string): Reported => {
-    const report = preparationTimedOut(key)
+    const report = preparationTimedOut(identityOf(key))
     return {
       state,
       report: {
@@ -118,7 +129,7 @@ export const createPolls = (keys: readonly string[], dry: boolean) => ({
 
   /** Tracks an act in flight, and reports its outcome once it ends. */
   event: (state: Polls, event: ActEvent): Reported => {
-    if (event.type === 'steady') return { state }
+    if (event.type === 'steady' || event.type === 'held') return { state }
     if (event.type === 'submitted')
       return {
         state: {
@@ -129,13 +140,13 @@ export const createPolls = (keys: readonly string[], dry: boolean) => ({
             : state.conditions
         }
       }
-    const [workflow, marketId] = workflowOf(event.key)
+    const identity = identityOf(event.key)
     const condition = state.conditions[event.key]
     const report: MarketReport = {
       ...outcomeReport(
         event.outcome,
-        { workflow, marketId, dry },
-        decisionReport(state.decisions, event.key)
+        { ...identity, dry },
+        decisionReport(state.decisions, event.key, identity)
       ),
       ...(condition === undefined ? {} : { condition })
     }
@@ -160,7 +171,7 @@ export const createPolls = (keys: readonly string[], dry: boolean) => ({
    */
   settle: (state: Polls): Reported => {
     if (state.world === undefined) return { state }
-    const reports = keys.map(key => decisionReport(state.decisions, key))
+    const reports = keys.map(key => decisionReport(state.decisions, key, identityOf(key)))
     const awaiting = (key: string, i: number) =>
       !state.inFlight[key] && reports[i]!.action === PREPARING
     if (state.world === state.polled) {
@@ -205,7 +216,7 @@ export const createPolls = (keys: readonly string[], dry: boolean) => ({
     )
     const completed = keys.flatMap(key => {
       const fact = state.decisions && keyRecord(state.decisions, key)
-      return fact?.status === 'present' && fact.value.completes ? [workflowOf(key)[1]] : []
+      return fact?.status === 'present' && fact.value.completes ? [identityOf(key).marketId] : []
     })
     return {
       state: { ...state, polled: state.world, ended, deferred },

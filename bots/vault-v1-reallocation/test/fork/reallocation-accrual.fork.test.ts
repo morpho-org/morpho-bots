@@ -20,22 +20,9 @@ import { describe, expect, it } from 'vitest'
 import { readVaultV1Lens, VaultV1ReallocationLens } from '../../src/state/lens.sol'
 import { VaultV1AccrualReferenceLens } from './reference-lens.sol'
 
-// THE funds-at-risk gate for the read-only accrual projection.
-//
-// The production lens does not call `Morpho.accrueInterest`; it projects the same arithmetic
-// read-only so the deployless envelope's STATICCALL dispatch can reach it. This asserts the
-// projection is EXACT by running both lenses at one pinned block and diffing every field the
-// reallocation sizing consumes. The reference lens does the accrual onchain, so it is an
-// independent oracle — it shares no code with the projection, and deliberately does not use the
-// vendored math.
-//
-// The fixture is pinned rather than taken from the environment, so CI runs this gate with the
-// `RPC_URL_8453` secret it already sets for the midnight fork suite and nothing more. A fixture
-// behind an unset variable is a gate that silently never runs.
-//
-// Gauntlet USDC Prime on Base: listed, ~$400M, an 8-market withdraw queue spanning several IRMs —
-// verified onchain at this block. It is not Blue's fee recipient, so the fail-closed path is not
-// what is under test here.
+// Compare the projection to real `Morpho.accrueInterest` at one block, without shared math.
+// The pinned Base Gauntlet USDC Prime fixture spans multiple IRMs and isn't the fee
+// recipient. CI needs only its existing `RPC_URL_8453`.
 
 const VAULT = getAddress('0xeE8F4eC5672F09119b96Ab6fB59C27E1b7e44b61')
 const FORK_BLOCK = 51_600_000n
@@ -56,9 +43,16 @@ describeFork('vault-v1 read-only accrual equals onchain accrual', () => {
     const { morpho, adaptiveCurveIrm } = getChainAddresses(base.id)
 
     const projected = (
-      await readVaultV1Lens(client, { morpho, adaptiveCurveIrm }, [{ vault, eoa: EOA }], {
-        blockNumber
-      })
+      await readVaultV1Lens(
+        client,
+        { morpho, adaptiveCurveIrm },
+        {
+          vaults: [{ vault, eoa: EOA }],
+          at: {
+            blockNumber
+          }
+        }
+      )
     ).get(vault.toLowerCase())
 
     // The reference is `nonpayable`, so viem's `readContract` rejects it at the type level and the
@@ -67,8 +61,7 @@ describeFork('vault-v1 read-only accrual equals onchain accrual', () => {
     const reference = await readReferenceLens(
       client,
       { morpho, adaptiveCurveIrm },
-      vault,
-      blockNumber
+      { vault, blockNumber }
     )
 
     expect(projected).toBeDefined()
@@ -109,8 +102,7 @@ describeFork('vault-v1 read-only accrual equals onchain accrual', () => {
 async function readReferenceLens(
   client: Parameters<typeof call>[0],
   addresses: { morpho: Address; adaptiveCurveIrm: Address },
-  vault: Address,
-  blockNumber: bigint
+  { vault, blockNumber }: { vault: Address; blockNumber: bigint }
 ) {
   const compiled = VaultV1AccrualReferenceLens.with(addresses.morpho, addresses.adaptiveCurveIrm)
   const { data } = await call(client, {
@@ -136,13 +128,8 @@ async function readReferenceLens(
   }
 }
 
-// Blue's per-market `fee` is 0 on every live Base market today, so the diff above never reaches the
-// fee-share branch — the arithmetic most easily got wrong, and the one with no other implementation
-// in this repo. Forcing a fee by state override closes that: both lenses see the same overridden
-// state, and the reference still has Blue itself mint the shares.
-//
-// Layout: Morpho's `mapping(Id => Market) public market` is storage slot 3; the struct packs
-// `lastUpdate` (low 128) and `fee` (high 128) into its third word.
+// Override the fee so real Blue accrual exercises fee-share minting, absent on live Base.
+// `market` is mapping slot 3; the struct's third word packs lastUpdate low and fee high.
 const MORPHO_MARKET_SLOT = 3n
 const FORCED_FEE = parseUnits('0.25', 18) // 25%, within Blue's MAX_FEE of 25%
 
@@ -163,7 +150,10 @@ describeFork('vault-v1 read-only accrual under a non-zero market fee', () => {
     const addresses = { morpho, adaptiveCurveIrm }
 
     // Take the queue from an unmodified read, then force a fee onto every market in it.
-    const plain = await readReferenceLens(client, addresses, VAULT, FORK_BLOCK)
+    const plain = await readReferenceLens(client, addresses, {
+      vault: VAULT,
+      blockNumber: FORK_BLOCK
+    })
     const ids = plain.markets.map(m => m.id)
     expect(ids.length).toBeGreaterThan(0)
 
@@ -183,18 +173,14 @@ describeFork('vault-v1 read-only accrual under a non-zero market fee', () => {
     const stateOverride = [{ address: morpho, stateDiff: slots }]
 
     const [projected, reference] = await Promise.all([
-      readLensViaCall(
-        client,
-        VaultV1ReallocationLens.with(morpho, adaptiveCurveIrm),
-        'item',
+      readLensViaCall(client, VaultV1ReallocationLens.with(morpho, adaptiveCurveIrm), {
+        shape: 'item',
         stateOverride
-      ),
-      readLensViaCall(
-        client,
-        VaultV1AccrualReferenceLens.with(morpho, adaptiveCurveIrm),
-        'array',
+      }),
+      readLensViaCall(client, VaultV1AccrualReferenceLens.with(morpho, adaptiveCurveIrm), {
+        shape: 'array',
         stateOverride
-      )
+      })
     ])
 
     let dilutedMarkets = 0
@@ -217,8 +203,10 @@ describeFork('vault-v1 read-only accrual under a non-zero market fee', () => {
 async function readLensViaCall(
   client: Parameters<typeof call>[0],
   compiled: { abi: Abi; address: Address; factory: Address; factoryData: Hex },
-  shape: 'item' | 'array',
-  stateOverride: Parameters<typeof call>[1]['stateOverride']
+  {
+    shape,
+    stateOverride
+  }: { shape: 'item' | 'array'; stateOverride: Parameters<typeof call>[1]['stateOverride'] }
 ): Promise<{ markets: readonly ProjectedMarket[] }> {
   const { abi } = compiled
   const input = { vault: VAULT, eoa: EOA }
@@ -254,12 +242,8 @@ type ProjectedMarket = {
 
 describeFork("vault-v1 fails closed when the vault is Blue's fee recipient", () => {
   it('reverts rather than reporting a vaultAssets it cannot compute', async () => {
-    // Blue credits the fee recipient's own POSITION with the fee shares this projection only mints
-    // into the market total, so for that one vault `vaultAssets` would read low. There is no
-    // equivalent-value assertion to make here — the guard is that the read fails.
-    //
-    // This also proves the `require`s in the lens are enforced at all, which nothing else does: the
-    // happy-path gates only ever take the passing branch.
+    // The vault position omits projected fee shares credited to the fee recipient. Refuse that
+    // observation rather than returning understated assets.
     const client = makeV1Client()
     const { morpho } = getChainAddresses(base.id)
 
@@ -275,8 +259,7 @@ describeFork("vault-v1 fails closed when the vault is Blue's fee recipient", () 
       readLensViaCall(
         client,
         VaultV1ReallocationLens.with(morpho, getChainAddresses(base.id).adaptiveCurveIrm),
-        'item',
-        stateOverride
+        { shape: 'item', stateOverride }
       )
     ).rejects.toThrow()
   })

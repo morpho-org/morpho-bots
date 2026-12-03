@@ -103,10 +103,8 @@ describe('plan', () => {
   })
 
   it('caps an rcf-exempt over-collateralized slot at the debt instead of over-repaying', () => {
-    // Regression: an exempt 2000-WAD slot against 1000-WAD debt implies ~1930 WAD repaid. Seizing it
-    // whole makes the contract derive repaidUnits > debt and revert (Panic 0x11 underflow) — a real
-    // bot run hit exactly this. Seize-exact instead pins the largest seize whose derived repaid stays
-    // within the post-writeoff debt.
+    // Seizing the whole exempt slot would imply about 1930 WAD of repay against 1000 WAD of
+    // debt, reverting with Panic 0x11. The expected seize fits the post-writeoff debt.
     expect(plan(inputWithSlot({ amt: 2000n * WAD }, { rcfThreshold: 2000n * WAD }))).toMatchObject({
       collateralIndex: 3,
       seizedAssets: maxSeizeForCap(1000n * WAD, ORACLE_PRICE_SCALE, MAX_LIF),
@@ -116,10 +114,8 @@ describe('plan', () => {
   })
 
   it('seizes the cap-bound amount past maturity when the slot is worth more than the debt', () => {
-    // Over-collateralized (the common post-maturity case): a 2000-WAD slot against 1000-WAD debt would
-    // imply ~1930 WAD repaid — more than the debt — so seizing it whole would over-repay and revert.
-    // Seize-exact pins the largest seize whose derived repaid stays within the (post-writeoff) debt.
-    // dt = 4000s > TIME_TO_MAX_LIF (3600s), so the post-maturity LIF is clamped to maxLif.
+    // A full-slot seize would over-repay this solvent post-maturity borrower. At 4000s the
+    // LIF has reached maxLif; the expected partial seize fits the post-writeoff debt.
     expect(
       plan(
         inputWithSlot(
@@ -409,10 +405,8 @@ describe('headroom floor', () => {
   })
 
   it('does NOT skip a matured-and-unhealthy position that normal mode funds at the full maxLif', () => {
-    // Regression: the floor must read the CHOSEN plan's lif. Both gates are open here, and normal mode
-    // wins early in the ramp because it pays maxLif immediately — ~349bps of headroom. A floor derived
-    // from the ramping post-maturity LIF (~2bps at t+20s) would reject a position the chain funds
-    // immediately, which is the opposite of the gate's purpose and, default-ON, a prod regression.
+    // Both gates are open. Normal mode wins with ~349 bps of headroom; applying the ~2 bps
+    // ramping-mode headroom instead would drop a liquidatable position.
     const bothGatesOpen = baseInput({ blockTimestamp: 2020n, maturity: 2000n, healthy: false })
     const outcome = planWithReason(bothGatesOpen, { headroomFloorBps: 100 })
     expect(outcome.reason).toBeUndefined()

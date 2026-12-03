@@ -4,11 +4,9 @@ import type {
   Graph,
   GraphBuilder,
   Keyed,
-  KeyedMapOptions,
+  KeyedMapParameters,
   KeyedWrite,
-  KeyRead,
   Latest,
-  MapInputs,
   Node,
   Runner,
   Samples,
@@ -65,13 +63,6 @@ export type KernelHandle = Readonly<{
   requestsFrom: (node: Stream<KernelRequest>) => void
 }>
 
-type Project<I, O, W extends Record<string, Latest<unknown>>> = (
-  value: I,
-  key: string,
-  inputs: MapInputs<W>,
-  read: KeyRead
-) => O | undefined
-
 type Streams = Record<string, Stream<unknown>>
 type Requested<R extends Streams> = {
   [K in keyof R]: R[K] extends Stream<infer T> ? Every<T> : never
@@ -114,19 +105,15 @@ export type Bot = Readonly<{
     id: string,
     spec: SourceSpec<T, S>
   ) => Readonly<{ writes: Stream<KeyedWrite<T>>; level: State<Keyed<T>> }>
-  /** `keyedMap(g, id, over, project, options)`, registered with the kernel as a fact. */
+  /** A {@link keyedMap} registered with the kernel as a fact. */
   fact: <I, O, W extends Record<string, Latest<unknown>> = {}>(
     id: string,
-    over: Node<Keyed<I>>,
-    project: Project<I, O, W>,
-    options?: KeyedMapOptions<I, W>
+    parameters: KeyedMapParameters<I, O, W>
   ) => FactNode<string, O>
-  /** `keyedMap(g, id, over, project, options)`. */
+  /** A {@link keyedMap} that does not register a fact. */
   derive: <I, O, W extends Record<string, Latest<unknown>> = {}>(
     id: string,
-    over: Node<Keyed<I>>,
-    project: Project<I, O, W>,
-    options?: KeyedMapOptions<I, W>
+    parameters: KeyedMapParameters<I, O, W>
   ) => Node<Keyed<O>>
   /**
    * The effect `id`: every write of each node in `on`, by its name there, read beside `samples`. An
@@ -163,9 +150,11 @@ const expiringBy = <T>(write: KeyedWrite<T>, expiry: number): KeyedWrite<T> =>
 const dueEvery = (
   g: GraphBuilder,
   level: string,
-  everyMs: number,
-  heads: Stream<KernelHead>,
-  writes: Stream<unknown>
+  {
+    everyMs,
+    heads,
+    writes
+  }: { everyMs: number; heads: Stream<KernelHead>; writes: Stream<unknown> }
 ) => {
   const due = g.node<KernelHead>(`${level}.due`)
   g.fold(`${level}.interval`, {
@@ -207,8 +196,11 @@ export const defineBot =
           domain,
           nodes: host.nodes,
           view: declareView(g, 'kernel.view', host.nodes.state),
-          health: declareHealth(g, 'kernel.health', host.nodes.state, {
-            chainId: hosting.config.chainId
+          health: declareHealth(g, 'kernel.health', {
+            state: host.nodes.state,
+            chain: {
+              chainId: hosting.config.chainId
+            }
           }),
           start: host.start,
           requestsFrom: node => {
@@ -235,7 +227,7 @@ export const defineBot =
         const requests: Readonly<Record<string, Every<KernelHead>>> =
           spec.at === 'head'
             ? { head: every(heads) }
-            : { due: every(dueEvery(g, spec.level, spec.at.everyMs, heads, writes)) }
+            : { due: every(dueEvery(g, spec.level, { everyMs: spec.at.everyMs, heads, writes })) }
         g.effect(sourceId, {
           requests,
           samples: { ...spec.samples, [KERNEL_STATE_SAMPLE]: state },
@@ -263,10 +255,8 @@ export const defineBot =
         })
         return { writes, level }
       },
-      fact: (factId, over, project, factOptions) =>
-        domain.fact(keyedMap(g, factId, over, project, factOptions)),
-      derive: (deriveId, over, project, deriveOptions) =>
-        keyedMap(g, deriveId, over, project, deriveOptions),
+      fact: (factId, parameters) => domain.fact(keyedMap(g, factId, parameters)),
+      derive: (deriveId, parameters) => keyedMap(g, deriveId, parameters),
       sink: (sinkId, spec) => {
         const on = Object.fromEntries(
           Object.entries(spec.on).map(([name, node]) => [name, every(node)])

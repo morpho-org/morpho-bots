@@ -89,8 +89,7 @@ const vaultWitness = witnessWith()
 const leg = (
   functionName: 'allocate' | 'deallocate',
   params: Params,
-  assets: bigint,
-  adapter = ADAPTER
+  { assets, adapter = ADAPTER }: { assets: bigint; adapter?: Address }
 ): Hex =>
   encodeFunctionData({
     abi: vaultV2Abi,
@@ -106,7 +105,10 @@ const tx = (data: Hex, overrides: Partial<TxPayload> = {}): TxPayload => ({
   value: 0n,
   ...overrides
 })
-const plan = multicall([leg('deallocate', m1, 100n), leg('allocate', m2, 100n)])
+const plan = multicall([
+  leg('deallocate', m1, { assets: 100n }),
+  leg('allocate', m2, { assets: 100n })
+])
 
 const validator = vaultV2ReallocationValidator({ adapters: { [VAULT]: ADAPTER } })
 const read = (payload: TxPayload, witness: unknown = vaultWitness) =>
@@ -123,7 +125,7 @@ const coarse = (absolute: bigint) => ({
     { market: marketId(m2), shares: 1_000_000n, totalAssets: 5n, totalShares: 1_000_000n }
   ]
 })
-const allocateOne = tx(multicall([leg('allocate', m2, 1n)]))
+const allocateOne = tx(multicall([leg('allocate', m2, { assets: 1n })]))
 const dear = {
   ...vaultWitness,
   positions: [
@@ -134,14 +136,14 @@ const dear = {
 
 const refusals = [
   ['a value-bearing call', tx(plan, { value: 1n }), 'a reallocation carries no value'],
-  ['a direct allocate', tx(leg('allocate', m2, 1n)), 'not multicall'],
+  ['a direct allocate', tx(leg('allocate', m2, { assets: 1n })), 'not multicall'],
   ['an unknown selector', tx('0xdeadbeef'), 'not multicall'],
   ['a truncated multicall', tx(plan.slice(0, 80) as Hex), 'calldata does not decode'],
   ['trailing bytes', tx(`${plan}00`), 'calldata is not canonical'],
   ['an empty multicall', tx(multicall([])), 'multicall carries no leg'],
   [
     'a nested multicall',
-    tx(multicall([multicall([leg('allocate', m2, 1n)])])),
+    tx(multicall([multicall([leg('allocate', m2, { assets: 1n })])])),
     'an inner call is not allocate or deallocate'
   ],
   [
@@ -159,18 +161,22 @@ const refusals = [
   ],
   [
     'a leg with trailing bytes',
-    tx(multicall([`${leg('allocate', m2, 1n)}00`])),
+    tx(multicall([`${leg('allocate', m2, { assets: 1n })}00`])),
     'calldata is not canonical'
   ],
   [
     'an unknown adapter',
-    tx(multicall([leg('allocate', m2, 1n, OTHER_ADAPTER)])),
+    tx(multicall([leg('allocate', m2, { assets: 1n, adapter: OTHER_ADAPTER })])),
     'a leg names an unknown adapter'
   ],
-  ['a leg that moves nothing', tx(multicall([leg('allocate', m2, 0n)])), 'a leg moves nothing'],
+  [
+    'a leg that moves nothing',
+    tx(multicall([leg('allocate', m2, { assets: 0n })])),
+    'a leg moves nothing'
+  ],
   [
     'a deallocation after an allocation',
-    tx(multicall([leg('allocate', m2, 1n), leg('deallocate', m1, 1n)])),
+    tx(multicall([leg('allocate', m2, { assets: 1n }), leg('deallocate', m1, { assets: 1n })])),
     'a deallocation follows an allocation'
   ],
   [
@@ -188,12 +194,12 @@ const refusals = [
   ],
   [
     'a market outside the adapter',
-    tx(multicall([leg('allocate', stray, 1n)])),
+    tx(multicall([leg('allocate', stray, { assets: 1n })])),
     'a market is outside the adapter configuration'
   ],
   [
     'a deallocation past its position',
-    tx(multicall([leg('deallocate', m1, 401n)])),
+    tx(multicall([leg('deallocate', m1, { assets: 401n })])),
     'a deallocation exceeds its position'
   ]
 ] as const
@@ -280,7 +286,7 @@ describe('vaultV2ReallocationValidator', () => {
       retires: [],
       consumes: {}
     })
-    expect(read(tx(multicall([leg('deallocate', m1, 400n)]))).ok).toBe(true)
+    expect(read(tx(multicall([leg('deallocate', m1, { assets: 400n })]))).ok).toBe(true)
   })
 
   it('reads an allocation that lands exactly on each cap', () => {
@@ -322,7 +328,7 @@ describe('vaultV2ReallocationValidator', () => {
 
   it('lets a deallocation leave a market already over a lowered cap', () => {
     const over = witnessWith({ m1: { absolute: 1n }, c1: { absolute: 1n } })
-    expect(read(tx(multicall([leg('deallocate', m1, 100n)])), over).ok).toBe(true)
+    expect(read(tx(multicall([leg('deallocate', m1, { assets: 100n })])), over).ok).toBe(true)
   })
 
   it.each(refusals)('refuses %s', (_, payload, reason) => {
@@ -334,7 +340,9 @@ describe('vaultV2ReallocationValidator', () => {
     ['collateral', { c2: { absolute: 199n } }],
     ['adapter', { adapter: { absolute: 499n } }]
   ] as const)('refuses an allocation over its %s absolute cap', (level, overrides) => {
-    expect(read(tx(multicall([leg('allocate', m2, 100n)])), witnessWith(overrides))).toStrictEqual({
+    expect(
+      read(tx(multicall([leg('allocate', m2, { assets: 100n })])), witnessWith(overrides))
+    ).toStrictEqual({
       ok: false,
       reason: `an allocation breaches its ${level} absolute cap`
     })
@@ -345,7 +353,9 @@ describe('vaultV2ReallocationValidator', () => {
     ['collateral', { c2: { relative: WAD / 5n - 1n } }],
     ['adapter', { adapter: { relative: WAD / 2n } }]
   ] as const)('refuses an allocation over its %s relative cap', (level, overrides) => {
-    expect(read(tx(multicall([leg('allocate', m2, 100n)])), witnessWith(overrides))).toStrictEqual({
+    expect(
+      read(tx(multicall([leg('allocate', m2, { assets: 100n })])), witnessWith(overrides))
+    ).toStrictEqual({
       ok: false,
       reason: `an allocation breaches its ${level} relative cap`
     })
@@ -370,7 +380,7 @@ describe('vaultV2ReallocationValidator', () => {
     new URL('readings/vault-v2-reallocation.json', import.meta.url),
     validator,
     () => {
-      const allocate100 = tx(multicall([leg('allocate', m2, 100n)]))
+      const allocate100 = tx(multicall([leg('allocate', m2, { assets: 100n })]))
       const at = (payload: Payload, witness: unknown = vaultWitness) => ({
         payload,
         witness,
@@ -378,7 +388,7 @@ describe('vaultV2ReallocationValidator', () => {
       })
       return {
         'a reallocation': at(tx(plan)),
-        'a full deallocation': at(tx(multicall([leg('deallocate', m1, 400n)]))),
+        'a full deallocation': at(tx(multicall([leg('deallocate', m1, { assets: 400n })]))),
         'an allocation exactly at its absolute caps': at(
           tx(plan),
           witnessWith({ m2: { absolute: 200n }, c2: { absolute: 200n } })
@@ -396,7 +406,7 @@ describe('vaultV2ReallocationValidator', () => {
           witnessWith({ m2: { absolute: 250n } }, { m2: 150n })
         ),
         'a deallocation over a lowered cap': at(
-          tx(multicall([leg('deallocate', m1, 100n)])),
+          tx(multicall([leg('deallocate', m1, { assets: 100n })])),
           witnessWith({ m1: { absolute: 1n }, c1: { absolute: 1n } })
         ),
         'an allocation over its market absolute cap': at(

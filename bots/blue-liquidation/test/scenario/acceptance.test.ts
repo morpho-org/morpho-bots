@@ -2,6 +2,7 @@ import type { KernelState } from '@repo/kernel'
 import type { Address } from 'viem'
 
 import { GraphFailedError, keyRecord } from '@repo/engine'
+import { until } from '@repo/engine/testing'
 import { factId } from '@repo/kernel'
 import { FakeChain, MemoryStore } from '@repo/kernel/testing'
 import { readJournalFile, reorgDepthFor } from '@repo/kit'
@@ -12,7 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { loadConfig } from '../../src/config'
 import { liquidatorAccount } from '../../src/kernel'
 import { liquidatorSettings } from '../../src/settings'
-import { borrowerAt, positionKey, startBot, until } from './bot'
+import { borrowerAt, positionKey, startBot } from './bot'
 
 type Bot = Awaited<ReturnType<typeof startBot>>
 

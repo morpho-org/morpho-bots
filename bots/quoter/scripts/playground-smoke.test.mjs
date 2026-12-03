@@ -25,6 +25,7 @@ import {
   runBounded,
   discoverChromium,
   inspectProcessGroup,
+  inspectProcessTree,
   prepareFreshDist,
   readinessTimeoutMs,
   resignalAfterCleanup,
@@ -385,6 +386,129 @@ test('owned-tree cleanup requires a quiet second empty scan and catches a late c
     signalled
   )
   assert.ok(now >= 5)
+})
+
+test('owned-tree cleanup leaves the subreaper alive to reap adopted zombies', async () => {
+  const root = { pid: 301, ppid: 1, processGroup: 301, startTime: 'root', state: 'S' }
+  const leaf = { pid: 302, ppid: 301, processGroup: 301, startTime: 'leaf', state: 'S' }
+  for (const reapDelay of [750, 1_750, Infinity]) {
+    let now = 0
+    let leafTerm = Infinity
+    const signals = []
+    const cleanup = terminateOwnedProcessTree(
+      { pid: root.pid },
+      {
+        inspectProcesses: async () => {
+          if (now >= leafTerm + reapDelay && Number.isFinite(reapDelay)) return []
+          return [root, { ...leaf, state: now >= leafTerm ? 'Z' : 'S' }]
+        },
+        now: () => now,
+        signalProcess: (pid, signal) => {
+          signals.push([pid, signal])
+          if (pid === leaf.pid && signal === 'SIGTERM') leafTerm = now
+        },
+        sleep: async ms => {
+          now += ms
+        }
+      }
+    )
+    if (Number.isFinite(reapDelay)) await cleanup
+    else await assert.rejects(cleanup, /302\(ppid=301,state=Z\)/)
+    assert.deepEqual(signals, [
+      [root.pid, 'SIGTERM'],
+      [leaf.pid, 'SIGTERM']
+    ])
+  }
+})
+
+test('owned-tree cleanup resumes escalation when a live child appears during reaping', async () => {
+  let now = 0
+  let lateTerminated = false
+  const signals = []
+  const root = { pid: 401, ppid: 1, processGroup: 401, startTime: 'root', state: 'S' }
+  const zombie = { pid: 402, ppid: 401, processGroup: 401, startTime: 'zombie', state: 'Z' }
+  const late = { pid: 403, ppid: 401, processGroup: 401, startTime: 'late', state: 'S' }
+  await terminateOwnedProcessTree(
+    { pid: root.pid },
+    {
+      inspectProcesses: async () => {
+        if (lateTerminated) return []
+        return now >= 2_025 ? [root, zombie, late] : [root, zombie]
+      },
+      now: () => now,
+      signalProcess: (pid, signal) => {
+        signals.push([pid, signal])
+        if (pid === late.pid) lateTerminated = true
+      },
+      sleep: async ms => {
+        now += ms
+      }
+    }
+  )
+  assert.deepEqual(signals, [
+    [root.pid, 'SIGTERM'],
+    [late.pid, 'SIGTERM']
+  ])
+})
+
+test('owned-tree cleanup protects a subreaper when a zombie appears during root escalation', async () => {
+  let now = 0
+  const rootKillTimes = []
+  const root = { pid: 451, ppid: 1, processGroup: 451, startTime: 'root', state: 'S' }
+  const zombie = { pid: 452, ppid: 451, processGroup: 451, startTime: 'zombie', state: 'Z' }
+  await terminateOwnedProcessTree(
+    { pid: root.pid },
+    {
+      inspectProcesses: async () => {
+        if (now >= 2_775) return []
+        return now >= 2_050 ? [root, zombie] : [root]
+      },
+      now: () => now,
+      signalProcess: (pid, signal) => {
+        if (pid === root.pid && signal === 'SIGKILL') rootKillTimes.push(now)
+      },
+      sleep: async ms => {
+        now += ms
+      }
+    }
+  )
+  assert.deepEqual(rootKillTimes, [], 'subreaper was killed before the adopted zombie was reaped')
+})
+
+test('captured ownership follows a detached descendant without claiming reused PIDs', async () => {
+  let now = 0
+  const replacement = { pid: 501, ppid: 1, processGroup: 501, startTime: 'new-root', state: 'S' }
+  const detached = { pid: 502, ppid: 1, processGroup: 502, startTime: 'detached', state: 'S' }
+  const child = { pid: 503, ppid: 502, processGroup: 502, startTime: 'child', state: 'S' }
+  const unrelated = { pid: 504, ppid: 1, processGroup: 504, startTime: 'reused', state: 'S' }
+  const replacementChild = { ...child, pid: 505, ppid: 501, processGroup: 501 }
+  const live = new Map(
+    [replacement, detached, child, unrelated, replacementChild].map(info => [info.pid, info])
+  )
+  const signals = []
+  await terminateOwnedProcessTree(
+    { pid: 501 },
+    {
+      captured: [
+        { ...replacement, startTime: 'original-root' },
+        detached,
+        { ...unrelated, startTime: 'original' }
+      ],
+      inspectProcesses: async () => [...live.values()],
+      now: () => now,
+      signalProcess: (pid, signal) => {
+        signals.push([pid, signal])
+        live.delete(pid)
+      },
+      sleep: async ms => {
+        now += ms
+      }
+    }
+  )
+  assert.deepEqual(signals, [
+    [child.pid, 'SIGTERM'],
+    [detached.pid, 'SIGTERM']
+  ])
 })
 
 for (const cleanupFailure of [undefined, new Error('deliberate cleanup failure')]) {
@@ -1445,6 +1569,132 @@ while True:
     }
   }
 )
+
+test('owned-tree cleanup escalates to a parent that does not reap its terminated child', async () => {
+  const root = await temporaryDirectory('playground-non-reaping-tree-')
+  const ready = join(root, 'child-ready')
+  const owner = spawnOwnedProcess(
+    process.env.PYTHON ?? 'python3',
+    [
+      '-c',
+      `import os
+import signal
+import sys
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if os.fork() == 0:
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    with open(sys.argv[1], 'w') as ready:
+        ready.write(str(os.getpid()))
+while True:
+    signal.pause()
+`,
+      ready
+    ],
+    { stdio: 'ignore' }
+  )
+  let parentPid
+  try {
+    const child = await waitFor(async () => {
+      const pid = Number(await readFile(ready, 'utf8'))
+      const status = await processStatus(pid)
+      assert.equal(status?.state, 'S')
+      return status
+    })
+    parentPid = child.ppid
+    await terminateOwnedProcessTree(owner)
+    await waitForProcessesGone([owner.pid, parentPid, child.pid])
+  } finally {
+    if (owner.exitCode === null && owner.signalCode === null) {
+      if (parentPid && processExists(parentPid)) process.kill(parentPid, 'SIGKILL')
+      await terminateOwnedProcessTree(owner)
+    }
+  }
+})
+
+test('captured-tree fallback reaps a child launched by a non-leader thread after capture', async () => {
+  const directory = await temporaryDirectory('playground-thread-child-')
+  const ready = join(directory, 'ready')
+  const release = join(directory, 'release')
+  const childReady = join(directory, 'child-ready')
+  const owner = spawnOwnedProcess(
+    process.env.PYTHON ?? 'python3',
+    [
+      '-c',
+      `from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+ready, release, child_ready = map(Path, sys.argv[1:])
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+def launch():
+    ready.write_text(str(threading.get_native_id()))
+    while not release.exists():
+        time.sleep(0.01)
+    child = subprocess.Popen([
+        sys.executable,
+        '-c',
+        'import os, signal, sys; from pathlib import Path; signal.signal(signal.SIGTERM, signal.SIG_DFL); Path(sys.argv[1]).write_text(str(os.getpid())); signal.pause()',
+        str(child_ready),
+    ], start_new_session=True)
+    child.wait()
+
+worker = threading.Thread(target=launch)
+worker.start()
+worker.join()
+`,
+      ready,
+      release,
+      childReady
+    ],
+    { stdio: 'ignore' }
+  )
+  const signals = []
+  let leaf
+  try {
+    const thread = await waitFor(async () => {
+      const tid = Number(await readFile(ready, 'utf8'))
+      assert.ok(tid)
+      return tid
+    })
+    const captured = await inspectProcessTree(owner.pid)
+    const parent = captured.find(({ ppid }) => ppid === owner.pid)
+    assert.ok(parent)
+    assert.notEqual(thread, parent.pid)
+    await writeFile(release, '')
+    leaf = await waitFor(async () => {
+      const pid = Number(await readFile(childReady, 'utf8'))
+      assert.ok(pid)
+      return pid
+    })
+    assert.ok(!captured.some(({ pid }) => pid === leaf))
+    const readChildren = tid => readFile(`/proc/${parent.pid}/task/${tid}/children`, 'utf8')
+    assert.ok(!(await readChildren(parent.pid)).trim().split(/\s+/).includes(String(leaf)))
+    assert.ok((await readChildren(thread)).trim().split(/\s+/).includes(String(leaf)))
+
+    await terminateOwnedProcessTree(owner, {
+      captured,
+      signalProcess: (pid, signal) => {
+        signals.push([pid, signal])
+        if (pid === parent.pid && signal === 'SIGKILL') process.kill(leaf, 'SIGTERM')
+        else process.kill(pid, signal)
+      }
+    })
+
+    await waitForProcessesGone([owner.pid, parent.pid, leaf])
+    assert.ok(
+      signals.some(([pid]) => pid === leaf),
+      'fallback never signaled the thread child'
+    )
+  } finally {
+    if (leaf && processExists(leaf)) process.kill(leaf, 'SIGTERM')
+    if (owner.exitCode === null && owner.signalCode === null) await terminateOwnedProcessTree(owner)
+  }
+})
 
 test('failed fresh build preserves canonical output and does not invent a caller path', async () => {
   const root = await temporaryDirectory('playground-failed-build-')

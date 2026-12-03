@@ -18,6 +18,29 @@ function captureLogger() {
   return { logger, events }
 }
 
+const SECRET = 'canary-credential-0123'
+const LEAK_URL = 'https://rpc.example/v2/abcdef'
+
+const leaky = (Base: new (message: string) => Error) => {
+  const name = `${LEAK_URL}${SECRET}`
+  const Leaky = { [name]: class extends Base {} }[name]
+  const error = new Leaky(`${LEAK_URL} rejected ${SECRET}`)
+  error.name = `${LEAK_URL}${SECRET}`
+  return error
+}
+
+const leakyTimeout = () => {
+  const name = `${LEAK_URL}${SECRET}`
+  const Leaky = {
+    [name]: class extends DOMException {
+      constructor() {
+        super(`${LEAK_URL} timed out ${SECRET}`, 'TimeoutError')
+      }
+    }
+  }[name]
+  return new Leaky()
+}
+
 describe('createHeartbeatMonitor', () => {
   afterEach(() => vi.restoreAllMocks())
 
@@ -89,25 +112,26 @@ describe('createHeartbeatMonitor', () => {
     monitor.stop()
   })
 
-  it('logs a failed ping without throwing', async () => {
+  it.each([
+    ['the ping times out', leakyTimeout(), 'timeout'],
+    ['the request fails before a response', leaky(TypeError), 'request_failed'],
+    ['anything else throws', leaky(Error), 'unknown'],
+    ['a non-error is thrown', `${LEAK_URL} ${SECRET}`, 'unknown']
+  ])('logs a fixed code and no error text when %s', async (_, thrown, code) => {
     const { logger, events } = captureLogger()
     const monitor = createHeartbeatMonitor({
       url: 'https://uptime.betterstack.com/api/v1/heartbeat/secret',
       logger,
       ping: async () => {
-        throw new Error('network unavailable')
+        throw thrown
       }
     })
 
     await monitor.start()
-    expect(events).toEqual([
-      {
-        level: 'warn',
-        event: 'heartbeat.failed',
-        fields: { detail: 'network unavailable' }
-      }
-    ])
     monitor.stop()
+    expect(events).toMatchObject([{ event: 'heartbeat.failed', fields: { code } }])
+    expect(JSON.stringify(events)).not.toContain(SECRET)
+    expect(JSON.stringify(events)).not.toContain('rpc.example')
   })
 
   it('leaves no live interval to hold the process open once a failed run unwinds', async () => {
@@ -142,8 +166,8 @@ describe('createHeartbeatMonitor', () => {
 
     await monitor.start()
     monitor.stop()
-    expect(events).toStrictEqual([
-      { level: 'warn', event: 'heartbeat.failed', fields: { http_status: 503 } }
+    expect(events).toMatchObject([
+      { event: 'heartbeat.failed', fields: { code: 'http_error', http_status: 503 } }
     ])
   })
 

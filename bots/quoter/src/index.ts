@@ -44,10 +44,9 @@ const monitoringLogger = createMonitoringLogger({
   chainId,
   ...(build && { build })
 })
-// The stderr-only fallback keeps `otel.*` lifecycle lines visible whenever telemetry is on and
-// shipping is not fully configured — including a partial Better Stack setup, where it is built
-// against an empty environment so it neither ships nor emits a second `logship.misconfigured`.
-// A plain local run (no telemetry opt-in) stays silent.
+// Keep `otel.*` lifecycle logs on stderr when telemetry lacks complete shipping config.
+// Use an empty environment so partial Better Stack config neither ships nor warns twice.
+// Without telemetry opt-in the fallback stays silent.
 const telemetryLogger =
   monitoringLogger ??
   (hasTelemetryConfig(process.env)
@@ -86,11 +85,13 @@ try {
       hasAdditionalSink: telemetry.enabled
     }),
     {
-      writeOut: value => console.log(value),
-      writeError: value => console.error(value)
-    },
-    { signal: shutdown.signal },
-    entrypointObservability
+      output: {
+        writeOut: value => console.log(value),
+        writeError: value => console.error(value)
+      },
+      runtime: { signal: shutdown.signal },
+      observability: entrypointObservability
+    }
   )
 } finally {
   removeProcessObservers()

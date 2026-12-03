@@ -103,21 +103,24 @@ type SetupStateOptions = {
 
 /** Read-only viem/API adapter that gathers setup facts and validates provider agreement. */
 export class ViemSetupStateService implements SetupStateService {
+  private readonly request: JsonRequest
+  private readonly options: SetupStateOptions
+
   /**
    * Creates a state adapter that derives the signer only when write authority is configured.
    * @param chain - Current-state Base reader.
    * @param reference - Archive-capable Base reader.
-   * @param request - JSON transport receiving only fixed provider IDs and explicit timeouts.
-   * @param options - Validated identity mode, addresses, IDs, endpoints, deadline, and test clock.
-   * @remarks Construction does not contact providers, sign data, log secrets, or execute writes.
-   * Read-only options carry no signer identity and never load a private key.
+   * @remarks Construction performs no I/O. The JSON transport receives fixed provider IDs and
+   * explicit timeouts. Read-only options carry no signer identity and never load a private key.
    */
   constructor(
     private readonly chain: ChainReader,
     private readonly reference: Pick<ChainReader, 'getChainId' | 'getBlock' | 'readContract'>,
-    private readonly request: JsonRequest,
-    private readonly options: SetupStateOptions
-  ) {}
+    { request, options }: { request: JsonRequest; options: SetupStateOptions }
+  ) {
+    this.request = request
+    this.options = options
+  }
 
   /**
    * Reads the connected chain identity through the current-state provider.

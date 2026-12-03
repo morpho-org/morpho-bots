@@ -35,6 +35,9 @@ export type Config = Readonly<{
   rpcUrlFallback: string | undefined
   apiBaseUrl: string
   routerApiBaseUrl: string
+  /** Sent as `x-api-key` to the Morpho API, and to the Router API only on the same origin. */
+  apiKey: string | undefined
+  routerApiKey: string | undefined
   scanIntervalMs: number
   /** How long a scan authorizes resolutions, from when it started: two scan intervals. */
   worldValidMs: number
@@ -56,9 +59,12 @@ const unsignedDecimal = (env: Env, name: string, fallback?: string) => {
   return value
 }
 
+/** Requests may carry `MORPHO_API_KEY`, which must not cross the wire in plaintext. */
 const baseUrl = (env: Env, name: string, fallback: string) => {
   const value = (env[name]?.trim() || fallback).replace(/\/$/, '')
   if (!URL.canParse(value)) throw new InvalidConfigurationError(`${name} must be a valid URL`)
+  if (new URL(value).protocol !== 'https:')
+    throw new InvalidConfigurationError(`${name} must use https`)
   return value
 }
 
@@ -114,6 +120,8 @@ export const loadConfig = (env: Env = process.env): Config => {
 
   const apiBaseUrl = baseUrl(env, 'API_BASE_URL', DEFAULT_API_BASE_URL)
   const routerApiBaseUrl = baseUrl(env, 'ROUTER_API_BASE_URL', apiBaseUrl)
+  const apiKey = env.MORPHO_API_KEY?.trim() || undefined
+  const sameOrigin = new URL(routerApiBaseUrl).origin === new URL(apiBaseUrl).origin
 
   const scanIntervalMs = Number(unsignedDecimal(env, 'SCAN_INTERVAL_MS', DEFAULT_SCAN_INTERVAL_MS))
   if (!Number.isSafeInteger(scanIntervalMs) || scanIntervalMs <= 0)
@@ -134,6 +142,8 @@ export const loadConfig = (env: Env = process.env): Config => {
     rpcUrlFallback: env.RPC_URL_FALLBACK?.trim() || undefined,
     apiBaseUrl,
     routerApiBaseUrl,
+    apiKey,
+    routerApiKey: sameOrigin ? apiKey : undefined,
     scanIntervalMs,
     worldValidMs: 2 * scanIntervalMs,
     minimumProfit: BigInt(unsignedDecimal(env, 'MIN_PROFIT_ASSETS', '1')),

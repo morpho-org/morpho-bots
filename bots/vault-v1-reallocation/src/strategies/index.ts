@@ -29,7 +29,10 @@ export const createStrategy = (config: Config): Strategy => {
           return { min: wholePercentToWAD(range.min), max: wholePercentToWAD(range.max) }
         },
         minApyDeltaBips: (vault, marketId) =>
-          resolveMinApyDeltaBips(config.chainId, vault, marketId, config.minApyDeltaBips)
+          resolveMinApyDeltaBips(config.chainId, vault, {
+            marketId,
+            fallback: config.minApyDeltaBips
+          })
       })
     case 'equalize-utilizations':
       return createEqualizeUtilizationsStrategy({

@@ -14,6 +14,7 @@ import {
   MAX_COST_LEVEL_AGE_MS,
   USD_LADDER_PRICE_DECIMALS
 } from '../src/venue-selector'
+import { carriesPoison, logText, poisoned } from './poisoned'
 
 const NOOP_LOGGER: QuoteLogger = { info: () => {}, warn: () => {} }
 
@@ -346,10 +347,8 @@ describe('createVenueSelector', () => {
     })
 
     it('clamps a bracket too narrow to weight in float space, rather than reporting confidence', async () => {
-      // Two rungs whose bigint sizes differ by less than a double's ULP at that magnitude: the log
-      // span collapses to zero, so there is no interpolation to report. Every other unusable-bracket
-      // path already reports `clamped`, and a degenerate one presented as confident is worse than a
-      // clamp — it is the low rung's rate either way.
+      // The two bigint rungs round to the same double. That bracket has no usable log span, so
+      // return the low rate as clamped, not as a confident interpolation.
       const lo = parseUnits('1000000000000', 18)
       const hi = parseUnits('1000000000000.0000001', 18)
       expect(hi).toBeGreaterThan(lo)
@@ -452,5 +451,25 @@ describe('curveIsTrusted', () => {
 
   it('refuses a non-positive level, which prices the route at 100% cost', () => {
     expect(curveIsTrusted([estimate({ estimatedOut: 0n })], ['0x'])).toBe(false)
+  })
+})
+
+describe('probe failure logs', () => {
+  it('logs probe.venue_error with a fixed code and no error text', async () => {
+    const events: { event: string; fields: Record<string, unknown> }[] = []
+    const selector = createVenueSelector({
+      venues: ['0x'],
+      chainId: 8453,
+      ladderSizes: ['1'],
+      getDecimals: async () => 18,
+      indicativeQuote: async () => {
+        throw poisoned()
+      },
+      staleMs: 1000,
+      logger: { info: () => {}, warn: (event, fields = {}) => events.push({ event, fields }) }
+    })
+    await selector.refresh(PAIR)
+    expect(logText(events)).toContain('"api_error"')
+    expect(carriesPoison(events)).toBe(false)
   })
 })

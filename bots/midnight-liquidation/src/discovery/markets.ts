@@ -2,6 +2,7 @@ import type { Logger } from '@repo/kit'
 import type { FetchPage } from '@repo/utils'
 import type { Address, Hex } from 'viem'
 
+import { morphoApiClientOptions } from '@repo/kit'
 import { collectPages, delay, fetchWithRetry, tryCatch } from '@repo/utils'
 import createClient from 'openapi-fetch'
 import { isAddress, isHex } from 'viem'
@@ -9,13 +10,9 @@ import { isAddress, isHex } from 'viem'
 import type { components, paths } from '../generated/midnight-api'
 
 import { InvalidConfigError } from '../errors'
-import { revertReason } from '../revert.utils'
-import { morphoApiClientOptions } from './morpho-api'
 
-// Response shapes from `GET /v0/midnight/markets` (the seed script imports these too). The spec types
-// ids/addresses as plain strings; we brand the fields the codebase consumes as viem `Hex`/`Address`
-// (validated at runtime in `refresh`). The rest of the generated shape (maturity, fees, …) passes
-// through untouched, and is intentionally ignored by the whitelist.
+// The whitelist validates only response fields it consumes as viem IDs and addresses.
+// Other generated fields pass through untouched; the seed script shares these types.
 type ApiMarketRow = components['schemas']['MarketsResponse']['data'][number]
 export type ApiCollateral = Omit<ApiMarketRow['collaterals'][number], 'token' | 'oracle'> & {
   token: Address
@@ -120,7 +117,7 @@ export function createListedMarketFilter(deps: {
           },
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         }),
-      { label: 'markets', sleep }
+      { label: 'markets', sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
     )
     const nextCursor =
       typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null
@@ -144,11 +141,8 @@ export function createListedMarketFilter(deps: {
       if (!isAddress(market.loan_token, { strict: false })) continue
       next.add(market.market_id.toLowerCase())
     }
-    // A successful-but-empty response is NOT a transient failure, so it legitimately replaces
-    // last-known-good and stamps `updatedAt` — but it silently drops this source to zero markets, and
-    // in a union a healthy peer would mask that entirely. Schema drift and an empty upstream database
-    // both look like this, so a nonempty→empty transition is called out loud rather than left to be
-    // inferred from `markets.listed { markets: 0 }` at info level.
+    // A successful empty result replaces last-known-good. Report a formerly nonempty source
+    // explicitly: a healthy peer can hide lost coverage in the union.
     if (listed.size > 0 && next.size === 0) {
       deps.logger.warn('markets.listed_empty', {
         chainId: deps.chainId,
@@ -313,8 +307,7 @@ export function createUnionListedMarketFilter(deps: {
           if (error) {
             deps.logger.warn('markets.refresh_failed', {
               chainId: deps.chainId,
-              source: filter.snapshot().source,
-              detail: revertReason(error)
+              source: filter.snapshot().source
             })
           }
         })

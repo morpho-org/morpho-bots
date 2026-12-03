@@ -1,6 +1,6 @@
 import type { Address } from 'viem'
 
-import { assertNever, ensureError, tryCatch } from '@repo/utils'
+import { assertNever, tryCatch } from '@repo/utils'
 import { isAddressEqual } from 'viem'
 
 import type { SwapConfigEntry } from './config'
@@ -22,6 +22,7 @@ import type { VenueCostEstimate, VenuePair } from './venue-selector'
 import { BPS } from './constants'
 import { routeCostBps } from './cost-bps.utils'
 import { QuoteError } from './errors'
+import { probeFailureCode, quoteFailureReason } from './failure.utils'
 import { resolveUnwraps } from './unwrappers/resolve'
 import { curveIsTrusted, MAX_COST_LEVEL_AGE_MS } from './venue-selector'
 import { priceLifi, quoteLifi } from './venues/lifi'
@@ -149,7 +150,7 @@ export type QuoteRequest = {
    * of one position emit rows a query cannot tell apart. Fields must be named exactly as the calling
    * bot names them on its own events, since a join spanning both must not normalize — and must avoid
    * the names those events already use (`venue`, `collateral`, `loan`, `reason`, `expected`, `oracle`,
-   * `floor`, `order`, `detail`, `path`, `amountIn`, `amountOutMinimum`, `minOutSource`), each of which
+   * `floor`, `order`, `path`, `amountIn`, `amountOutMinimum`, `minOutSource`), each of which
    * wins the spread and would drop the discriminator from the row.
    */
   candidate?: Readonly<Record<string, boolean | number | string>>
@@ -184,7 +185,7 @@ function toStep(swap: Swap, tokenIn: Address, tokenOut: Address): SwapStep {
  */
 type FirmQuoteOutcome =
   | { kind: 'swap'; swap: Swap; plan: SwapPlan }
-  | { kind: 'quote_failed'; reason: QuoteFailureReason; detail: string }
+  | { kind: 'quote_failed'; reason: QuoteFailureReason }
   | { kind: 'bad_route'; swap: Swap }
   | { kind: 'floor_unmet'; swap: Swap; floor: bigint }
 
@@ -260,16 +261,9 @@ const predictedVenueOut = (
   return (capped * (BPS - CURVE_PREDICTION_MARGIN_BPS)) / BPS
 }
 
-// Counts the firm venue HTTP requests one quoted candidate spends, for
-// {@link QuoteOutcome.firmCalls}. It counts requests that reach a venue rather than quote attempts,
-// so an adapter failing before its first request (a missing `tokenInDecimals`, an unreachable venue
-// arm) truthfully costs nothing.
-//
-// Read as a delta on the client's own {@link RateLimitedClient.requests} counter when it has one, so a
-// transport retry inside a single `getJson` is counted as the extra request it really was. A client
-// without one (a test fake) degrades to one per `getJson`, which under-reports a retried request. The
-// delta is exact only while nothing else is quoting on the same client — both liquidators work
-// candidates serially, and the unwrap chain has already run by the time this is taken.
+// Count actual requests, not quote attempts, using the client's counter delta so retries
+// count and failures before HTTP don't. A fake without a counter counts `getJson` calls.
+// The delta assumes no concurrent quotes on the same client.
 const countingClient = (client: RateLimitedClient) => {
   const requests = client.requests
   const start = requests?.() ?? 0
@@ -308,10 +302,8 @@ const needsSecondPass = (swap: Swap, floor: bigint): boolean => {
   return floorOvershootBps(swap.amountOutMinimum, floor) > MAX_FLOOR_OVERSHOOT_BPS
 }
 
-// One firm venue quote shared by both composers: build the venue params, dispatch under `tryCatch`,
-// then oracle-sanity the quoted output and fold a success into the plan's final step. `venueEntry` is
-// resolved INSIDE the awaited thunk so a synchronous adapter/entry throw (e.g. an unreachable uniswap
-// arm in multi-venue mode) becomes a caught rejection, never an escape that aborts the run.
+// Resolve the venue entry within the caught thunk so a synchronous adapter error becomes
+// a quote failure instead of aborting the run.
 async function firmQuoteVenue(args: {
   httpClient: RateLimitedClient
   chainId: number
@@ -333,10 +325,8 @@ async function firmQuoteVenue(args: {
   const { tokenIn, amountIn, steps, request, maxRouteImpactBps } = args
   const { loanToken, referenceAmountOut, minAcceptableAmountOut } = request
 
-  // The clamp exists only because a percentage cannot express a floor above its own denominator: at
-  // `lif == WAD` the double-ceil in break-even can land a unit over the floored oracle reference. It is
-  // an ARITHMETIC bound on what we can ask a venue for — never a relaxation of what we accept, which is
-  // always the requested `minAcceptableAmountOut` (see the postcondition below).
+  // Slippage cannot express a floor above its denominator, which rounding can cause at
+  // `lif == WAD`. Clamp only the venue request, never `minAcceptableAmountOut`.
   const askableFloor =
     minAcceptableAmountOut > referenceAmountOut ? referenceAmountOut : minAcceptableAmountOut
 
@@ -361,42 +351,26 @@ async function firmQuoteVenue(args: {
     tryCatch((async () => quoteByVenue(httpClient, venueEntry(), params))())
 
   const first = await quote(paramsFor(args.predictedAmountOut ?? referenceAmountOut))
-  if (first.error || !first.data) {
-    const reason = first.error instanceof QuoteError ? first.error.reason : 'api_error'
-    return { kind: 'quote_failed', reason, detail: ensureError(first.error).message }
-  }
+  if (first.error || !first.data)
+    return { kind: 'quote_failed', reason: quoteFailureReason(first.error) }
 
-  // The aggregators apply the slippage percentage to THEIR OWN quote, so the first pass can only ever
-  // PREDICT that denominator: it lands their min-out at `quote · floor / prediction`, which misses
-  // break-even by however far the prediction missed the real quote — in EITHER direction. Re-deriving
-  // against the venue's own quoted output puts it back exactly, which is why the same second pass
-  // answers both (see {@link needsSecondPass}). Uniswap applies the percentage to the reference itself
-  // and is already at or above the floor, so it never takes this branch.
+  // Aggregators apply slippage to their quote, not the oracle reference. A prediction can miss
+  // in either direction; re-derive against actual output. Uniswap applies slippage to the
+  // reference itself and doesn't need that pass.
   let swap = first.data
   if (needsSecondPass(swap, minAcceptableAmountOut)) {
-    // An overshooting first quote is already USABLE, so the second pass is an improvement it may
-    // decline: a re-quote that drifted down, or never answered, leaves the expensive floor standing
-    // rather than losing a fundable liquidation. When the first quote was under the floor there is
-    // nothing to fall back to, and a re-quote that never answered is a TRANSPORT failure — reporting
-    // it as `floor_unmet` would hand the caller an economic verdict it is entitled to stop its venue
-    // walk on.
+    // Keep a usable first quote if the second fails or misses the floor. With no usable fallback,
+    // a failed second request is a transport error, not a floor miss that can stop venue fallback.
     const usable = clearsFloor(swap, minAcceptableAmountOut)
     const second = await quote(paramsFor(swap.expectedAmountOut))
     if (second.data && (!usable || clearsFloor(second.data, minAcceptableAmountOut))) {
       swap = second.data
     } else if (!usable) {
-      const reason = second.error instanceof QuoteError ? second.error.reason : 'api_error'
-      return { kind: 'quote_failed', reason, detail: ensureError(second.error).message }
+      return { kind: 'quote_failed', reason: quoteFailureReason(second.error) }
     }
   }
 
-  // POSTCONDITION, and the actual guarantee — the second pass above is only an attempt to satisfy it.
-  // The second quote's own output can come back lower than the first's, which puts its min-out back
-  // under the floor; and a venue that only lets us RECONSTRUCT its min-out cannot be checked at all. In
-  // both cases the encoded bound does not protect the repay, so the venue is refused and the caller
-  // falls through to the next one. Keeping a known-underfloor quote here is what an earlier revision
-  // got wrong. A second pass that never answered is NOT one of these cases — it returns above, as the
-  // transport failure it is.
+  // Only the retained quote's encoded floor proves that it covers repayment.
   if (!clearsFloor(swap, minAcceptableAmountOut)) {
     return { kind: 'floor_unmet', swap, floor: minAcceptableAmountOut }
   }
@@ -432,8 +406,7 @@ async function firmQuoteVenue(args: {
 async function tryResolveUnwraps(
   unwrappers: readonly Unwrapper[],
   request: QuoteRequest,
-  executor: Address,
-  logger: QuoteLogger
+  { executor, logger }: { executor: Address; logger: QuoteLogger }
 ): Promise<{ resolution: UnwrapResolution } | { outcome: QuoteOutcome }> {
   const { data: resolution, error } = await tryCatch(
     resolveUnwraps(unwrappers, {
@@ -445,12 +418,11 @@ async function tryResolveUnwraps(
     })
   )
   if (error || !resolution) {
-    const reason = error instanceof QuoteError ? error.reason : 'api_error'
+    const reason = quoteFailureReason(error)
     logger.warn('unwrap.failed', {
       ...correlationOf(request),
       collateral: request.collateralToken,
-      reason,
-      detail: ensureError(error).message
+      reason
     })
     return { outcome: { kind: 'failed', reason } }
   }
@@ -513,10 +485,8 @@ const swapFreePlan = (args: {
     })
     return { kind: 'failed', reason: 'bad_route' }
   }
-  // The same economic floor the venue path enforces. `resolution.amountIn` is the chain's threaded
-  // WORST-CASE output, and every hop encodes its own min-out, so it is an onchain bound rather than an
-  // estimate — but route quality alone does not check it against break-even, and the two thresholds are
-  // unrelated: a chain can clear `maxRouteImpactBps` and still land under the repay.
+  // Use the unwrap chain's worst-case encoded output, not estimated route quality.
+  // A chain can clear `maxRouteImpactBps` and still fail to cover repayment.
   if (resolution.amountIn < request.minAcceptableAmountOut) {
     logger.info('quote.floor_unmet', {
       ...correlationOf(request),
@@ -643,23 +613,9 @@ export function composeMultiVenueQuoting(deps: {
     }
   }
 
-  // Probe the POST-unwrap pair (indicative, isolated rate budget) so the selector ranks venues for
-  // the token actually being sold, then take its best-first order. Enabled venues the cache could
-  // NOT rank (a cold pair, or a venue whose probe transiently failed) are appended in deterministic
-  // configured order rather than dropped — a probe hiccup must not hide a healthy venue from the
-  // firm-quote fall-through for a full staleMs window. A probe failure is likewise non-fatal.
-  //
-  // The refresh is STARTED, not awaited: a cold pair's ladder sweep is seconds of wall-clock, and
-  // awaiting it puts that on the critical path of the very tick the ordering exists to speed up. This
-  // tick ranks against whatever the cache already holds, falling open to configured order when that is
-  // nothing. How soon the sweep lands is a probe-capacity question and not a guarantee made here: a
-  // pair population big enough to outrun `staleMs` at the probe client's rate can delay a first warm
-  // or leave cached levels stale, and both fail open — see {@link MAX_COST_LEVEL_AGE_MS} for why only
-  // the level expires.
-  //
-  // `trusted` is true only when the curve ranked EVERY enabled venue on unclamped rungs, which is the
-  // one case where the winner is genuinely known; anything less and the caller must keep its full
-  // fall-through, because a probe that ranked less than everything could be hiding the healthy venue.
+  // Start isolated probes for the post-unwrap pair without awaiting a sweep. Rank from the
+  // cache and append unranked venues in config order. Trust the ordering only when every
+  // enabled venue was ranked on unclamped rungs; otherwise keep full fallback.
   const venuePlanFor = (args: {
     pair: VenuePair
     amountIn: bigint
@@ -676,7 +632,7 @@ export function composeMultiVenueQuoting(deps: {
           ...correlation,
           collateral: pair.collateral,
           loan: pair.loan,
-          detail: probeError.message
+          reason: probeFailureCode(probeError)
         })
       }
     })
@@ -702,19 +658,15 @@ export function composeMultiVenueQuoting(deps: {
 
       if (venues.length === 0 && !swapFreeWithoutVenues) return { kind: 'no_config', firmCalls: 0 }
 
-      const unwrapped = await tryResolveUnwraps(unwrappers, request, executor, logger)
+      const unwrapped = await tryResolveUnwraps(unwrappers, request, { executor, logger })
       if ('outcome' in unwrapped) return { ...unwrapped.outcome, firmCalls: 0 }
       const { resolution } = unwrapped
 
-      // Nothing left to sell, so this resolves WITHOUT a venue — deliberately ahead of the
-      // no-venues gate below. A sell path already ending in the loan token needs no route at all, so
-      // a caller that opted into `swapFreeWithoutVenues` must still be able to liquidate it; gating
-      // on `venues` first would refuse the one case that provably does not need one.
+      // A path already ending in the loan token can resolve before the no-venues gate when
+      // `swapFreeWithoutVenues` is enabled.
       if (isAddressEqual(resolution.token, loanToken)) {
-        // ...but only the `'no-swap'` shape (see {@link swapFreePath}). An unwrap chain that merely
-        // LANDS on the loan token still moves assets and carries per-hop execution risk, which is
-        // more than a venue-less posture promises — `ALLOW_BAD_DEBT_ONLY` names loan-as-collateral
-        // slots, not PT-USDC. Venue-enabled callers keep both shapes, exactly as before.
+        // With no venue, accept only the `no-swap` shape: a chain that unwraps to the loan token
+        // still moves assets and carries per-hop execution risk.
         if (venues.length === 0 && resolution.steps.length > 0) {
           return { kind: 'no_config', firmCalls: 0 }
         }
@@ -730,19 +682,12 @@ export function composeMultiVenueQuoting(deps: {
         referenceAmountOut,
         correlation
       })
-      // A trusted curve ranked every enabled venue on exactly the axis `bad_route` and `floor_unmet`
-      // measure, so once the winner has been quoted those two say nothing a runner-up would change and
-      // the walk stops there — one candidate costs one venue's worth of calls. `quote_failed` is NOT
-      // on that axis: the curve ranked output, not reachability, so a timeout or a rate limit — on the
-      // first pass or on the min-out re-derivation — still falls through. Anything the curve cannot
-      // vouch for fails OPEN to the full pre-curve walk, because the guarantee it replaces is that a
-      // mis-ranked probe costs a fall-through, never a lost route.
+      // A trusted winner can stop on route quality or floor, not reachability. On a transport
+      // failure, including during re-quote, fall through. With untrusted ranking keep the full walk.
       const stopAfterWinner = trusted
 
-      // Try the candidate venues in order; a quote or route-quality failure falls through to the next
-      // (coverage-first). Only the CHOSEN venue is firm-quoted per step — never all venues at once.
-      // `lastReason` is last-venue-wins, so a transport failure after a floor miss reports the failure
-      // and the caller still backs off — the conservative direction of the two.
+      // Firm-quote only the current venue. Keep the last failure so a transport error after
+      // a floor miss still makes the caller back off.
       const { counted, calls } = countingClient(httpClient)
       let lastReason: QuoteFailureReason = 'no_route'
       for (const venue of order) {
@@ -764,8 +709,7 @@ export function composeMultiVenueQuoting(deps: {
             ...correlation,
             venue,
             collateral: collateralToken,
-            reason: lastReason,
-            detail: outcome.detail
+            reason: lastReason
           })
           continue
         }
@@ -805,10 +749,8 @@ export function composeMultiVenueQuoting(deps: {
           expected: outcome.swap.expectedAmountOut,
           oracle: referenceAmountOut,
           amountOutMinimum: outcome.swap.amountOutMinimum,
-          // The probe-fidelity pair: what the curve interpolated this route would cost against the
-          // oracle, beside the same figure off the quote the venue actually returned. Both are QUOTED
-          // costs — neither is realized onchain execution, and reading them as such is the error the
-          // pair exists to make visible.
+          // Compare the probe prediction to the returned quote against the same oracle. Neither
+          // reading is realized onchain execution.
           curveCostBps: estimates.get(venue)?.costBpsRaw ?? null,
           // Cache age of the curve those bps came off, so a fidelity reading can be attributed to
           // staleness rather than to the interpolation, and a fail-open is visible as `null`.

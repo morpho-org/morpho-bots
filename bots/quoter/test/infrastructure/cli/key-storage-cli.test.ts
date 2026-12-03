@@ -15,8 +15,7 @@ const createCli = () =>
   new Cli(
     new VersionService(),
     () => ({ assertReady: async () => ({ ready: true, checks: [] }) }),
-    () => runs(),
-    () => runs()
+    { bootstrap: () => runs(), ladder: () => runs() }
   )
 
 describe('signer key storage CLI options', () => {
@@ -28,8 +27,7 @@ describe('signer key storage CLI options', () => {
         options = value
         return { assertReady: async () => ({ ready: true, checks: [] }) }
       },
-      () => runs(),
-      () => runs()
+      { bootstrap: () => runs(), ladder: () => runs() }
     )
     await cli.run(argv)
     return options
@@ -113,7 +111,7 @@ describe('signer key storage CLI options', () => {
     const exitCode = await runQuoterBotEntrypoint(
       createApplication({ MAKER_PRIVATE_KEY: secret, KEYSTORE_PASSWORD: secret }),
       ['--help'],
-      { writeOut: value => lines.push(value), writeError: value => lines.push(value) }
+      { output: { writeOut: value => lines.push(value), writeError: value => lines.push(value) } }
     )
     const output = lines.join('\n')
 

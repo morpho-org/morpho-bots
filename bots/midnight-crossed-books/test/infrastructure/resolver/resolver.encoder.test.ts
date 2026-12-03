@@ -5,9 +5,9 @@ import { describe, expect, test } from 'vitest'
 import { ViemResolverEncoder } from '../../../src/infrastructure/resolver/resolver.encoder'
 import { makeOffer } from '../../fixtures/offers'
 
-const ASK_0 = makeOffer('ask', 5n, 2n)
-const ASK_1 = makeOffer('ask', 6n, 3n)
-const BID = makeOffer('bid', 7n, 5n)
+const ASK_0 = makeOffer('ask', 5n, { units: 2n })
+const ASK_1 = makeOffer('ask', 6n, { units: 3n })
+const BID = makeOffer('bid', 7n, { units: 5n })
 const BID_COPY = structuredClone(BID)
 const MATCHES = [
   { ask: ASK_0, bid: BID, units: 2n },

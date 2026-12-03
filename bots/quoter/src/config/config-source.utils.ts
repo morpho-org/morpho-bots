@@ -1,9 +1,12 @@
+import type { Address, Hex } from 'viem'
+
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { extname, isAbsolute, join, resolve } from 'node:path'
 import { isAlias, isMap, isScalar, isSeq, parseDocument, visit } from 'yaml'
 
 import type { Environment } from './config.utils'
+import type { MarketCollaterals } from './market-collections'
 
 import { ConfigFileError, ConfigValidationError } from '../errors'
 
@@ -25,7 +28,21 @@ export type ConfigurationLoadOptions = {
   readOnly?: boolean
   /** Reads a keystore password without echoing it when interactive storage is selected. */
   readPassword?: () => Promise<string>
+  /** Reads the collateral of every ladder market a `collateralSpreadBps` prices. */
+  readMarketCollaterals?: MarketCollateralReader
 }
+
+/**
+ * Reads each market's collateral tokens from the configured chain.
+ * @remarks Collateral is fixed by a market's id, so one read at load is exact for the process.
+ */
+export type MarketCollateralReader = (request: {
+  chainId: number
+  rpcUrl: string
+  midnight: Address
+  requestTimeoutMs: number
+  marketIds: readonly Hex[]
+}) => Promise<MarketCollaterals>
 
 type ConfigurationFileMetadata = {
   size: number
@@ -34,6 +51,7 @@ type ConfigurationFileMetadata = {
 
 type ConfigurationFileHandle = {
   stat: () => Promise<ConfigurationFileMetadata>
+  // oxlint-disable-next-line max-params -- Mirrors the positional overload of Node FileHandle.read.
   read: (
     buffer: Uint8Array,
     offset: number,
@@ -154,28 +172,6 @@ const yamlKeys = {
     'minimumRateBps',
     'maximumRateBps',
     'autoRefill'
-  ],
-  ladder: [
-    'marketId',
-    'targetRate',
-    'quotePremiumBps',
-    'maturityPremium',
-    'spreadBps',
-    'stepBps',
-    'rungCount',
-    'sizeSkewBps',
-    'lowerRateBudgetAssets',
-    'higherRateBudgetAssets',
-    'targetMarketExposureAssets',
-    'maximumTotalExposureAssets',
-    'minimumOfferAssets',
-    'groupMode',
-    'loopIntervalSeconds',
-    'bookCrossedCooldownSeconds',
-    'movementToleranceBps',
-    'minimumRateBps',
-    'maximumRateBps',
-    'inventorySkew'
   ]
 } as const
 
@@ -401,19 +397,12 @@ const yamlSource = (input: unknown, readOnly: boolean): ConfigurationSource => {
     })
   }
 
-  let ladder: unknown = []
-  if (root.ladder !== undefined) {
-    if (!Array.isArray(root.ladder)) {
-      throw new ConfigValidationError('ladder', 'wrong-type', 'ladder must be a list')
-    }
-    ladder = root.ladder.map(item => {
-      const mapped = record(item, 'ladder item')
-      rejectUnknownKeys(mapped, yamlKeys.ladder)
-      return mapped
-    })
+  return {
+    values,
+    bootstrap,
+    ladder: root.ladder ?? [],
+    ...(acceptedLossFactor ? { acceptedLossFactor } : {})
   }
-
-  return { values, bootstrap, ladder, ...(acceptedLossFactor ? { acceptedLossFactor } : {}) }
 }
 
 const parseYaml = (text: string) => {
@@ -434,32 +423,41 @@ const parseYaml = (text: string) => {
   }
 }
 
+const coercePlainBoolean = (node: unknown, field: string) => {
+  if (node === undefined) return
+  if (
+    !isScalar(node) ||
+    node.type !== 'PLAIN' ||
+    (node.source !== 'true' && node.source !== 'false')
+  ) {
+    throw new ConfigValidationError(field, 'wrong-type', `${field} must be a boolean`)
+  }
+  node.value = node.source === 'true'
+}
+
 const yamlDocumentValue = (
   document: ReturnType<typeof parseDocument>,
-  validateBootstrapBooleans: boolean
+  coerceBooleans: { bootstrap: boolean; ladder: boolean }
 ) => {
-  if (validateBootstrapBooleans && isMap(document.contents)) {
-    const bootstrap = document.contents.get('bootstrap', true)
-    if (isSeq(bootstrap)) {
-      for (const [index, item] of bootstrap.items.entries()) {
-        // oxlint-disable-next-line max-depth
-        if (!isMap(item)) continue
-        const autoRefill = item.get('autoRefill', true)
-        // oxlint-disable-next-line max-depth
-        if (autoRefill === undefined) continue
-        // oxlint-disable-next-line max-depth
-        if (
-          !isScalar(autoRefill) ||
-          autoRefill.type !== 'PLAIN' ||
-          (autoRefill.source !== 'true' && autoRefill.source !== 'false')
-        ) {
-          throw new ConfigValidationError(
-            `bootstrap[${index}].autoRefill`,
-            'wrong-type',
-            `bootstrap[${index}].autoRefill must be a boolean`
-          )
-        }
-        autoRefill.value = autoRefill.source === 'true'
+  const root = isMap(document.contents) ? document.contents : undefined
+  const bootstrap = coerceBooleans.bootstrap ? root?.get('bootstrap', true) : undefined
+  if (isSeq(bootstrap)) {
+    for (const [index, item] of bootstrap.items.entries()) {
+      if (isMap(item)) {
+        coercePlainBoolean(item.get('autoRefill', true), `bootstrap[${index}].autoRefill`)
+      }
+    }
+  }
+  const ladder = coerceBooleans.ladder ? root?.get('ladder', true) : undefined
+  if (isMap(ladder)) {
+    coercePlainBoolean(ladder.get('sharedLendBudget', true), 'ladder.sharedLendBudget')
+    const markets = ladder.get('markets', true)
+    for (const [index, item] of (isSeq(markets) ? markets.items : []).entries()) {
+      if (isMap(item)) {
+        coercePlainBoolean(
+          item.get('sharedLendBudget', true),
+          `ladder.markets[${index}].sharedLendBudget`
+        )
       }
     }
   }
@@ -625,7 +623,9 @@ const parseJsonValue = (
       'malformed-json',
       name === 'ACCEPTED_LOSS_FACTOR'
         ? `${name} must be a JSON object with unique keys`
-        : `${name} must be a JSON array with unique object keys`
+        : name === 'LADDER_MARKETS'
+          ? `${name} must be a JSON array or object with unique object keys`
+          : `${name} must be a JSON array with unique object keys`
     )
   }
 }
@@ -733,7 +733,10 @@ export const loadConfigurationSources = async (
   }
 
   const raw = document
-    ? yamlDocumentValue(document, environment.BOOTSTRAP_MARKETS === undefined)
+    ? yamlDocumentValue(document, {
+        bootstrap: environment.BOOTSTRAP_MARKETS === undefined,
+        ladder: environment.LADDER_MARKETS === undefined
+      })
     : {}
   rejectRetiredKeys(environment, raw)
   removeOverriddenYamlValues(raw, environment)

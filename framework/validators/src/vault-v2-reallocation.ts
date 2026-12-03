@@ -212,8 +212,7 @@ const moved = (
 const applyLeg = (
   leg: ReturnType<typeof decodeLeg>,
   adapter: Address,
-  witness: IndexedWitness,
-  { allocations, positions }: Replay
+  { witness, replay: { allocations, positions } }: { witness: IndexedWitness; replay: Replay }
 ): string | undefined => {
   const params = marketOf(leg.data)
   const market = keccak256(encodeAbiParameters([marketParamsAbi], [params])).toLowerCase()
@@ -267,7 +266,7 @@ const readLegs = (
     if (leg.functionName === 'deallocate' && allocating)
       return refuse('a deallocation follows an allocation')
     allocating ||= leg.functionName === 'allocate'
-    const refusal = applyLeg(leg, adapter, witness, replay)
+    const refusal = applyLeg(leg, adapter, { witness, replay })
     if (refusal !== undefined) return refuse(refusal)
   }
   return NOTHING

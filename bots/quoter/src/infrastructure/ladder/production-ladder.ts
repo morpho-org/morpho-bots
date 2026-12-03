@@ -3,6 +3,8 @@ import type { Hex } from 'viem'
 
 import { midnightTreeWitness } from '@repo/validators'
 
+import type { SharedPreparation } from '../../application/engine/shared-ladder'
+import type { SharedPrepareRequest } from '../../application/engine/shared-ladder-preparation'
 import type { WorldOwnership } from '../../application/engine/world'
 import type { LadderBookReconciliation } from '../../application/ladder/ladder-verbose'
 import type { ConfigService } from '../../config/config.service'
@@ -11,8 +13,10 @@ import type { WorldReads } from '../engine/world-reads'
 import type { LadderGroupReference } from './ladder-group-ownership.utils'
 
 import { prepareLadder } from '../../application/engine/ladder-preparation'
+import { prepareSharedLadder } from '../../application/engine/shared-ladder-preparation'
 import { LadderAdapterError } from '../../errors'
-import { readPreparation } from '../engine/quoter-sources'
+import { cancellationFits } from '../../kernel'
+import { readPreparation, readSharedPreparation } from '../engine/quoter-sources'
 
 /** What one ladder replacement publishes, prepared against the complete book before any cancel. */
 export type LadderPreparation = {
@@ -45,6 +49,14 @@ export type LadderAdapters = {
     /** What the maker holds as the preparation starts. */
     ownership: WorldOwnership
   }) => Promise<LadderPreparation>
+  /**
+   * Prepares the tree that replaces a shared desk's changed components, from one read of every
+   * member at one head, and API-validates it, as if their groups were already cancelled.
+   * @throws When the reading, a book, or validation cannot prove a safe publication.
+   */
+  prepareSharedReplacement: (
+    parameters: SharedPrepareRequest & { ownership: WorldOwnership }
+  ) => Promise<SharedPreparation>
   /** Checks a Setter publication's tree against the API after its ratification lands. */
   validateRatified: (tree: Tree) => Promise<void>
 }
@@ -80,7 +92,8 @@ export const createProductionLadderAdapters = (
       config: selected,
       maker: config.identity.maker,
       ratifier: config.setup.ratifier,
-      v0OfferGroupIds: config.v0OfferGroupIds
+      v0OfferGroupIds: config.v0OfferGroupIds,
+      cancellationFits: groups => cancellationFits(config, groups)
     })
     if (!publication) return prepared
     const { tree, ...published } = publication
@@ -104,5 +117,34 @@ export const createProductionLadderAdapters = (
     }
   }
 
-  return { prepareReplacement, validateRatified }
+  const prepareSharedReplacement: LadderAdapters['prepareSharedReplacement'] = async request => {
+    const configs = Object.fromEntries(
+      request.marketIds.map(marketId => {
+        const selected = configByMarket.get(marketId)
+        if (!selected) throw new LadderAdapterError('market-configuration-missing')
+        return [marketId, selected]
+      })
+    )
+    const reading = await readSharedPreparation({
+      reads: context.reads,
+      ownership: request.ownership,
+      marketIds: request.marketIds,
+      atLeastBlock: BigInt(request.block)
+    })
+    const { publication, ...prepared } = prepareSharedLadder({
+      reading,
+      request,
+      configs,
+      maker: config.identity.maker,
+      ratifier: config.setup.ratifier,
+      v0OfferGroupIds: config.v0OfferGroupIds,
+      cancellationFits: groups => cancellationFits(config, groups)
+    })
+    if (!publication) return prepared
+    const { tree, components } = publication
+    await tree.mempoolValidate({ chainId: config.chainId, apiUrl })
+    return { ...prepared, publication: { components, witness: midnightTreeWitness(tree) } }
+  }
+
+  return { prepareReplacement, prepareSharedReplacement, validateRatified }
 }

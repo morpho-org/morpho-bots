@@ -124,7 +124,7 @@ export const createQuoterReporter = (parameters: {
         return
       }
       for (const value of report.counted)
-        counted.set(marketKey(value.workflow, value.marketId), value)
+        counted.set(value.deskId ?? marketKey(value.workflow, value.marketId), value)
       emit(eventsOf(report.decided))
     },
     /** Records setup readiness and writes the setup monitoring records. */

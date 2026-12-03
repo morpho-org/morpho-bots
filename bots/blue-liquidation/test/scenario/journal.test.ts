@@ -1,4 +1,5 @@
 import { decode, encode } from '@repo/engine'
+import { until } from '@repo/engine/testing'
 import { createJournalFileSink } from '@repo/kit'
 import { execFile, execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -8,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { borrowerAt, positionKey, startBot, testSettings, until } from './bot'
+import { borrowerAt, positionKey, startBot, testSettings } from './bot'
 
 const REPOSITORY = fileURLToPath(new URL('../../../..', import.meta.url))
 const BIN = join(REPOSITORY, 'tools/journal/src/bin.mjs')

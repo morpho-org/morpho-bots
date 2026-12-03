@@ -85,6 +85,29 @@ describe('install hardening', () => {
     expect(installs.filter(({ line }) => !line.includes('--frozen-lockfile'))).toEqual([])
   })
 
+  it('checks fresh Docker installs before building and skips their cached layers on release', () => {
+    for (const file of dockerfiles) {
+      const dockerfile = read(file).replace(/\\\r?\n[ \t]*/g, ' ')
+      const install = /^RUN\b.*\bbun install\b.*$/m.exec(dockerfile)?.[0]
+      expect(dockerfile, file).toContain(' .github/actions/setup/check-install.mjs ')
+      expect(install, file).toMatch(
+        /\b(\w+)="\$\(mktemp -d\)"\s+&&\s+BUN_INSTALL_CACHE_DIR="\$\1"\s+bun install\b/
+      )
+      expect(install, file).toMatch(
+        /\bbun install\b[^&|;]* --ignore-scripts\b[^&|;]*&&\s+node\s+\.github\/actions\/setup\/check-install\.mjs\s*(?:&&|$)/
+      )
+      expect(install, file).not.toMatch(/[|;]/)
+    }
+    expect(read('.dockerignore')).toMatch(/^\*\*\/node_modules$/m)
+    if (tracked.includes('.github/workflows/publish-liquidation-ecr.yml')) {
+      expect(read('.github/workflows/publish-liquidation-ecr.yml')).toContain(
+        '--no-cache-filter build'
+      )
+    }
+    const dockerhub = tracked.find(file => file.endsWith('/publish-quoter-bot-dockerhub.yml'))
+    if (dockerhub) expect(read(dockerhub)).toContain('no-cache-filters: build')
+  })
+
   it('leaves no pnpm or npm configuration', () => {
     expect(
       tracked.filter(file =>

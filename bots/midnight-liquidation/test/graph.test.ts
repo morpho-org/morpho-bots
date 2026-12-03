@@ -2,13 +2,15 @@ import type { KeyedWrite } from '@repo/engine'
 
 import { defineBot } from '@repo/controller'
 import { createRunner, keyedLevel } from '@repo/engine'
+import { until } from '@repo/engine/testing'
+import { rpcReverted, SECRET } from '@repo/kit/testing'
 import { describe, expect, it } from 'vitest'
 
 import type { Markets } from '../src/graph'
 import type { PositionReading } from '../src/liquidation'
 
 import { declareListedFacts } from '../src/graph'
-import { FAR_MATURITY, marketIdAt, outAt, positionKey, unhealthy } from './scenario/bot'
+import { FAR_MATURITY, marketIdAt, outAt, positionKey, startBot, unhealthy } from './scenario/bot'
 
 const MAX_AGE_MS = 1_000
 const READ_EXPIRY = 50_000
@@ -25,7 +27,11 @@ const facts = () => {
         positions: keyedLevel(g, 'positions', writes)
       }
     })
-    return { writes, markets, listed: declareListedFacts(b, positions, markets, MAX_AGE_MS) }
+    return {
+      writes,
+      markets,
+      listed: declareListedFacts(b, positions, { markets, maxAgeMs: MAX_AGE_MS })
+    }
   })({})
   const runner = createRunner(graph, { now: () => 0 })
   const list = (ids: readonly string[], updatedAt: number, others: Markets['sources'] = []) =>
@@ -72,5 +78,34 @@ describe('a position fact over the whitelist', () => {
       basis: { block: 7, blockHash: '0x7' },
       expiry: READ_EXPIRY
     })
+  })
+})
+
+describe('a source failing in the running graph', () => {
+  it('logs a fixed code and no error text when the world read or a refresh throws', async () => {
+    const bot = await startBot({ inMemory: true })
+    try {
+      await until(() => bot.state().lifecycle.kind === 'running', 'the kernel running')
+      Object.assign(bot.world, {
+        logFailsOn: 'lens.read',
+        logError: rpcReverted(),
+        marketsThrow: true,
+        marketsError: rpcReverted()
+      })
+      bot.chain.mine(false)
+      await until(
+        () => bot.events('tick.error').length > 0 && bot.events('markets.refresh_error').length > 0,
+        'the failed world read and refresh'
+      )
+      const logged = JSON.stringify(bot.lines, (_, value) =>
+        typeof value === 'bigint' ? value.toString() : value
+      )
+      expect(logged).not.toContain(SECRET)
+      expect(logged).not.toContain('rpc.example')
+      expect(bot.events('tick.error')[0]?.fields.code).toBe('rpc_failed')
+    } finally {
+      Object.assign(bot.world, { logFailsOn: undefined, marketsThrow: false })
+      await bot.shutdown()
+    }
   })
 })

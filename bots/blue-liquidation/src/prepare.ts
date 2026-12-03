@@ -11,14 +11,18 @@ import type { RouteQuote } from './sources'
 import type { TickStats } from './stats'
 
 import { sizePosition } from './liquidation'
-import { revertReason } from './revert.utils'
 
 /** A position as the world read it, beside the route its quote fact holds. */
 export type QuotedPosition = Readonly<{ reading: PositionReading; quote: RouteQuote }>
 
 export type PrepareDeps = Readonly<{
   executor: Address
-  encode: (market: MarketParams, borrower: Address, seizedAssets: bigint, swap: SwapPlan) => Hex
+  encode: (parameters: {
+    market: MarketParams
+    borrower: Address
+    seizedAssets: bigint
+    swap: SwapPlan
+  }) => Hex
   simulate: (data: Hex) => Promise<SimulateResult>
   stats: TickStats
   logger: Logger
@@ -45,11 +49,16 @@ export const preparePosition = async (
   if (!plan) return skip('no_plan', false)
   if (quote.seizedAssets > plan.seizedAssets) return skip('quote_oversized', false)
   deps.logger.info('plan.built', { ...fields, seizedAssets: quote.seizedAssets })
-  const data = deps.encode(out.params, borrower, quote.seizedAssets, quote.swap)
+  const data = deps.encode({
+    market: out.params,
+    borrower,
+    seizedAssets: quote.seizedAssets,
+    swap: quote.swap
+  })
   const result = await deps.simulate(data)
   if (result.status !== 'ok') {
     deps.stats.add({ reverted: 1 })
-    deps.logger.warn('simulate.revert', { ...fields, reason: result.reason })
+    deps.logger.warn('simulate.revert', fields)
     return skip('reverted', true)
   }
   deps.stats.add({ ok: 1 })
@@ -66,6 +75,6 @@ export const createPositionPreparer =
   async (request: PrepareRequest<QuotedPosition>): Promise<PrepareOutcome> => {
     const answer = await tryCatch(preparePosition(request, deps))
     if (!answer.error) return answer.data
-    deps.logger.warn('prepare.error', { id: request.key, reason: revertReason(answer.error) })
+    deps.logger.warn('prepare.error', { id: request.key, reason: 'prepare_threw' })
     return { ok: false, reason: 'error', backoff: true }
   }

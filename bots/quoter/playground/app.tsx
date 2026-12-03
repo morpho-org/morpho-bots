@@ -586,8 +586,7 @@ const Playground = () => {
             ladderGraphics = generateLadderGraphicModels(
               bootstrapValidation.valid ? state : state.ladder,
               format,
-              referenceRateBps,
-              creditHeldAssets
+              { referenceRateBps, creditAssets: creditHeldAssets }
             )
           } catch (error) {
             ladderErrors = [playgroundErrorMessage(error)]

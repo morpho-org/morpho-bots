@@ -22,6 +22,7 @@
     "@aws-sdk/client-kms": "catalog:",
     "@ethereumjs/wallet": "^10.0.0",
     "@loglayer/transport-betterstack": "catalog:",
+    "@loglayer/transport-http": "catalog:",
     "@morpho-org/viem-dlc": "catalog:",
     "@noble/curves": "catalog:",
     "@repo/controller": "workspace:*",

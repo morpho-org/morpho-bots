@@ -1,3 +1,5 @@
+import type { Hex } from 'viem'
+
 import type { LendHalt } from '../../domain/loss-factor'
 import type { MarketReport } from '../engine/market-report'
 import type { LadderConsumptionBaselines } from './ladder-monitoring.utils'
@@ -37,7 +39,19 @@ export const cycleCompleted = (report: MarketReport): MonitoringEvent => ({
   ...(report.reason === undefined ? {} : { reason: report.reason }),
   ...(report.errorName === undefined ? {} : { errorName: report.errorName }),
   ...(report.adapterOperation === undefined ? {} : { adapterOperation: report.adapterOperation }),
-  ...(report.condition === undefined ? {} : { condition: report.condition })
+  ...(report.condition === undefined ? {} : { condition: report.condition }),
+  ...(report.deskId === undefined
+    ? {}
+    : { deskId: report.deskId, ...(report.marketIds && { marketIds: report.marketIds }) }),
+  ...(report.failedMarketId === undefined ? {} : { failedMarketId: report.failedMarketId }),
+  ...(report.bindingMarketId === undefined
+    ? {}
+    : {
+        bindingMarketId: report.bindingMarketId,
+        ...(report.bindingCapacityAssets !== undefined && {
+          bindingCapacityAssets: report.bindingCapacityAssets
+        })
+      })
 })
 
 const publicationWithheld = (report: MarketReport): readonly MonitoringEvent[] => {
@@ -64,9 +78,31 @@ const publicationWithheld = (report: MarketReport): readonly MonitoringEvent[] =
       ]
 }
 
+/**
+ * Names each fill's desk. A shared buy group's consumption is one count across its members, so its
+ * fill ships once, under the first member that reported it.
+ */
+const ownedFills = (reports: readonly MarketReport[], events: readonly MonitoringEvent[]) => {
+  const desks = new Map(
+    reports.flatMap(report =>
+      Object.values(report.memberFacts ?? {}).flatMap(facts =>
+        (facts.groupConsumption ?? []).map(group => [group.groupId, report.deskId] as const)
+      )
+    )
+  )
+  return events.map(event => {
+    const deskId = event.event === 'offer.consumed' ? desks.get(event.groupId) : undefined
+    return deskId === undefined ? event : { ...event, deskId }
+  })
+}
+
+/** A shared desk's records name it; an ordinary market's are unchanged. */
+const owned = (report: MarketReport, events: readonly MonitoringEvent[]) =>
+  report.deskId === undefined ? events : events.map(event => ({ ...event, deskId: report.deskId }))
+
 const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
   const { workflow, marketId } = report
-  return [
+  return owned(report, [
     ...(report.status === 'halted'
       ? [
           {
@@ -76,6 +112,9 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
             stage: report.stage ?? 'unknown',
             reason: report.reason ?? report.errorName ?? 'unknown',
             strategyInvalidated: report.strategyInvalidated === true,
+            ...(report.failedMarketId === undefined
+              ? {}
+              : { failedMarketId: report.failedMarketId }),
             ...(report.adapterOperation === undefined
               ? {}
               : { adapterOperation: report.adapterOperation })
@@ -99,6 +138,17 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
       : report.workflow === 'ladder'
         ? ladderFactEvents(marketId, report.facts)
         : bootstrapFactEvents(marketId, report.facts)),
+    ...Object.entries(report.memberFacts ?? {}).flatMap(([member, facts]) =>
+      ladderFactEvents(member as Hex, facts)
+    ),
+    ...Object.entries(report.memberWithdrawnSides ?? {}).flatMap(([member, sides]) =>
+      sides.map((side): MonitoringEvent => ({
+        event: 'guardrail.side-withdrawn',
+        workflow,
+        marketId: member as Hex,
+        side
+      }))
+    ),
     ...(report.transactions ?? []).flatMap((transaction): MonitoringEvent[] => [
       {
         event: 'transaction.settled',
@@ -119,7 +169,7 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
           ]
         : [])
     ])
-  ]
+  ])
 }
 
 const lendHaltOf = (report: MarketReport): LendHalt | undefined =>
@@ -144,8 +194,24 @@ export const createMarketProjection = () => {
   const halts = new Map<string, { values: string; polls: number }>()
 
   const lendHalted = (report: MarketReport): readonly MonitoringEvent[] => {
+    if (report.memberFacts !== undefined)
+      return owned(
+        report,
+        Object.keys(report.memberFacts).flatMap(member =>
+          marketHalted(
+            { workflow: report.workflow, marketId: member as Hex },
+            report.memberHalts?.[member as Hex]
+          )
+        )
+      )
+    return marketHalted(report, lendHaltOf(report))
+  }
+
+  const marketHalted = (
+    report: Pick<MarketReport, 'workflow' | 'marketId'>,
+    halt: LendHalt | undefined
+  ): readonly MonitoringEvent[] => {
     const key = `${report.workflow}:${report.marketId}`
-    const halt = lendHaltOf(report)
     if (!halt) {
       halts.delete(key)
       return []
@@ -176,11 +242,21 @@ export const createMarketProjection = () => {
       ...classifiedEvents(report),
       ...lendHalted(report)
     ]),
-    ...ladderConsumptionEvents(
-      reports.flatMap(report =>
-        report.workflow === 'ladder' ? (report.facts?.groupConsumption ?? []) : []
-      ),
-      baselines
+    ...ownedFills(
+      reports,
+      ladderConsumptionEvents(
+        reports.flatMap(report =>
+          report.workflow === 'ladder'
+            ? [
+                ...(report.facts?.groupConsumption ?? []),
+                ...Object.values(report.memberFacts ?? {}).flatMap(
+                  facts => facts.groupConsumption ?? []
+                )
+              ]
+            : []
+        ),
+        baselines
+      )
     )
   ]
 }

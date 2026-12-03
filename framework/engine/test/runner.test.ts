@@ -969,8 +969,10 @@ describe('the journal', () => {
     const reentering = (
       call: Call,
       policy: keyof typeof policies,
-      recovering = false,
-      after: () => void = () => undefined
+      {
+        recovering = false,
+        after = () => undefined
+      }: { recovering?: boolean; after?: () => void } = {}
     ) => {
       const g = createGraph('reentry')
       const holds = g.occurrences<number>('holds')
@@ -1023,8 +1025,11 @@ describe('the journal', () => {
     )
 
     it('keeps the refusal as the failure when the policy throws after catching it', async () => {
-      const { runner, requests } = reentering(calls.note!, 'identify', false, () => {
-        throw new Error('policy failed')
+      const { runner, requests } = reentering(calls.note!, 'identify', {
+        recovering: false,
+        after: () => {
+          throw new Error('policy failed')
+        }
       })
       runner.push(requests, 7)
       await expect(runner.stopped).rejects.toStrictEqual(new PolicyReentryError('send'))
@@ -1041,7 +1046,7 @@ describe('the journal', () => {
     it.each(policyNames)(
       'never starts the effect outside a recovery scope it degraded: %s',
       async policy => {
-        const { runner, requests, sent } = reentering(calls.note!, policy, true)
+        const { runner, requests, sent } = reentering(calls.note!, policy, { recovering: true })
         runner.push(requests, 7)
         const error = await runner.stopped.catch((value: unknown) => value)
         expect(error).toBeInstanceOf(GraphFailedError)
@@ -2562,11 +2567,13 @@ describe('a step observer', () => {
 
   it.each(
     Object.entries(scenarios).flatMap(([name, scenario]) =>
-      Object.entries(observers).map(([observer, make]) => [name, observer, scenario, make] as const)
+      Object.entries(observers).map(
+        ([observer, make]) => [name, observer, { scenario, make }] as const
+      )
     )
   )(
     'leaves every journal entry and the outcome as they are without one, for %s, with %s',
-    async (_, __, scenario, make) => {
+    async (_, __, { scenario, make }) => {
       const without = await runScenario(scenario)
       const observed = await runScenario(scenario, make())
       expect(observed.journal).toStrictEqual(without.journal)
@@ -2899,13 +2906,11 @@ describe('a cost meter', () => {
       { bytes: 30, encodeMs: 1, syncMs: 2 }
     ])
     expect(of('step')).toHaveLength(1)
-    expect(
-      of('write').map(({ args: [node, bytes, , value] }) => [node, bytes, value])
-    ).toStrictEqual([
-      ['amounts', 2, 12],
-      ['total', 2, 12],
-      ['orders', 2, 12],
-      ['doubled', 2, 24]
+    expect(of('write').map(({ args: [cost] }) => cost)).toMatchObject([
+      { node: 'amounts', bytes: 2, value: 12 },
+      { node: 'total', bytes: 2, value: 12 },
+      { node: 'orders', bytes: 2, value: 12 },
+      { node: 'doubled', bytes: 2, value: 24 }
     ])
     expect(of('operator').map(({ args: [id, , inputs] }) => [id, inputs])).toStrictEqual([
       ['total', 1],
@@ -2914,7 +2919,10 @@ describe('a cost meter', () => {
     expect(of('roundTrip').map(({ args: [node, bytes] }) => [node, bytes])).toStrictEqual([
       ['amounts', 2]
     ])
-    expect(of('journal').map(({ args: [stage] }) => stage)).toStrictEqual(['queued', 'appended'])
+    expect(of('journal').map(({ args: [cost] }) => cost)).toMatchObject([
+      { stage: 'queued' },
+      { stage: 'appended' }
+    ])
   })
 
   it('drops a meter that throws, and the run goes on as it would without one', async () => {

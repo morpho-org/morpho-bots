@@ -84,8 +84,7 @@ export const midnightOffersValidator = (config: MidnightValidatorConfig): Valida
   const groupsOf = (
     tree: ModelTree,
     account: string,
-    ratifier: string,
-    exposure: CommitmentSpec['exposure']
+    { ratifier, exposure }: { ratifier: string; exposure: CommitmentSpec['exposure'] }
   ): CommitmentSpec[] | string => {
     if (tree.offers.length === 0) return 'empty tree'
     const byGroup = new Map<string, ModelOffer[]>()
@@ -110,9 +109,11 @@ export const midnightOffersValidator = (config: MidnightValidatorConfig): Valida
         cap: maxOf(offers.map(o => o.maxAssets)),
         expiry: maxOf(offers.map(o => o.expiry)),
         neutralizer: encodeCall(config.midnight, 'setConsumed', {
-          group,
-          amount: MAX_UINT128,
-          onBehalf: account
+          args: {
+            group,
+            amount: MAX_UINT128,
+            onBehalf: account
+          }
         })
       }
     })
@@ -129,13 +130,15 @@ export const midnightOffersValidator = (config: MidnightValidatorConfig): Valida
   const creating = (
     witness: unknown,
     root: unknown,
-    account: string,
-    ratifier: string,
-    exposure: CommitmentSpec['exposure']
+    {
+      account,
+      ratifier,
+      exposure
+    }: { account: string; ratifier: string; exposure: CommitmentSpec['exposure'] }
   ): ValidatorReading => {
     const tree = boundTree(witness, root)
     if (typeof tree === 'string') return refuse(tree)
-    const creates = groupsOf(tree, account, ratifier, exposure)
+    const creates = groupsOf(tree, account, { ratifier, exposure })
     return typeof creates === 'string' ? refuse(creates) : { ...NOTHING, creates }
   }
 
@@ -150,7 +153,10 @@ export const midnightOffersValidator = (config: MidnightValidatorConfig): Valida
     const signature = message.signature
     if (signature === undefined) return NOTHING
     if (typeof signature !== 'string') return refuse('malformed signature')
-    const groups = groupsOf(tree, account, config.ecrecoverRatifier, 'broadcast')
+    const groups = groupsOf(tree, account, {
+      ratifier: config.ecrecoverRatifier,
+      exposure: 'broadcast'
+    })
     if (typeof groups === 'string') return refuse(groups)
     return { ...NOTHING, exposes: groups.map(g => g.id), carries: [signature] }
   }
@@ -164,7 +170,11 @@ export const midnightOffersValidator = (config: MidnightValidatorConfig): Valida
     if (payload.to === config.setterRatifier && fn === 'setIsRootRatified') {
       if (args.maker !== account) return refuse('ratifies for another maker')
       if (args.newIsRootRatified !== true) return refuse('unratify is not modeled')
-      return creating(witness, args.root, account, config.setterRatifier, 'inclusion')
+      return creating(witness, args.root, {
+        account,
+        ratifier: config.setterRatifier,
+        exposure: 'inclusion'
+      })
     }
     if (payload.to === config.midnight && fn === 'setConsumed') {
       if (args.onBehalf !== account) return refuse('consumes on behalf of another maker')
@@ -189,7 +199,11 @@ export const midnightOffersValidator = (config: MidnightValidatorConfig): Valida
     if (domainKeys !== 'chainId,verifyingContract') return refuse('unexpected typed data domain')
     if (JSON.stringify(payload.types) !== JSON.stringify(OFFER_TREE_TYPES))
       return refuse('unexpected typed data types')
-    return creating(witness, payload.message.root, account, config.ecrecoverRatifier, 'broadcast')
+    return creating(witness, payload.message.root, {
+      account,
+      ratifier: config.ecrecoverRatifier,
+      exposure: 'broadcast'
+    })
   }
 
   return {

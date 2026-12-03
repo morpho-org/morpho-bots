@@ -3,12 +3,41 @@ import { describe, expect, it } from 'vitest'
 import type { DurableLedger } from '../src'
 
 import { decodeLedger } from '../src'
-import { FEE, liquidationPlan } from './fixtures'
+import { bidOf, FEE, liquidationPlan } from './fixtures'
 import { Harness } from './harness'
 
 const signCommands = (h: Harness) => h.commands('sign').flatMap(c => ('nonce' in c ? [c] : []))
 
 describe('signed bids', () => {
+  it('keeps the signed bytes separate from the bid fields', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    const [command] = signCommands(h)
+    if (!command) throw new TypeError('expected a transaction to sign')
+    const bid = { ...bidOf(command), raw: 'additional bid metadata' }
+    h.send({ type: 'Signed', request: command.request, hash: '0xexec', raw: 'raw(0xexec)', bid })
+    h.flush()
+    expect(h.candidate('0xexec').raw).toBe('raw(0xexec)')
+    expect(h.commands('broadcast').at(-1)?.raw).toBe('raw(0xexec)')
+  })
+
+  it("dispatches the plan's pending bytes rather than the candidate record's copy", () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    h.sign()
+    const pending = h.state.plans.liq?.pending
+    if (!pending) throw new TypeError('expected pending bytes')
+    const recorded = Object.values(h.state.nonces)
+      .flatMap(record => record.candidates)
+      .find(candidate => candidate.hash === pending.hash)
+    if (!recorded) throw new TypeError('expected the candidate record')
+    recorded.raw = 'recorded copy'
+    h.flush()
+    expect(h.commands('broadcast').at(-1)).toMatchObject(pending)
+  })
+
   it('records the bid a candidate was signed at, and its first broadcast as its send head', () => {
     const h = new Harness().start()
     h.send({ type: 'Submit', plan: liquidationPlan('liq') })

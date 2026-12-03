@@ -7,6 +7,7 @@ import {
   retryAfterMs,
   tryCatch
 } from '@repo/utils'
+import { z } from 'zod'
 
 import type { Venue } from './types'
 
@@ -37,6 +38,26 @@ const VENUE_AUTH: Record<HttpVenue, (key: string | undefined) => Record<string, 
   pendle: () => ({})
 }
 
+/**
+ * How each host says "no route" with a 4xx, read off the rejected request's body. Any other 4xx is a
+ * request the host refused (bad parameters, a schema change, a key) and fails as `api_error`.
+ */
+const VENUE_NO_ROUTE: Record<HttpVenue, (status: number, body: unknown) => boolean> = {
+  // Uniswap is onchain. 0x and LiquidSwap report no route in a 200 body, which their adapters read.
+  // Pendle is only asked about the markets it lists, so a 4xx from it is a refused request too.
+  'uniswap-v3': () => false,
+  '0x': () => false,
+  liquidswap: () => false,
+  pendle: () => false,
+  // https://api.business.1inch.com/swagger-docs/swap/swagger/ethereum-json: 400 with a `code`.
+  '1inch': (status, body) =>
+    status === 400 &&
+    z.object({ code: z.literal('INSUFFICIENT_LIQUIDITY') }).safeParse(body).success,
+  // https://docs.li.fi/api-reference/error-codes: 404 with NoQuoteError (1002).
+  lifi: (status, body) =>
+    status === 404 && z.object({ code: z.literal(1002) }).safeParse(body).success
+}
+
 /** The rate-limited JSON client shared across venues — see {@link createRateLimitedClient}. */
 export type RateLimitedClient = {
   getJson: <T>(args: {
@@ -63,7 +84,8 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
  * Rate-limited JSON client with a token bucket per venue. Retries 429/5xx/network up to `maxRetries`,
  * honoring a `Retry-After` no longer than `timeoutMs` and failing at once past it, so an exhausted
  * quota never parks a caller. A venue whose last answer was 429 then fails `rate_limited` without a
- * request until its `Retry-After` passes. Throws a {@link QuoteError} carrying a classified reason.
+ * request until its `Retry-After` passes. Any other 4xx is not retried, and fails `no_route` only where
+ * {@link VENUE_NO_ROUTE} recognizes it. Throws a {@link QuoteError} carrying a classified reason.
  */
 export function createRateLimitedClient(deps: {
   apiKeys: Partial<Record<HttpVenue, string>>
@@ -150,10 +172,9 @@ export function createRateLimitedClient(deps: {
 
         const { data, error: parseError } = await parseJsonResponse<T>(response)
         if (!response.ok) {
-          // A non-429 4xx is a request-level rejection (no route, bad params) — do not retry. 401/403
-          // is a key problem; everything else we treat as no-route for backoff purposes.
-          const reason =
-            response.status === 401 || response.status === 403 ? 'api_error' : 'no_route'
+          const reason = VENUE_NO_ROUTE[args.venue](response.status, data)
+            ? 'no_route'
+            : 'api_error'
           throw new QuoteError(reason, `${args.venue} HTTP ${response.status} (${url.pathname})`)
         }
         if (parseError) {

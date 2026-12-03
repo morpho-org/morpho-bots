@@ -296,7 +296,7 @@ describe('a nonce resolving settles its plan by the winner, whatever the re-bid 
     const [send] = h.pending('broadcast')
     h.head()
     h.mine(original.hash)
-    expect(createKernel(h.config).withholds(h.state, plan, h.now, send!.hash)).toBe(
+    expect(createKernel(h.config).withholds(h.state, plan, { now: h.now, hash: send!.hash })).toBe(
       'its nonce resolved'
     )
   })
@@ -361,7 +361,7 @@ describe('one deadline, in every phase', () => {
     h.simulate()
     h.sign()
     expect(h.state.plans.c?.phase).toBe('commit')
-    expect(createKernel(h.config).withholds(h.state, 'c', 10_000)).toBe('intent expired')
+    expect(createKernel(h.config).withholds(h.state, 'c', { now: 10_000 })).toBe('intent expired')
     h.tick(10_000)
     h.flush()
     h.broadcast()
@@ -381,7 +381,7 @@ describe('one deadline, in every phase', () => {
     h.tick(10_000)
     expect(h.state.plans.c?.status).toBe('compensating')
     expect(h.state.outstanding[send!.request]).toMatchObject({ kind: 'broadcast' })
-    expect(createKernel(h.config).withholds(h.state, 'c', h.now, send!.hash)).toBe(
+    expect(createKernel(h.config).withholds(h.state, 'c', { now: h.now, hash: send!.hash })).toBe(
       'plan compensating'
     )
     h.send({ type: 'Broadcasted', request: send!.request, hash: send!.hash, outcome: 'withheld' })

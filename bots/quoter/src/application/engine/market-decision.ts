@@ -6,6 +6,7 @@ import type { LadderCrossings, LadderPrepareAnswer } from './ladder-decision'
 import type { MarketReport } from './market-report'
 import type { MarketReading, ReferenceReading } from './readings'
 import type { Redemption } from './redemption'
+import type { SharedPrepareAnswer } from './shared-ladder'
 import type { WorldAccounting, WorldReading } from './world'
 
 import { BootstrapAdapterError, LadderAdapterError } from '../../errors'
@@ -18,7 +19,7 @@ import { redeeming } from './redemption'
 import { derive } from './world'
 
 /** The answer a market's preparation returns, for either strategy. */
-export type PrepareAnswer = LadderPrepareAnswer | BootstrapPrepareAnswer
+export type PrepareAnswer = LadderPrepareAnswer | BootstrapPrepareAnswer | SharedPrepareAnswer
 
 /** What a market's decision reads besides its world reading, from this run's own history. */
 type MarketContext = Readonly<{
@@ -35,15 +36,13 @@ type MarketContext = Readonly<{
  * One market's reading from one world poll, as both strategies derive it at the world's block.
  * @param world - One world poll's reading, which names the strategy.
  * @param config - The market's validated config for that strategy.
- * @param accounting - The maker, accounted markets, accepted loss factors, and V0 group ids.
- * @param completed - Whether an earlier poll saw a bootstrap market reach its initial target.
  * @returns The strategy's market reading; a failed exposure read is carried, not thrown.
+ * @remarks Bootstrap completion comes from an earlier poll that observed the initial target.
  */
 export const marketReading = (
   world: WorldReading,
   config: ValidLadderConfig | ValidBootstrapConfig,
-  accounting: WorldAccounting,
-  completed: boolean
+  { accounting, completed }: { accounting: WorldAccounting; completed: boolean }
 ): MarketReading => {
   const exposure = derive(() =>
     exposureSnapshot(
@@ -62,8 +61,15 @@ export const marketReading = (
       })
 }
 
-/** The seconds to maturity at the reading's block, which a configured maturity premium prices. */
-const withMaturity = (
+/**
+ * A reference with the seconds to maturity at the reading's block, which a configured maturity
+ * premium prices.
+ * @param reference - The market's reference.
+ * @param reading - The market's reading.
+ * @param config - The market's config.
+ * @returns The reference, with its maturity observation when the config prices one.
+ */
+export const withMaturity = (
   reference: Observed<ReferenceReading>,
   reading: MarketReading,
   config: ValidLadderConfig | ValidBootstrapConfig
@@ -123,15 +129,12 @@ export const prepareRequest = (
  * redemption the context carries ordered before the strategy's own act (see `redeeming`).
  * @param reading - The market's reading from this poll.
  * @param config - The market's validated config.
- * @param context - The reference, live view, crossings, completion, and redemption this run observed.
- * @param prepare - The preparation's answer for this market.
  * @returns The decision with its act, if any, and the market report detail.
  */
 export const decideMarket = (
   reading: MarketReading,
   config: ValidLadderConfig | ValidBootstrapConfig,
-  context: MarketContext,
-  prepare: Prepared<PrepareAnswer>
+  { context, prepare }: { context: MarketContext; prepare: Prepared<PrepareAnswer> }
 ): Decision & Readonly<{ detail: MarketReport }> => {
   const reference = withMaturity(context.reference, reading, config)
   const decision =

@@ -2,16 +2,8 @@ import { addressSchema } from '@repo/utils'
 import { isAddress } from 'viem'
 import { z } from 'zod'
 
-// Shape: { "<chainId>": { "<collateralToken>": <venue entry> } }, where the entry is a
-// discriminated union on `venue`:
-//   - { venue: 'uniswap-v3', router, fee, slippageBps }  (direct, no API key)
-//   - { venue: '0x',    baseUrl?, slippageBps }           (needs ZEROX_API_KEY)
-//   - { venue: '1inch', baseUrl?, slippageBps }           (needs ONEINCH_API_KEY)
-//   - { venue: 'lifi',  baseUrl?, slippageBps }           (LIFI_API_KEY optional — keyless works)
-//   - { venue: 'liquidswap', baseUrl?, slippageBps }      (keyless; HyperEVM only)
-// The live bots infer venues from env keys and no longer read a routing file; `SwapConfigEntry` is
-// still the shape the venue adapters dispatch on, and `parseSwapConfig` still validates the JSON the
-// operator tooling (midnight's seed script) consumes. API keys NEVER live here — they come from env.
+// Operator tooling reads a chain-to-collateral routing map; the live bots infer venues
+// from their environment. Keep API keys in environment variables, never in this map.
 
 // Optional: the live quote path derives the min-out allowance from break-even
 // (`QuoteRequest.minAcceptableAmountOut`), so no venue reads this. Retained so existing operator

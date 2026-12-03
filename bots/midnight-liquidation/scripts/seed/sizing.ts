@@ -1,7 +1,5 @@
-// Pure edge-sizing math for the position-seeding script. Inverts Midnight's `isHealthy` maxDebt
-// formula (contracts.txt:2663-2678) with bit-exact rounding so a created position is healthy by a
-// known `drawdownBps` margin: it becomes liquidatable once the WETH oracle price falls by that much.
-// Uses the bot's own `mulDivDown`/`mulDivUp` (UtilsLib mirrors) so the numbers match the chain.
+// Invert Midnight's `isHealthy` maxDebt formula (contracts.txt:2663-2678) with the same
+// rounding so the WETH oracle drawdown that triggers liquidation matches the requested margin.
 
 import { mulDivDown, mulDivUp } from '../../src/sizing/math'
 

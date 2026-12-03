@@ -43,7 +43,11 @@ const act = (condition = 'publish'): Act => ({
   condition
 })
 
-const ended = (key: string, notice: Outcome['notice'], payload: object, hashes: string[] = []) => ({
+const ended = (
+  key: string,
+  notice: Outcome['notice'],
+  { payload, hashes = [] }: { payload: object; hashes?: string[] }
+) => ({
   type: 'ended' as const,
   key,
   outcome: {
@@ -210,7 +214,7 @@ describe('the quoter reporter', () => {
     madeUncounted(bootstrapKey, 'bootstrap')
 
     h.submit(ladderKey)
-    h.end(ended(ladderKey, 'refused', {}))
+    h.end(ended(ladderKey, 'refused', { payload: {} }))
     h.decide(ladderKey, preparing('ladder', ladderId))
     h.poll()
     madeUncounted(ladderKey, 'ladder')
@@ -226,12 +230,10 @@ describe('the quoter reporter', () => {
 
     const before = h.events.length
     h.end(
-      ended(
-        ladderKey,
-        'settled',
-        { cancel: [], report: { status: 'applied', action: 'publish' } },
-        ['0x01']
-      )
+      ended(ladderKey, 'settled', {
+        payload: { cancel: [], report: { status: 'applied', action: 'publish' } },
+        hashes: ['0x01']
+      })
     )
     expect(completed(h.events.slice(before))).toContainEqual(
       expect.objectContaining({ workflow: 'ladder', status: 'applied', action: 'publish' })
@@ -251,7 +253,7 @@ describe('the quoter reporter', () => {
   test('reports a dry run as logged, with the condition it would have signed', () => {
     const h = harness({ dry: true })
     h.submit(ladderKey, 'moved after 2 settled')
-    h.end(ended(ladderKey, 'settled', { cancel: [], report: { status: 'applied' } }))
+    h.end(ended(ladderKey, 'settled', { payload: { cancel: [], report: { status: 'applied' } } }))
 
     expect(completed(h.events)).toContainEqual(
       expect.objectContaining({
@@ -280,7 +282,7 @@ describe('the quoter reporter', () => {
     const h = harness()
     h.poll()
     h.submit(ladderKey)
-    h.end(ended(ladderKey, 'refused', { cancel: ['a'] }, ['0x01']))
+    h.end(ended(ladderKey, 'refused', { payload: { cancel: ['a'] }, hashes: ['0x01'] }))
 
     expect(h.events.slice(-2)).toEqual([
       expect.objectContaining({ event: 'cycle.completed', status: 'failed', stage: 'act' }),
@@ -314,7 +316,7 @@ describe('the quoter reporter', () => {
     h.poll()
     h.submit(ladderKey)
     h.poll()
-    h.end(ended(ladderKey, 'refused', {}))
+    h.end(ended(ladderKey, 'refused', { payload: {} }))
     h.decide(ladderKey, consuming(130n))
 
     expect(h.poll().filter(event => event.event === 'offer.consumed')).toEqual([
@@ -327,7 +329,9 @@ describe('the quoter reporter', () => {
     h.poll()
     h.submit(ladderKey)
     h.end(
-      ended(ladderKey, 'settled', { cancel: [], report: { status: 'applied', action: 'publish' } })
+      ended(ladderKey, 'settled', {
+        payload: { cancel: [], report: { status: 'applied', action: 'publish' } }
+      })
     )
     h.decide(bootstrapKey, { ...rest('bootstrap', bootstrapId), action: 'target-reached' })
 
@@ -351,7 +355,9 @@ describe('the quoter reporter', () => {
     h.poll()
     h.submit(ladderKey)
     h.end(
-      ended(ladderKey, 'settled', { cancel: [], report: { status: 'applied', action: 'publish' } })
+      ended(ladderKey, 'settled', {
+        payload: { cancel: [], report: { status: 'applied', action: 'publish' } }
+      })
     )
     h.decide(ladderKey, failed)
 
@@ -413,7 +419,12 @@ describe('the quoter reporter', () => {
     })
     h.submit(ladderKey)
     expect(() =>
-      h.end(ended(ladderKey, 'settled', { cancel: [], report: { status: 'applied' } }, ['0x01']))
+      h.end(
+        ended(ladderKey, 'settled', {
+          payload: { cancel: [], report: { status: 'applied' } },
+          hashes: ['0x01']
+        })
+      )
     ).not.toThrow()
     expect(h.reporter.reports.writeFailures()).toBe(failures.length)
     expect(failures).toContainEqual({
@@ -479,7 +490,7 @@ describe('the failure budget', () => {
   test('keeps counting an act that did not settle until a later act applies', () => {
     const h = harness()
     h.submit(ladderKey)
-    h.end(ended(ladderKey, 'refused', {}))
+    h.end(ended(ladderKey, 'refused', { payload: {} }))
     for (let poll = 0; poll < MARKET_FAILURE_BUDGET_CYCLES - 1; poll += 1) h.poll()
     expect(h.exhausted()).toEqual([])
     h.poll()
@@ -538,7 +549,7 @@ describe('the failure budget', () => {
     h.submit(ladderKey)
     h.poll()
     expect(h.exhausted()).toEqual([])
-    h.end(ended(ladderKey, 'refused', {}))
+    h.end(ended(ladderKey, 'refused', { payload: {} }))
     h.reread()
     expect(h.exhausted()).toEqual(['ladder'])
   })
@@ -546,7 +557,7 @@ describe('the failure budget', () => {
   test('clears a bootstrap market on an observation that resolves it', () => {
     const h = harness()
     h.submit(bootstrapKey)
-    h.end(ended(bootstrapKey, 'failed', {}))
+    h.end(ended(bootstrapKey, 'failed', { payload: {} }))
     h.poll()
     h.decide(bootstrapKey, { ...rest('bootstrap', bootstrapId), action: 'target-reached' })
     for (let poll = 0; poll < MARKET_FAILURE_BUDGET_CYCLES; poll += 1) h.poll()
@@ -557,17 +568,19 @@ describe('the failure budget', () => {
 describe('a market that supersedes its own act', () => {
   const settledN = {
     ...ended(ladderKey, 'settled', {
-      cancel: [],
-      report: { status: 'applied', action: 'replace' }
+      payload: {
+        cancel: [],
+        report: { status: 'applied', action: 'replace' }
+      }
     }),
     outcome: {
-      ...ended(ladderKey, 'settled', {}).outcome,
+      ...ended(ladderKey, 'settled', { payload: {} }).outcome,
       intentId: `${ladderKey}#run.1`,
       payload: { cancel: [], report: { status: 'applied', action: 'replace' } } as never
     }
   }
   const supersededO = (notice: Outcome['notice']) => {
-    const event = ended(ladderKey, notice, {})
+    const event = ended(ladderKey, notice, { payload: {} })
     return { ...event, outcome: { ...event.outcome, supersededBy: `${ladderKey}#run.1` } }
   }
   const pollCounted = (h: ReturnType<typeof harness>) =>

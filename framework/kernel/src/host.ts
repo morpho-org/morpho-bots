@@ -11,6 +11,7 @@ import type {
 } from '@repo/engine'
 
 import {
+  required,
   emitTo,
   every,
   GraphDefinitionError,
@@ -177,9 +178,15 @@ const reserveFolds = (g: GraphBuilder) => ({
 const declareFolds = (
   g: GraphBuilder,
   nodes: HostNodes,
-  kernel: Parts['kernel'],
-  inputs: Pick<KernelHostOptions, 'requests' | 'facts'>,
-  reserved: ReturnType<typeof reserveFolds>
+  {
+    kernel,
+    inputs,
+    reserved
+  }: {
+    kernel: Parts['kernel']
+    inputs: Pick<KernelHostOptions, 'requests' | 'facts'>
+    reserved: ReturnType<typeof reserveFolds>
+  }
 ) => {
   const { start, requests, tick, chainEvents, results, observed, input, commands } = nodes
   const { activity, heads } = nodes
@@ -203,7 +210,10 @@ const declareFolds = (
         const next = observeRequest(observing, input.value)
         return { state: next.state, emit: [emitTo(observed, next.request)] }
       }
-      const node = facts[Number(input.from.slice(4))]!.id
+      const node = required(
+        facts[Number(input.from.slice(4))],
+        'facts[Number(input.from.slice(4))]'
+      ).id
       const record = input.value as unknown as NodeRecord<Keyed<unknown>>
       const next = observeNode(observing, node, record)
       return {
@@ -259,9 +269,7 @@ const declareFolds = (
 const declareEffects = (
   g: GraphBuilder,
   nodes: HostNodes,
-  state: State<KernelState>,
-  parts: Parts,
-  options: Hosting
+  { state, parts, options }: { state: State<KernelState>; parts: Parts; options: Hosting }
 ) => {
   const { start, tick, chainEvents, results, commands, activity } = nodes
   const { executor, adapter, fail } = parts
@@ -420,7 +428,7 @@ export const declareKernelHost = (g: GraphBuilder, options: Hosting) => {
     inner => {
       const declared = declareNodes(inner, options)
       const reserved = reserveFolds(inner)
-      declareEffects(inner, declared, reserved.state, parts, options)
+      declareEffects(inner, declared, { state: reserved.state, parts, options })
       return { scope: inner, nodes: declared, reserved }
     },
     { recovery: ({ nodes, reserved }) => haltOn(reserved.state, nodes.requests) }
@@ -434,7 +442,7 @@ export const declareKernelHost = (g: GraphBuilder, options: Hosting) => {
     attach: (inputs: Pick<KernelHostOptions, 'requests' | 'facts'>) => {
       if (attached) throw new GraphDefinitionError('the kernel is attached twice')
       attached = true
-      declareFolds(scope, nodes, parts.kernel, inputs, reserved)
+      declareFolds(scope, nodes, { kernel: parts.kernel, inputs, reserved })
     }
   }
 }

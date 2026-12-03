@@ -12,8 +12,7 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' satisfies Addr
 export function makeOffer(
   side: 'ask' | 'bid',
   tick: bigint,
-  units: bigint,
-  overrides: Partial<TakeableOffer> = {}
+  { units, overrides = {} }: { units: bigint; overrides?: Partial<TakeableOffer> }
 ): TakeableOffer {
   const buy = side === 'bid'
 

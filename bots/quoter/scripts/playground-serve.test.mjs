@@ -81,10 +81,11 @@ const readProcessState = async (pid, readProcessStat = readFile) => {
   }
 }
 
-const assertProcessNotLive = async pid => {
-  const state = await readProcessState(pid)
-  assert.ok(state === 'missing' || state === 'Z', `process ${pid} remains live in state ${state}`)
-}
+const assertProcessNotLive = pid =>
+  waitFor(async () => {
+    const state = await readProcessState(pid)
+    assert.ok(state === 'missing' || state === 'Z', `process ${pid} remains live in state ${state}`)
+  })
 
 const rawHttpRequest = (server, method, path = '/malformed%') =>
   new Promise((resolve, reject) => {

@@ -33,6 +33,7 @@ import { marketParams } from '../../application/engine/world.fixtures'
 
 const START = Date.UTC(2026, 10, 1)
 const READ_HOLDS_MS = 60_000
+const HELD_REPORT_MS = 20_000
 const marketA: Hex = `0x${'11'.repeat(32)}`
 const marketB: Hex = `0x${'22'.repeat(32)}`
 const A = `ladder:${marketA}`
@@ -43,6 +44,7 @@ const replace = (marketId: Hex): Act => ({
   identity: `publish:${marketId}`,
   payload: {
     cancel: [],
+    target: { ladder: [{ marketId }] },
     publication: { quote: { marketId }, groups: [] },
     report: { status: 'applied', action: 'publish' }
   },
@@ -68,13 +70,21 @@ const decided = (marketId: Hex, act: Act | undefined, generation: number): Decid
   completes: false
 })
 
+/** A decision awaiting its preparation: no act yet, and not settled on none. */
+const preparing = (marketId: Hex, generation: number): Decided => {
+  const waiting = decided(marketId, undefined, generation)
+  return { ...waiting, decision: { ...waiting.decision, steady: false } }
+}
+
 type SubmittedPlan = Extract<KernelRequest, { type: 'Submit' }>['plan']
 
 const kernelState = (
   plans: readonly Plan[],
   bookMark?: number,
-  now = START,
-  lifecycle: KernelState['lifecycle']['kind'] = 'running'
+  {
+    now = START,
+    lifecycle = 'running'
+  }: { now?: number; lifecycle?: KernelState['lifecycle']['kind'] } = {}
 ) =>
   ({
     lifecycle: { kind: lifecycle },
@@ -89,7 +99,9 @@ const harness = (keys: readonly string[] = [A, B]) => {
   const worldWrites = g.occurrences<KeyedWrite<Decided>>('world.writes')
   const world = keyedLevel(g, 'world', worldWrites)
   const domain = kernelDomain('quoter')
-  const desires = domain.fact(keyedMap(g, 'desires', world, value => value.decision.desire))
+  const desires = domain.fact(
+    keyedMap(g, 'desires', { over: world, project: ({ value }) => value.decision.desire })
+  )
   const kernel = g.level<KernelState>('kernel')
   const activity = g.occurrences<readonly KernelActivity[]>('activity')
   const gate = g.occurrences<true>('gate')
@@ -116,7 +128,8 @@ const harness = (keys: readonly string[] = [A, B]) => {
     requests,
     events,
     receiptTimeoutMs: READ_HOLDS_MS,
-    readValidityMs: READ_HOLDS_MS
+    readValidityMs: READ_HOLDS_MS,
+    heldReportMs: HELD_REPORT_MS
   })
   const submitted = g.fold('seen.submits', {
     reads: { request: every(requests) },
@@ -275,7 +288,9 @@ describe("each market's phase", () => {
     'reads what the fold does at each step, by the rules it acts on, as it submits one replacement at a time, the second prepared %s',
     answered => {
       const early = answered === 'with the first'
-      const second = early ? { phase: 'waiting', detail: 'book_held' } : { phase: 'preparing' }
+      const second = early
+        ? { phase: 'waiting', detail: 'book_held', since: START }
+        : { phase: 'preparing' }
       running = harness()
       const { read, kernelReports, answer, submits, phases } = running
       expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } })
@@ -365,7 +380,7 @@ describe("each market's phase", () => {
     const parkedPlan: Plan = { ...executing(first!), phase: 'awaiting-advance' }
     const parked = (now: number) =>
       ({
-        ...kernelState([parkedPlan], undefined, now),
+        ...kernelState([parkedPlan], undefined, { now }),
         entries: { [id]: live }
       }) as unknown as KernelState
     kernelReports(parked(START), [admitted(first!)])
@@ -381,7 +396,7 @@ describe("each market's phase", () => {
     read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) })
     expect(phases()[A]).toEqual({ phase: 'preparing' })
 
-    kernelReports(kernelState([], undefined, START + READ_HOLDS_MS))
+    kernelReports(kernelState([], undefined, { now: START + READ_HOLDS_MS }))
     expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } })
 
     kernelReports(kernelState([]))
@@ -389,7 +404,7 @@ describe("each market's phase", () => {
     unreadable()
     expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } })
 
-    kernelReports(kernelState([], undefined, START, 'stopped'))
+    kernelReports(kernelState([], undefined, { now: START, lifecycle: 'stopped' }))
     expect(phases()).toEqual({ [A]: { phase: 'gated' }, [B]: { phase: 'gated' } })
   })
 
@@ -578,7 +593,7 @@ describe('a replacement that supersedes its market’s parked plan', () => {
     const parkedPlan: Plan = { ...executing(first!), phase: 'awaiting-advance' }
     const parked = (now: number) =>
       ({
-        ...kernelState([parkedPlan], undefined, now),
+        ...kernelState([parkedPlan], undefined, { now }),
         entries: { [id]: live }
       }) as unknown as KernelState
     kernelReports(parked(START), [notice(first!, 'admitted')])
@@ -587,11 +602,11 @@ describe('a replacement that supersedes its market’s parked plan', () => {
     kernelReports(parked(START + READ_HOLDS_MS))
     const [, withdrawal] = submits()
     expect(withdrawal).toMatchObject({ supersedes: first!.intentId })
-    kernelReports(kernelState([executing(withdrawal!)], undefined, START + READ_HOLDS_MS), [
-      notice(first!, 'abandoned'),
-      notice(withdrawal!, 'admitted')
-    ])
-    kernelReports(kernelState([], undefined, START + READ_HOLDS_MS), [
+    kernelReports(
+      kernelState([executing(withdrawal!)], undefined, { now: START + READ_HOLDS_MS }),
+      [notice(first!, 'abandoned'), notice(withdrawal!, 'admitted')]
+    )
+    kernelReports(kernelState([], undefined, { now: START + READ_HOLDS_MS }), [
       notice(withdrawal!, 'settled')
     ])
     expect(outcomes()).toEqual([
@@ -627,6 +642,16 @@ describe('a plan its market resent around while the plan was compensating', () =
       report: { status: 'applied', action: 'redeem' }
     } as never,
     condition: 'redeem: 40 units'
+  }
+
+  const bookBusy: Act = {
+    kind: 'cancel',
+    identity: 'withdraw:book-busy',
+    payload: {
+      cancel: [],
+      report: { status: 'applied', action: 'publication-withdrawn', reason: 'book-busy' }
+    },
+    condition: 'book-busy'
   }
 
   /**
@@ -728,6 +753,16 @@ describe('a plan its market resent around while the plan was compensating', () =
 
   test('ends as itself when a later redemption of its market settled', () => {
     const { first, second } = resent(redemption)
+    running!.kernelReports(kernelState([]), [
+      notice(second, 'settled'),
+      notice(first, 'compensated')
+    ])
+    expect(running!.outcomes()).toHaveLength(2)
+    expect(supersededOf(first.intentId)).toBeUndefined()
+  })
+
+  test('ends as itself when a later book-busy withdrawal of its market settled', () => {
+    const { first, second } = resent(bookBusy)
     running!.kernelReports(kernelState([]), [
       notice(second, 'settled'),
       notice(first, 'compensated')
@@ -918,5 +953,388 @@ describe('the acting state', () => {
     expect(liveViewOf(state, A).live).toHaveLength(3)
     expect(liveViewOf(state, B).live).toHaveLength(1)
     expect(liveViewOf(state, BOOTSTRAP_A).live).toHaveLength(1)
+  })
+})
+
+describe('a market that wants to replace while another market writes the book', () => {
+  const admitted = (plan: SubmittedPlan) =>
+    ({ type: 'notice', intentId: plan.intentId, notice: 'admitted' }) as KernelActivity
+  const settled = (plan: SubmittedPlan, block: number) =>
+    ({
+      type: 'notice',
+      intentId: plan.intentId,
+      notice: 'settled',
+      included: [{ step: 0, hash: `0x${'ab'.repeat(32)}`, block, success: true }]
+    }) as KernelActivity
+  const redemption: Act = {
+    kind: 'redeem',
+    identity: `redeem:${marketA}:40`,
+    payload: {
+      params: marketParams,
+      units: 40n,
+      report: { status: 'applied', action: 'redeem' }
+    } as never,
+    condition: 'redeem: 40 units'
+  }
+
+  /** B's replacement executing, while A holds one live entry of its own and decides `act`. */
+  /** B's replacement executing, while `key` holds one live entry of its own and decides `act`. */
+  const heldBehindB = (act: Act, key = A) => {
+    running = harness([key, B])
+    const { read, kernelReports, answer, submits } = running
+    read({ [key]: decided(marketA, undefined, 1), [B]: decided(marketB, replace(marketB), 1) })
+    const [theirs] = submits()
+    answer(B)
+    const { id, live } = liveEntry(`${key}#earlier.0`)
+    const kernelWith = (plans: readonly Plan[], bookMark?: number) =>
+      ({ ...kernelState(plans, bookMark), entries: { [id]: live } }) as KernelState
+    kernelReports(kernelWith([executing(theirs!)]), [admitted(theirs!)])
+    read({ [key]: decided(marketA, act, 2), [B]: decided(marketB, undefined, 2) }, 101)
+    return { theirs: theirs!, id, kernelWith }
+  }
+
+  test('withdraws a bootstrap market’s live offer while held, then republishes once the book is free', () => {
+    const BOOTSTRAP_A = `bootstrap:${marketA}`
+    const publish: Act = {
+      kind: 'replace',
+      identity: `seed:${marketA}`,
+      payload: {
+        cancel: [],
+        offer: { marketId: marketA },
+        publication: { groupId: `0x${'0b'.repeat(32)}` },
+        report: { status: 'applied', action: 'publish' }
+      },
+      condition: 'reseed'
+    }
+    const { theirs, id, kernelWith } = heldBehindB(publish, BOOTSTRAP_A)
+    const { read, kernelReports, answer, submits, phases } = running!
+    const [, withdrawal] = submits()
+    expect(withdrawal?.decision).toMatchObject({ key: BOOTSTRAP_A, kind: 'cancel' })
+    expect(withdrawal?.conflicts?.writes ?? []).toEqual([])
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
+    expect(phases()[BOOTSTRAP_A]).toEqual({ phase: 'in_flight', detail: 'book_busy' })
+    answer(BOOTSTRAP_A)
+    answer(BOOTSTRAP_A)
+    expect(submits()).toHaveLength(2)
+    expect(
+      running!.acted().find(event => event.type === 'submitted' && event.key === BOOTSTRAP_A)
+    ).toMatchObject({ act: { condition: 'book-busy', payload: { cancel: [id] } } })
+
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
+    read({ [BOOTSTRAP_A]: decided(marketA, publish, 3), [B]: decided(marketB, undefined, 3) }, 106)
+    answer(BOOTSTRAP_A)
+    const [, , republished] = submits()
+    expect(republished?.decision).toMatchObject({ key: BOOTSTRAP_A, kind: 'replace' })
+    expect(republished?.conflicts).toEqual({ writes: ['quoter:book'] })
+  })
+
+  test('withdraws its live offers once, writing no book, then replaces afresh once the book is free', () => {
+    const { theirs, id, kernelWith } = heldBehindB(replace(marketA))
+    const { read, kernelReports, answer, submits, acted, phases } = running!
+    const [, withdrawal] = submits()
+    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' })
+    expect(withdrawal?.conflicts?.writes ?? []).toEqual([])
+    expect(withdrawal).not.toHaveProperty('supersedes')
+    expect(acted().find(event => event.type === 'submitted' && event.key === A)).toMatchObject({
+      act: {
+        kind: 'cancel',
+        condition: 'book-busy',
+        payload: {
+          cancel: [id],
+          report: { status: 'applied', action: 'publication-withdrawn', reason: 'book-busy' }
+        }
+      }
+    })
+    expect(phases()[A]).toEqual({ phase: 'submitted' })
+
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
+    expect(phases()[A]).toEqual({ phase: 'in_flight', detail: 'book_busy' })
+    for (let generation = 3; generation < 6; generation++)
+      read({
+        [A]: decided(marketA, replace(marketA), generation),
+        [B]: decided(marketB, undefined, generation)
+      })
+    answer(A)
+    answer(A)
+    expect(submits()).toHaveLength(2)
+
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
+    read({ [A]: decided(marketA, replace(marketA), 6), [B]: decided(marketB, undefined, 6) }, 106)
+    answer(A)
+    const [, , fresh] = submits()
+    expect(fresh?.decision).toMatchObject({ key: A, kind: 'replace' })
+    expect(fresh?.conflicts).toEqual({ writes: ['quoter:book'] })
+    expect(fresh?.basisBlock).toBe(106)
+  })
+
+  const both = (generation: number) => ({
+    [A]: decided(marketA, replace(marketA), generation),
+    [B]: decided(marketB, replace(marketB), generation)
+  })
+  const heldReports = () => running!.acted().filter(event => event.type === 'held')
+  const heldFor = (by: SubmittedPlan, key = B, marketId = marketB) => ({
+    type: 'held',
+    key,
+    identity: { workflow: 'ladder', marketId },
+    by: by.intentId,
+    heldMs: HELD_REPORT_MS
+  })
+
+  test('is reported once, when the other replacement outlasts the threshold', () => {
+    running = harness()
+    const { read, kernelReports, submits, advance } = running
+    read(both(1))
+    const [first] = submits()
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
+    advance(HELD_REPORT_MS - 1)
+    kernelReports(kernelState([executing(first!)]))
+    expect(heldReports()).toEqual([])
+
+    advance(1)
+    kernelReports(kernelState([executing(first!)]))
+    advance(HELD_REPORT_MS)
+    kernelReports(kernelState([executing(first!)]))
+    expect(heldReports()).toEqual([heldFor(first!)])
+  })
+
+  test('is timed from its first hold through its own book-busy withdrawal', () => {
+    const { theirs } = heldBehindB(replace(marketA))
+    const { read, kernelReports, submits, advance } = running!
+    const [, withdrawal] = submits()
+    kernelReports(kernelState([executing(theirs)]), [
+      admitted(withdrawal!),
+      settled(withdrawal!, 102)
+    ])
+
+    advance(HELD_REPORT_MS)
+    read({ [A]: decided(marketA, replace(marketA), 3), [B]: decided(marketB, undefined, 3) }, 103)
+    expect(submits()).toHaveLength(2)
+    expect(heldReports()).toEqual([heldFor(theirs, A, marketA)])
+  })
+
+  test('is reported while its own book-busy withdrawal awaits admission', () => {
+    const { theirs, kernelWith } = heldBehindB(replace(marketA))
+    const { kernelReports, advance } = running!
+
+    advance(HELD_REPORT_MS)
+    kernelReports(kernelWith([executing(theirs)]))
+    expect(heldReports()).toEqual([heldFor(theirs, A, marketA)])
+  })
+
+  test('is timed afresh once it settled on no act', () => {
+    running = harness()
+    const { read, kernelReports, submits, advance } = running
+    read(both(1))
+    const [first] = submits()
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
+    read({ [A]: decided(marketA, replace(marketA), 2), [B]: decided(marketB, undefined, 2) }, 101)
+
+    advance(HELD_REPORT_MS)
+    read(both(3), 102)
+    expect(heldReports()).toEqual([])
+
+    advance(HELD_REPORT_MS)
+    kernelReports(kernelState([executing(first!)]))
+    expect(heldReports()).toEqual([heldFor(first!)])
+  })
+
+  test('is timed from its first hold when held again on the next read, through its preparation', () => {
+    running = harness()
+    const { read, kernelReports, submits, advance } = running
+    read(both(1))
+    const [first] = submits()
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
+    advance(HELD_REPORT_MS - 1)
+    kernelReports(kernelState([], 105), [settled(first!, 105)])
+    read({ [A]: preparing(marketA, 2), [B]: preparing(marketB, 2) }, 106)
+    read(both(2), 106)
+    const second = submits()[1]!
+    expect(keyOf(second.intentId)).toBe(A)
+    expect(heldReports()).toEqual([])
+
+    advance(1)
+    kernelReports(kernelState([executing(second)]), [admitted(second)])
+    expect(heldReports()).toEqual([heldFor(second)])
+  })
+
+  test('names the plan that executed, not a successor the kernel then refuses', () => {
+    running = harness()
+    const { read, kernelReports, submits, advance } = running
+    read(both(1))
+    const [first] = submits()
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
+    kernelReports(kernelState([], 105), [settled(first!, 105)])
+    read({ [A]: preparing(marketA, 2), [B]: preparing(marketB, 2) }, 106)
+
+    advance(HELD_REPORT_MS)
+    read(both(2), 106)
+    const second = submits()[1]!
+    expect(keyOf(second.intentId)).toBe(A)
+    kernelReports(kernelState([], 105), [
+      { type: 'notice', intentId: second.intentId, notice: 'refused' } as KernelActivity
+    ])
+    expect(heldReports()).toEqual([heldFor(first!)])
+  })
+
+  test('is reported while it rests on a refused book-busy withdrawal, once its holder executes', () => {
+    running = harness()
+    const { read, kernelReports, submits, advance } = running
+    const { id, live } = liveEntry(`${B}#earlier.0`)
+    const kernelWith = (plans: readonly Plan[]) =>
+      ({ ...kernelState(plans), entries: { [id]: live } }) as KernelState
+    read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) })
+    kernelReports(kernelWith([]))
+    read(both(2), 101)
+    const first = submits().find(plan => keyOf(plan.intentId) === A)
+    const withdrawal = submits().find(plan => keyOf(plan.intentId) === B)
+    expect(withdrawal?.decision).toMatchObject({ key: B, kind: 'cancel' })
+    kernelReports(kernelWith([executing(first!)]), [
+      admitted(first!),
+      { type: 'notice', intentId: withdrawal!.intentId, notice: 'refused' } as KernelActivity
+    ])
+
+    expect(running.phases()[B]).toEqual({ phase: 'rested' })
+
+    advance(HELD_REPORT_MS)
+    kernelReports(kernelWith([executing(first!)]))
+    expect(submits()).toHaveLength(2)
+    expect(heldReports()).toEqual([heldFor(first!)])
+  })
+
+  test('is timed afresh once it sent the act it waited to send', () => {
+    running = harness()
+    const { read, kernelReports, answer, submits, advance } = running
+    read(both(1))
+    answer(A)
+    answer(B)
+    const [first] = submits()
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
+    kernelReports(kernelState([], 105), [settled(first!, 105)])
+    read({ [A]: decided(marketA, undefined, 2), [B]: decided(marketB, replace(marketB), 2) }, 106)
+    answer(A)
+    answer(B)
+    const second = submits()[1]!
+    expect(keyOf(second.intentId)).toBe(B)
+    kernelReports(kernelState([executing(second)]), [admitted(second)])
+    kernelReports(kernelState([], 110), [settled(second, 110)])
+
+    advance(HELD_REPORT_MS)
+    read(both(3), 111)
+    const third = submits()[2]!
+    expect(keyOf(third.intentId)).toBe(A)
+    kernelReports(kernelState([executing(third)]), [admitted(third)])
+    expect(heldReports()).toEqual([])
+
+    advance(HELD_REPORT_MS)
+    kernelReports(kernelState([executing(third)]))
+    expect(heldReports()).toEqual([heldFor(third)])
+  })
+
+  test('is timed afresh once its read went unusable', () => {
+    running = harness()
+    const { read, kernelReports, submits, advance, unreadable } = running
+    read(both(1))
+    const [first] = submits()
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
+    unreadable()
+    expect(submits()).toHaveLength(1)
+
+    advance(HELD_REPORT_MS)
+    read(both(2), 106)
+    kernelReports(kernelState([executing(first!)]))
+    expect(heldReports()).toEqual([])
+  })
+
+  test('never counts toward its failure budget, however often the other market replaces', () => {
+    const { theirs, kernelWith } = heldBehindB(replace(marketA))
+    const { read, kernelReports, answer, submits, acted } = running!
+    const [, withdrawal] = submits()
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
+    let block = 106
+    for (let write = 1; write <= 3 * MARKET_FAILURE_BUDGET_CYCLES; write++) {
+      read(
+        {
+          [A]: decided(marketA, undefined, 2 * write + 1),
+          [B]: decided(marketB, replace(marketB), 2 * write + 1)
+        },
+        block++
+      )
+      answer(B)
+      const plan = submits().at(-1)!
+      kernelReports(kernelState([executing(plan)]), [admitted(plan)])
+      read(
+        {
+          [A]: decided(marketA, replace(marketA), 2 * write + 2),
+          [B]: decided(marketB, undefined, 2 * write + 2)
+        },
+        block++
+      )
+      answer(A)
+      kernelReports(kernelState([], block), [settled(plan, block)])
+    }
+    expect(submits().filter(plan => keyOf(plan.intentId) === A)).toHaveLength(1)
+
+    const polls = createPolls([A, B], false)
+    const atRest = (marketId: Hex) =>
+      ({ workflow: 'ladder', marketId, status: 'observed', action: 'rest' }) as MarketReport
+    const decisions = {
+      coverage: { status: 'complete' },
+      keys: Object.fromEntries(
+        [marketA, marketB].map(marketId => [
+          `ladder:${marketId}`,
+          {
+            status: 'present',
+            value: { decision: { keep: [], steady: true, detail: atRest(marketId) } },
+            digest: marketId,
+            basis: { block: 1 }
+          }
+        ])
+      )
+    } as unknown as Keyed<Decided>
+    let state: Polls = NO_POLLS
+    let budget: FailureBudget = foldBudget(EMPTY_BUDGET, {
+      counted: [{ workflow: 'ladder', marketId: marketA, status: 'failed', stage: 'decision' }],
+      completed: [],
+      tick: 0
+    })
+    const counted: MarketReport[] = []
+    const take = (next: Readonly<{ state: Polls; report?: QuoterReport }>) => {
+      state = next.state
+      if (next.report?.type !== 'poll') return
+      counted.push(...next.report.counted)
+      budget = foldBudget(budget, next.report)
+    }
+    take(polls.decided(state, decisions))
+    take(polls.read(state, 'read 0'))
+    for (const event of acted()) take(polls.event(state, event))
+    take(polls.ticked(state))
+    take(polls.settle(state))
+    expect(counted.filter(report => report.reason === 'book-busy')).toHaveLength(1)
+    expect(budget.ladder.counts[marketA]).toEqual({ failures: 1, charged: 0 })
+    expect(budget.exhausted).toEqual([])
+  })
+
+  test('withdraws its live offers before it redeems, then redeems once the book is free', () => {
+    const { theirs, id, kernelWith } = heldBehindB(redemption)
+    const { read, kernelReports, answer, submits, acted, phases } = running!
+    const [, withdrawal] = submits()
+    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' })
+    expect(withdrawal?.conflicts?.writes ?? []).toEqual([])
+    expect(acted().find(event => event.type === 'submitted' && event.key === A)).toMatchObject({
+      act: { kind: 'cancel', condition: 'book-busy', payload: { cancel: [id] } }
+    })
+
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
+    expect(phases()[A]).toEqual({ phase: 'in_flight', detail: 'book_busy' })
+    answer(A)
+    answer(A)
+    expect(submits()).toHaveLength(2)
+
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
+    read({ [A]: decided(marketA, redemption, 3), [B]: decided(marketB, undefined, 3) }, 106)
+    const [, , redeemed] = submits()
+    expect(redeemed?.decision).toMatchObject({ key: A, kind: 'redeem' })
+    expect(redeemed?.conflicts).toEqual({ writes: ['quoter:book'] })
   })
 })

@@ -8,8 +8,7 @@ const at = (id: string, netUsd: bigint | null) => ({ id, netUsd })
 const scorable = (
   label: string,
   surplusUsd: bigint | null,
-  routeCostUsd: bigint | null,
-  id = label
+  { routeCostUsd, id = label }: { routeCostUsd: bigint | null; id?: string }
 ) => ({ id, label, surplusUsd, routeCostUsd })
 
 describe('rankByNetUsdSurplus', () => {
@@ -59,7 +58,10 @@ describe('rankByNetUsdSurplus', () => {
 
 describe('scoreNetOfRouteCost', () => {
   it('charges each candidate its route cost', () => {
-    const scored = scoreNetOfRouteCost([scorable('a', 200n, 120n), scorable('b', 100n, 0n)])
+    const scored = scoreNetOfRouteCost([
+      scorable('a', 200n, { routeCostUsd: 120n }),
+      scorable('b', 100n, { routeCostUsd: 0n })
+    ])
     expect(scored.map(c => c.netUsd)).toEqual([80n, 100n])
     expect(scored.every(c => c.costed)).toBe(true)
   })
@@ -67,7 +69,10 @@ describe('scoreNetOfRouteCost', () => {
   it('reorders a pair that gross surplus would have ranked the other way', () => {
     // The whole point: 200 gross paying 120 of route is worth less than 100 gross paying nothing.
     const ranked = rankByNetUsdSurplus(
-      scoreNetOfRouteCost([scorable('rich-but-costly', 200n, 120n), scorable('cheap', 100n, 0n)])
+      scoreNetOfRouteCost([
+        scorable('rich-but-costly', 200n, { routeCostUsd: 120n }),
+        scorable('cheap', 100n, { routeCostUsd: 0n })
+      ])
     )
     expect(ranked.map(c => c.id)).toEqual(['cheap', 'rich-but-costly'])
   })
@@ -76,21 +81,24 @@ describe('scoreNetOfRouteCost', () => {
     // Fail-open is per position: scoring the priced sibling net and the uncosted one gross would bias
     // exactly the comparison that decides which of the two is attempted.
     const scored = scoreNetOfRouteCost([
-      scorable('p', 200n, 150n, 'costed-sibling'),
-      scorable('p', 100n, null, 'uncosted-sibling')
+      scorable('p', 200n, { routeCostUsd: 150n, id: 'costed-sibling' }),
+      scorable('p', 100n, { routeCostUsd: null, id: 'uncosted-sibling' })
     ])
     expect(scored.map(c => c.netUsd)).toEqual([200n, 100n])
     expect(scored.map(c => c.costed)).toEqual([false, false])
   })
 
   it('confines a cold curve to the position that has one', () => {
-    const scored = scoreNetOfRouteCost([scorable('cold', 200n, null), scorable('warm', 100n, 40n)])
+    const scored = scoreNetOfRouteCost([
+      scorable('cold', 200n, { routeCostUsd: null }),
+      scorable('warm', 100n, { routeCostUsd: 40n })
+    ])
     expect(scored.map(c => c.netUsd)).toEqual([200n, 60n])
     expect(scored.map(c => c.costed)).toEqual([false, true])
   })
 
   it('scores an unpriced candidate as unrankable rather than as its cost', () => {
-    const scored = scoreNetOfRouteCost([scorable('unpriced', null, null)])
+    const scored = scoreNetOfRouteCost([scorable('unpriced', null, { routeCostUsd: null })])
     expect(scored[0]?.netUsd).toBeNull()
     expect(scored[0]?.costed).toBe(false)
   })

@@ -398,7 +398,11 @@ const prepareWithin = async <I>(
 }
 
 /** A fact the kernel's transitions can trigger lets an act's own admission withdraw it. */
-const checkFactKernelFree = (graph: Graph, family: string, fact: string, kernel: KernelNodes) => {
+const checkFactKernelFree = (
+  graph: Graph,
+  family: string,
+  { fact, kernel }: { fact: string; kernel: KernelNodes }
+) => {
   const via = reachable(graph, [kernel.state, kernel.activity, kernel.commands], {
     skipRecovery: true
   })
@@ -538,8 +542,13 @@ export const declarePhase = <
 >(
   g: GraphBuilder,
   reads: R,
-  project: (inputs: MapInputs<R>) => Readonly<Record<string, P>>,
-  fields: readonly (keyof P)[]
+  {
+    project,
+    fields
+  }: {
+    project: (inputs: MapInputs<R>) => Readonly<Record<string, P>>
+    fields: readonly (keyof P)[]
+  }
 ) => {
   const projection = g.map('projection', {
     reads,
@@ -571,12 +580,10 @@ const answered = (family: Family, result: PrepareResult): Family => {
   if (asked?.id !== result.id || versionOf(asked.readings) !== result.version) return family
   const { [result.key]: _, ...preparing } = family.preparing
   const declines = !result.ok && !result.backoff && !asked.void
-  const declined = withTaskEntry(
-    family.declined,
-    result.key,
-    asked.task,
-    declines ? asked.inputFingerprint : undefined
-  )
+  const declined = withTaskEntry(family.declined, result.key, {
+    task: asked.task,
+    value: declines ? asked.inputFingerprint : undefined
+  })
   if (asked.void) return { ...family, preparing, declined }
   return {
     ...family,
@@ -599,7 +606,10 @@ const noticed = (family: Family, activity: readonly KernelActivity[]): Family =>
     Object.entries(family.submitted).filter(([key, sent]) => {
       const notice = notices.get(sent.intentId)
       if (isStaleRefusal(notice))
-        stale = withTaskEntry(stale, key, sent.task, readingFingerprintOf(sent.readings))
+        stale = withTaskEntry(stale, key, {
+          task: sent.task,
+          value: readingFingerprintOf(sent.readings)
+        })
       return notice === undefined
     })
   )
@@ -632,7 +642,9 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
     throw new GraphDefinitionError(
       `${id} needs prepare.timeoutMs, a whole number of milliseconds from 1 to ${MAX_TIMER_MS}`
     )
-  if (parseIntentId(intentIdOf('key', options.runId, 0, 'task'))?.runId !== options.runId)
+  if (
+    parseIntentId(intentIdOf('key', options.runId, { n: 0, task: 'task' }))?.runId !== options.runId
+  )
     throw new GraphDefinitionError(`${id} needs a runId that holds neither '.' nor '#'`)
   const { maxReservations } = options
   if (!Number.isSafeInteger(maxReservations) || maxReservations < 0)
@@ -642,7 +654,7 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
     : [options.facts as FactNode<string>]
   if (factNodes.length === 0) throw new GraphDefinitionError(`${id} rests on no fact`)
   onBuild(b, graph => {
-    for (const fact of factNodes) checkFactKernelFree(graph, id, fact.id, kernel)
+    for (const fact of factNodes) checkFactKernelFree(graph, id, { fact: fact.id, kernel })
   })
   /** The key's reading of every fact, or undefined while any is unknown or failed. */
   const readingsOf = (family: Family, key: string) => {
@@ -702,8 +714,7 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
       const holdOf = (
         family: Family,
         wanted: Readonly<Record<string, Wanted>>,
-        key: string,
-        now: number
+        { key, now }: { key: string; now: number }
       ): Hold | undefined => {
         const ready = entryOf(family.ready, key)
         const preparing = entryOf(family.preparing, key)
@@ -744,7 +755,7 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
         const { task, inputFingerprint, readings } = draft.ready[key]!
         delete draft.ready[key]
         if (reason === 'fact_unbounded')
-          draft.declined = withTaskEntry(draft.declined, key, task, inputFingerprint)
+          draft.declined = withTaskEntry(draft.declined, key, { task, value: inputFingerprint })
         draft.emit.push(
           emitTo(events, {
             type: 'dropped',
@@ -762,7 +773,7 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
         if (reason) return drop(draft, key, reason)
         const want = entryOf(draft.wanted, key) as Task
         const { exemptFromBackoff, maxSpendWei } = ready.answer
-        const intentId = intentIdOf(key, options.runId, draft.issued++, ready.task)
+        const intentId = intentIdOf(key, options.runId, { n: draft.issued++, task: ready.task })
         const plan = act(domain, {
           intentId,
           steps: ready.answer.steps,
@@ -811,7 +822,7 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
         // the decision whatever holds its key (§2.2).
         const keys = Object.keys(draft.wanted).filter(key => {
           if (draft.wanted[key]!.kind === 'task') readingsOf(draft, key)
-          return !holdOf(draft, draft.wanted, key, now)
+          return !holdOf(draft, draft.wanted, { key, now })
         })
         for (const key of ranked(served, draft.wanted, keys)) {
           if (prepareHold(draft)) break
@@ -891,7 +902,7 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
           ...(family.view?.busy ?? [])
         ])
         for (const key of keys) {
-          const hold = holdOf(family, wanted, key, now) ?? {
+          const hold = holdOf(family, wanted, { key, now }) ?? {
             phase: 'eligible' as const,
             ...detailOf(prepareHold(family))
           }
@@ -982,11 +993,13 @@ const each = <C, I>(b: Bot, id: string, options: TaskFamilyOptions<C, I>) => {
       const phase = declarePhase(
         s,
         { family: sample(state), wanted: every(wantedNode) },
-        ({ family, wanted }) => {
-          const { value, stamp } = wanted.at(-1)!
-          return phasesOf(family, value, stamp.at)
-        },
-        PHASE_FIELDS
+        {
+          project: ({ family, wanted }) => {
+            const { value, stamp } = wanted.at(-1)!
+            return phasesOf(family, value, stamp.at)
+          },
+          fields: PHASE_FIELDS
+        }
       )
 
       return { state, events, backoff, requests, prepared, phase }

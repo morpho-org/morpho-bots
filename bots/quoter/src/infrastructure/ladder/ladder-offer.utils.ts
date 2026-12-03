@@ -25,7 +25,8 @@ import { LadderAdapterError } from '../../errors'
 const bigintMin = (left: bigint, right: bigint) => (left < right ? left : right)
 const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right)
 
-type BuildLadderTreeParameters = {
+/** One side's quote, market, maker and bounds that a ladder tree is built from. */
+export type BuildLadderTreeParameters = {
   quote: LadderQuoteSet
   market: IMarket
   maker: Address
@@ -142,7 +143,14 @@ const sellExpiry = (parameters: BuildLadderTreeParameters) => {
   return borrowingCutoff(parameters.debt, maturity)
 }
 
-const sideOffers = (
+/**
+ * Signs one side's offers, one per tick entry at its cap, as {@link buildLadderTree} would.
+ * @param side - The side.
+ * @param entries - Each offer's tick, the rungs it carries, and its cap.
+ * @param parameters - As for {@link buildLadderTree}.
+ * @returns Each entry with its offer, ungrouped.
+ */
+export const ladderSideOffers = (
   side: 'lower' | 'higher',
   entries: readonly MergedTickRungs[],
   parameters: BuildLadderTreeParameters
@@ -259,6 +267,25 @@ export const snapshotRateWindow = (
 }
 
 /**
+ * One side's ticks as {@link buildLadderTree} resolves them, rungs that land on one tick merged.
+ * @param side - The side.
+ * @param parameters - As for {@link buildLadderTree}.
+ * @returns Each tick with its rungs and cap, or nothing when the side's window is empty at
+ * `now`, which withdraws it.
+ * @throws `LadderAdapterError` `market-matured`, and `rate-out-of-range` for a rung outside the range.
+ */
+export const ladderSideTicks = (
+  side: 'lower' | 'higher',
+  parameters: BuildLadderTreeParameters
+) => {
+  const { timeToMaturity, range } = ladderTickRanges(parameters)
+  if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured')
+  const window = rateTickWindow(range)
+  if (isEmptyTickWindow(window)) return undefined
+  return mergedSideTicks(side, parameters, { window, range }).entries
+}
+
+/**
  * Builds the publication tree with every side withdrawn whose tick window is empty at the tree's
  * own block, so the other side still replaces instead of {@link buildLadderTree} refusing the
  * whole ladder.
@@ -317,8 +344,8 @@ export const buildLadderTree = (parameters: BuildLadderTreeParameters): Prepared
   if (isEmptyTickWindow(window)) throw new LadderAdapterError('rate-window-empty')
   const lowerTicks = mergedSideTicks('lower', parameters, { window, range })
   const higherTicks = mergedSideTicks('higher', parameters, { window, range })
-  const lower = sideOffers('lower', lowerTicks.entries, parameters)
-  const higher = sideOffers('higher', higherTicks.entries, parameters)
+  const lower = ladderSideOffers('lower', lowerTicks.entries, parameters)
+  const higher = ladderSideOffers('higher', higherTicks.entries, parameters)
   const tagged = [
     ...lower.map(item => ({ ...item, side: 'lower' as const })),
     ...higher.map(item => ({ ...item, side: 'higher' as const }))

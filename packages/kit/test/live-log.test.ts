@@ -45,10 +45,13 @@ const liveBot = (
   const g = createGraph('live')
   const writes = g.occurrences<KeyedWrite<Position>>('positions.writes')
   const positions = keyedLevel(g, 'positions', writes)
-  const phase = keyedMap(g, 'positions.phase', positions, ({ debt, calldata }) => ({
-    phase: debt > 5 ? 'big' : 'small',
-    calldata
-  }))
+  const phase = keyedMap(g, 'positions.phase', {
+    over: positions,
+    project: ({ value: { debt, calldata } }) => ({
+      phase: debt > 5 ? 'big' : 'small',
+      calldata
+    })
+  })
   const lifecycle = g.level<Readonly<Record<string, unknown>>>('kernel.lifecycle')
   const health = g.map('kernel.health', {
     reads: { lifecycle: latest(lifecycle) },

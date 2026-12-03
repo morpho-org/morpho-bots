@@ -3,15 +3,20 @@ import type { Chain, Hex } from 'viem'
 
 import { MemoryStore, startKernel } from '@repo/kernel/testing'
 import {
-  BaseError,
   createPublicClient,
+  ExecutionRevertedError,
+  HttpRequestError,
+  InvalidParamsRpcError,
+  LimitExceededRpcError,
+  TimeoutError,
   custom,
   defineChain,
   http,
   keccak256,
   MethodNotFoundRpcError,
   numberToHex,
-  parseTransaction
+  parseTransaction,
+  RpcRequestError
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { base, mainnet, optimism } from 'viem/chains'
@@ -24,9 +29,13 @@ import {
   FeeLimitError,
   FinalityBeyondWindowError,
   MissingBlockTimeError,
-  PolicyViolationError
+  PolicyViolationError,
+  PreparedTransactionError,
+  SignerAccountError,
+  SignWithdrawnError
 } from '../src/errors'
 import { EXECUTOR_SELECTOR, NONCE_FILL_MAX_GAS } from '../src/policy'
+import { LEAK_URL, poisoned, revoked, SECRET, wrapped } from '../src/testing'
 import { transactionKernelConfig, transactionKernelSpec } from '../src/transaction-kernel'
 
 // Throwaway well-known test key (anvil account #0) — never used to hold funds.
@@ -145,7 +154,7 @@ const signTx = async (
 
 describe('transactionKernelConfig', () => {
   it('authorizes only its targets and caps native exposure at four spend ceilings', () => {
-    const config = transactionKernelConfig(LIMITS, base, account.address, validator)
+    const config = transactionKernelConfig(LIMITS, base, { account: account.address, validator })
     expect(config.chainId).toBe(base.id)
     expect(config.account).toBe(account.address)
     expect(config.validators).toStrictEqual([validator])
@@ -158,7 +167,10 @@ describe('transactionKernelConfig', () => {
   it('converts the latch bound per chain, so a fast chain gives recovery as long as Base', () => {
     const robinhood = { id: 4663 }
     const config = (chain: { id: number }) =>
-      transactionKernelConfig({ ...LIMITS, stuckMs: 8_000 }, chain, account.address, validator)
+      transactionKernelConfig({ ...LIMITS, stuckMs: 8_000 }, chain, {
+        account: account.address,
+        validator
+      })
     expect([config(base), config(mainnet), config(robinhood)].map(c => c.latchBoundBlocks)).toEqual(
       [1_000, 17, 2_000]
     )
@@ -169,16 +181,16 @@ describe('transactionKernelConfig', () => {
   it('converts the simulation lag per chain, never under the three blocks mainnet keeps', () => {
     const robinhood = { id: 4663 }
     const config = (chain: { id: number }) =>
-      transactionKernelConfig(LIMITS, chain, account.address, validator)
+      transactionKernelConfig(LIMITS, chain, { account: account.address, validator })
     expect([config(base), config(mainnet), config(robinhood)].map(c => c.maxSimLagBlocks)).toEqual([
       30, 3, 60
     ])
   })
 
   it('refuses a chain kit has no block time for, whatever viem declares', () => {
-    expect(() => transactionKernelConfig(LIMITS, optimism, account.address, validator)).toThrow(
-      MissingBlockTimeError
-    )
+    expect(() =>
+      transactionKernelConfig(LIMITS, optimism, { account: account.address, validator })
+    ).toThrow(MissingBlockTimeError)
   })
 })
 
@@ -237,46 +249,77 @@ describe('transactionKernelSpec construction', () => {
     ).toThrow('finality must be safe, finalized, or a non-negative integer depth')
   })
 
-  it('logs a safe reason with a kernel error without renaming existing fields', () => {
+  it.each([
+    [
+      'a fee refusal',
+      poisoned(new FeeLimitError('the fee ceiling cannot fund the estimated gas')),
+      'fee_limit'
+    ],
+    [
+      'a node-prepared transaction that fails the signer',
+      poisoned(new PreparedTransactionError('the prepared transaction has no gas limit')),
+      'prepared_transaction_invalid'
+    ],
+    ['a policy refusal', poisoned(new PolicyViolationError(SECRET, 'target')), 'policy_violation'],
+    ['a withdrawn signature', poisoned(new SignWithdrawnError()), 'sign_withdrawn'],
+    ['a signer failure', poisoned(new SignerAccountError('kms-sign')), 'signer_account'],
+    ['a wrapped revert', wrapped(new ExecutionRevertedError({ message: SECRET })), 'reverted'],
+    [
+      'an RPC error that only says it reverted',
+      poisoned(
+        new InvalidParamsRpcError(
+          poisoned(
+            new RpcRequestError({
+              body: {},
+              url: LEAK_URL,
+              error: { code: -32602, message: 'execution reverted' }
+            })
+          )
+        )
+      ),
+      'rpc_failed'
+    ],
+    [
+      'a wrapped RPC timeout',
+      wrapped(new TimeoutError({ body: {}, url: LEAK_URL })),
+      'rpc_timeout'
+    ],
+    [
+      'a wrapped throttled request',
+      wrapped(new HttpRequestError({ url: LEAK_URL, body: {}, details: SECRET, status: 429 })),
+      'rpc_throttled'
+    ],
+    [
+      'an RPC limit error',
+      poisoned(
+        new LimitExceededRpcError(
+          poisoned(
+            new RpcRequestError({
+              body: {},
+              url: LEAK_URL,
+              error: { code: -32005, message: SECRET }
+            })
+          )
+        )
+      ),
+      'rpc_throttled'
+    ],
+    [
+      'a wrapped RPC failure',
+      wrapped(new HttpRequestError({ url: LEAK_URL, body: {}, details: SECRET, status: 500 })),
+      'rpc_failed'
+    ],
+    ['any other error', poisoned(new Error(SECRET)), 'unknown'],
+    ['a non-error', `${LEAK_URL} ${SECRET}`, 'unknown'],
+    ['a value that throws when inspected', revoked(), 'unknown']
+  ])('logs a fixed code and no error text for %s', (_, error, code) => {
     const kernel = spec()
-    kernel.live.onError(
-      'effect',
-      new Error('request to https://user:secret@example.com/rpc failed')
-    )
-    expect(kernel.events).toStrictEqual([
-      {
-        level: 'warn',
-        event: 'kernel.error',
-        fields: { source: 'effect', errorName: 'Error', reason: 'Error' }
-      }
+    kernel.live.onError('effect', error)
+    expect(kernel.events).toMatchObject([
+      { level: 'warn', event: 'kernel.error', fields: { source: 'effect', code } }
     ])
-    expect(JSON.stringify(kernel.events)).not.toContain('secret')
-  })
-
-  it("logs a fee refusal's own message, which names the limit to raise", () => {
-    const kernel = spec()
-    kernel.live.onError(
-      'effect',
-      new FeeLimitError('the fee ceiling cannot fund the estimated gas')
-    )
-    expect(kernel.events[0]).toMatchObject({
-      fields: {
-        errorName: 'FeeLimitError',
-        reason: 'the fee ceiling cannot fund the estimated gas'
-      }
-    })
-  })
-
-  it('strips credentialed URLs from a viem error short message', () => {
-    const kernel = spec()
-    kernel.live.onError(
-      'effect',
-      new BaseError('request to https://user:secret@example.com/rpc?apiKey=token failed')
-    )
-    expect(kernel.events[0]).toMatchObject({
-      fields: { reason: 'request to [redacted URL] failed' }
-    })
-    expect(JSON.stringify(kernel.events)).not.toMatch(/secret|apiKey|token|https:/)
+    expect(JSON.stringify(kernel.events)).not.toContain(SECRET)
+    expect(JSON.stringify(kernel.events)).not.toContain('rpc.example')
   })
 })
 

@@ -2,18 +2,22 @@ import type { KernelHead } from '@repo/kernel'
 import type { Hex } from 'viem'
 
 import { CrossedBooksResolver } from '@repo/contracts'
+import { LEAK_URL, poisoned, recordLogs, SECRET } from '@repo/kit/testing'
 import {
   BaseError,
   decodeFunctionData,
   encodeAbiParameters,
   encodeErrorResult,
-  RpcRequestError
+  HttpRequestError,
+  RpcRequestError,
+  TimeoutError
 } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { TakeableBook } from '../src/domain/order-book'
 import type { ScanDeps } from '../src/sources'
 
+import { MorphoApiError } from '../src/errors'
 import { scanBooks } from '../src/sources'
 import { MARKET_ID, makeOffer, OTHER_MARKET_ID } from './fixtures/offers'
 
@@ -21,12 +25,12 @@ const HEAD: KernelHead = { number: 42, hash: `0x${'ab'.repeat(32)}` }
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
 
 const crossed: TakeableBook = {
-  asks: [makeOffer('ask', 10n, 3n)],
-  bids: [makeOffer('bid', 12n, 5n)]
+  asks: [makeOffer('ask', 10n, { units: 3n })],
+  bids: [makeOffer('bid', 12n, { units: 5n })]
 }
 const uncrossed: TakeableBook = {
-  asks: [makeOffer('ask', 12n, 3n)],
-  bids: [makeOffer('bid', 10n, 5n)]
+  asks: [makeOffer('ask', 12n, { units: 3n })],
+  bids: [makeOffer('bid', 10n, { units: 5n })]
 }
 
 const profitOf = (profit: bigint) => encodeAbiParameters([{ type: 'uint256' }], [profit])
@@ -45,6 +49,23 @@ const revert = () =>
       })
     }
   })
+
+const leakingRevert = () =>
+  poisoned(
+    new RpcRequestError({
+      body: {},
+      url: LEAK_URL,
+      error: {
+        code: 3,
+        message: `execution reverted: ${LEAK_URL}`,
+        data: encodeErrorResult({
+          abi: [{ type: 'error', name: 'Error', inputs: [{ name: 'message', type: 'string' }] }],
+          errorName: 'Error',
+          args: [`denied ${SECRET} at ${LEAK_URL}`]
+        })
+      }
+    })
+  )
 
 const depsWith = (overrides: Partial<ScanDeps> = {}): ScanDeps => ({
   listMarkets: async () => [{ marketId: MARKET_ID }, { marketId: OTHER_MARKET_ID }],
@@ -159,5 +180,58 @@ describe('scanBooks', () => {
 
     expect(write).toStrictEqual({ coverage: 'failed', reason: 'markets' })
     expect(getBook).not.toHaveBeenCalled()
+  })
+})
+
+describe('scanBooks logging', () => {
+  it.each<Readonly<{ event: string; code: string | undefined; deps: Partial<ScanDeps> }>>([
+    {
+      event: 'books.fetch_failed',
+      code: 'morpho_api_failed',
+      deps: {
+        getBook: async marketId => {
+          if (marketId === MARKET_ID)
+            throw poisoned(new MorphoApiError({ endpoint: `/books ${SECRET}` }))
+          return uncrossed
+        }
+      }
+    },
+    {
+      event: 'match.not_profitable',
+      code: undefined,
+      deps: {
+        simulate: async () => {
+          throw leakingRevert()
+        }
+      }
+    },
+    {
+      event: 'tick.error',
+      code: 'rpc_failed',
+      deps: {
+        listMarkets: async () => {
+          throw poisoned(new HttpRequestError({ url: LEAK_URL }))
+        }
+      }
+    },
+    {
+      event: 'match.failed',
+      code: 'rpc_timeout',
+      deps: {
+        simulate: async () => {
+          throw poisoned(new TimeoutError({ body: {}, url: LEAK_URL }))
+        }
+      }
+    }
+  ])('logs $event without the error text', async ({ event, code, deps }) => {
+    const { lines, logger } = recordLogs()
+
+    await scanBooks(HEAD, depsWith({ ...deps, logger }))
+
+    expect(
+      lines.filter(line => line.event === event).map(({ fields }) => fields.code)
+    ).toStrictEqual([code])
+    expect(JSON.stringify(lines)).not.toContain(SECRET)
+    expect(JSON.stringify(lines)).not.toContain('rpc.example')
   })
 })

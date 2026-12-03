@@ -3,18 +3,26 @@ import type { Address, Chain, Client, Hex, LocalAccount } from 'viem'
 
 import { createLedgerStore } from '@repo/kernel'
 import { join } from 'node:path'
-import { BaseError } from 'viem'
+import { BaseError, ContractFunctionRevertedError, ExecutionRevertedError } from 'viem'
 
 import type { Finality } from './kernel-chain'
 import type { KernelSettings } from './kernel-settings'
 import type { BotLogger } from './logger'
 
 import { blocksFor } from './block-time'
-import { FeeLimitError, FinalityBeyondWindowError, NoCommitmentsError } from './errors'
+import {
+  FeeLimitError,
+  FinalityBeyondWindowError,
+  NoCommitmentsError,
+  PolicyViolationError,
+  PreparedTransactionError,
+  SignerAccountError,
+  SignWithdrawnError
+} from './errors'
 import { createKernelChain } from './kernel-chain'
 import { createKernelEffects } from './kernel-effects'
 import { DEFAULT_MAX_DATA_BYTES } from './policy'
-import { redactUrls } from './revert.utils'
+import { rpcFailureCode } from './rpc-failure'
 import { createAccountSigner } from './signer'
 
 /**
@@ -54,15 +62,22 @@ const MAX_DISPATCH_LAG_MS = 10_000
 /** Nothing a transaction-only bot signs creates a commitment, so nothing is ever stale-revoked. */
 const REVOKE_AFTER_STALE_MS = 60 * 60_000
 
-/** A kernel log reason that cannot copy an arbitrary error message or credentialed URL. */
-const kernelErrorReason = (error: unknown): string =>
-  error instanceof FeeLimitError
-    ? error.message
-    : error instanceof BaseError
-      ? redactUrls(error.shortMessage)
-      : error instanceof Error
-        ? error.name
-        : 'UnknownError'
+const isRevert = (error: unknown) =>
+  error instanceof ExecutionRevertedError || error instanceof ContractFunctionRevertedError
+
+const kernelErrorCode = (error: unknown) => {
+  try {
+    if (error instanceof FeeLimitError) return 'fee_limit'
+    if (error instanceof PreparedTransactionError) return 'prepared_transaction_invalid'
+    if (error instanceof PolicyViolationError) return 'policy_violation'
+    if (error instanceof SignWithdrawnError) return 'sign_withdrawn'
+    if (error instanceof SignerAccountError) return 'signer_account'
+    if (error instanceof BaseError && error.walk(isRevert)) return 'reverted'
+  } catch {
+    return 'unknown'
+  }
+  return rpcFailureCode(error)
+}
 
 export type TransactionKernelLimits = Readonly<{
   chainId: number
@@ -94,8 +109,7 @@ export const transactionKernelConfig = (
     'chainId' | 'targets' | 'maxSpendWei' | 'stuckMs' | 'maxEvidenceAgeBlocks'
   >,
   chain: Pick<Chain, 'id'>,
-  account: Address,
-  validator: Validator
+  { account, validator }: { account: Address; validator: Validator }
 ): KernelConfig => ({
   chainId: limits.chainId,
   account,
@@ -159,7 +173,10 @@ export const transactionKernelSpec = (parameters: {
     logger
   })
   const live: TransactionKernelOptions = {
-    config: transactionKernelConfig(limits, chain, account.address, parameters.validator),
+    config: transactionKernelConfig(limits, chain, {
+      account: account.address,
+      validator: parameters.validator
+    }),
     store: createLedgerStore(
       join(
         settings.stateDirectory,
@@ -185,11 +202,7 @@ export const transactionKernelSpec = (parameters: {
     effectTimeoutMs: parameters.effectTimeoutMs,
     reorgDepth: reorgDepthFor(chain),
     onError: (source, error) =>
-      logger.warn('kernel.error', {
-        source,
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-        reason: kernelErrorReason(error)
-      })
+      logger.warn('kernel.error', { source, code: kernelErrorCode(error) })
   }
   return { live }
 }

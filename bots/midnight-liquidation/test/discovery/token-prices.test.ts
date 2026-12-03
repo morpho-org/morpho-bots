@@ -1,6 +1,7 @@
 import type { Logger } from '@repo/kit'
 import type { Address } from 'viem'
 
+import { poisoned, recordLogs, SECRET } from '@repo/kit/testing'
 import { USD_LADDER_PRICE_DECIMALS } from '@repo/swaps'
 import { getAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
@@ -32,7 +33,11 @@ const jsonResponse = (body: unknown, status = 200, headers: Record<string, strin
   })
 
 // `address`/`decimals`/`price` are `unknown` so malformed rows type-check in the bad-input cases.
-const row = (address: unknown, decimals: unknown, usd: unknown, chainId = 8453) => ({
+const row = (
+  address: unknown,
+  decimals: unknown,
+  { usd, chainId = 8453 }: { usd: unknown; chainId?: number }
+) => ({
   chain_id: chainId,
   address,
   name: 'Token',
@@ -80,7 +85,7 @@ describe('createTokenPriceSource', () => {
 
   it('values loan amounts at the 1e8 USD scale across differing decimals', async () => {
     const source = sourceWith({
-      data: [row(USDC, 6, 1), row(WETH, 18, 2500)]
+      data: [row(USDC, 6, { usd: 1 }), row(WETH, 18, { usd: 2500 })]
     })
     await source.refresh()
     // 1 USDC at $1.00 → 1.00000000 at 1e8
@@ -98,7 +103,7 @@ describe('createTokenPriceSource', () => {
     // mis-size every rung by orders of magnitude.
     expect(USD_LADDER_PRICE_DECIMALS).toBe(USD_PRICE_SCALE_DECIMALS)
 
-    const source = sourceWith({ data: [row(USDC, 6, 1), row(WETH, 18, 2500)] })
+    const source = sourceWith({ data: [row(USDC, 6, { usd: 1 }), row(WETH, 18, { usd: 2500 })] })
     await source.refresh()
     expect(source.usdPriceOf(USDC)).toBe(100_000_000n)
     expect(source.usdPriceOf(WETH)).toBe(250_000_000_000n)
@@ -108,13 +113,13 @@ describe('createTokenPriceSource', () => {
   })
 
   it('is case-insensitive on the token address', async () => {
-    const source = sourceWith({ data: [row(USDC.toLowerCase(), 6, 1)] })
+    const source = sourceWith({ data: [row(USDC.toLowerCase(), 6, { usd: 1 })] })
     await source.refresh()
     expect(usdValueIn(source.table(), USDC, 1_000_000n)).toBe(100_000_000n)
   })
 
   it('returns null for a token absent from the snapshot', async () => {
-    const source = sourceWith({ data: [row(USDC, 6, 1)] })
+    const source = sourceWith({ data: [row(USDC, 6, { usd: 1 })] })
     await source.refresh()
     expect(usdValueIn(source.table(), UNLISTED, 1n)).toBeNull()
   })
@@ -122,13 +127,13 @@ describe('createTokenPriceSource', () => {
   it('drops rows with no price, no decimals, a non-positive price, or a bad address', async () => {
     const source = sourceWith({
       data: [
-        row(USDC, 6, 1), // ok
-        row(WETH, 18, null), // price: null — the collateral wrappers really do come back this way
-        row(UNLISTED, null, 1), // decimals: null
-        row(getAddress('0x4444444444444444444444444444444444444444'), 18, 0), // usd: 0
-        row(getAddress('0x5555555555555555555555555555555555555555'), 18, -1), // usd: negative
-        row('not-an-address', 18, 1),
-        row(getAddress('0x6666666666666666666666666666666666666666'), 18, 1, 1) // wrong chain
+        row(USDC, 6, { usd: 1 }), // ok
+        row(WETH, 18, { usd: null }), // price: null — the collateral wrappers really do come back this way
+        row(UNLISTED, null, { usd: 1 }), // decimals: null
+        row(getAddress('0x4444444444444444444444444444444444444444'), 18, { usd: 0 }), // usd: 0
+        row(getAddress('0x5555555555555555555555555555555555555555'), 18, { usd: -1 }), // usd: negative
+        row('not-an-address', 18, { usd: 1 }),
+        row(getAddress('0x6666666666666666666666666666666666666666'), 18, { usd: 1, chainId: 1 }) // wrong chain
       ]
     })
     await source.refresh()
@@ -139,7 +144,7 @@ describe('createTokenPriceSource', () => {
   })
 
   it('treats a price with no usable 1e8 precision as unpriced rather than as zero', async () => {
-    const source = sourceWith({ data: [row(USDC, 6, 1e-12)] })
+    const source = sourceWith({ data: [row(USDC, 6, { usd: 1e-12 })] })
     await source.refresh()
     expect(usdValueIn(source.table(), USDC, 1_000_000n)).toBeNull()
   })
@@ -152,7 +157,7 @@ describe('createTokenPriceSource', () => {
       chainId: 8453,
       logger: NOOP_LOGGER,
       sleep: async () => {},
-      fetchImpl: async () => jsonResponse({ data: [row(USDC, 6, 1)] }, status)
+      fetchImpl: async () => jsonResponse({ data: [row(USDC, 6, { usd: 1 })] }, status)
     })
     await source.refresh()
     expect(usdValueIn(source.table(), USDC, 1_000_000n)).toBe(100_000_000n)
@@ -161,6 +166,22 @@ describe('createTokenPriceSource', () => {
     // Contractually non-throwing: ranking degrades, it never fails closed.
     await expect(source.refresh()).resolves.toBeUndefined()
     expect(usdValueIn(source.table(), USDC, 1_000_000n)).toBe(100_000_000n)
+  })
+
+  it('logs a failed refresh without its error text', async () => {
+    const { lines, logger } = recordLogs()
+    const source = createTokenPriceSource({
+      apiUrl: BASE_URL,
+      apiKey: API_KEY,
+      chainId: 8453,
+      logger,
+      sleep: async () => {},
+      fetchImpl: () => Promise.reject(poisoned(new TypeError(`refused ${SECRET}`)))
+    })
+    await source.refresh()
+    expect(lines.some(line => line.event === 'prices.refresh_failed')).toBe(true)
+    expect(JSON.stringify(lines)).not.toContain(SECRET)
+    expect(JSON.stringify(lines)).not.toContain('rpc.example')
   })
 
   it('retries a 429 honoring retry-after', async () => {
@@ -179,7 +200,7 @@ describe('createTokenPriceSource', () => {
         if (attempts === 1) {
           return jsonResponse({ error: 'slow down' }, 429, { 'retry-after': '0' })
         }
-        return jsonResponse({ data: [row(USDC, 6, 1)] })
+        return jsonResponse({ data: [row(USDC, 6, { usd: 1 })] })
       }
     })
     await source.refresh()
@@ -189,7 +210,7 @@ describe('createTokenPriceSource', () => {
   })
 
   it('replaces a populated snapshot with an empty one', async () => {
-    let body: unknown = { data: [row(USDC, 6, 1)] }
+    let body: unknown = { data: [row(USDC, 6, { usd: 1 })] }
     const source = createTokenPriceSource({
       apiUrl: BASE_URL,
       apiKey: API_KEY,
@@ -216,7 +237,7 @@ describe('createTokenPriceSource', () => {
       chainId: 8453,
       logger: NOOP_LOGGER,
       now: () => 1_234,
-      fetchImpl: async () => jsonResponse({ data: [row(USDC, 6, 1)] })
+      fetchImpl: async () => jsonResponse({ data: [row(USDC, 6, { usd: 1 })] })
     })
     await source.refresh()
     expect(source.snapshot().updatedAt).toBe(1_234)

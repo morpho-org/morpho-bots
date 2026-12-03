@@ -73,8 +73,7 @@ const required = (env: Env, name: string): string => {
 const intEnv = (
   env: Env,
   name: string,
-  def: number,
-  bounds: { min?: number; max?: number } = {}
+  { def, bounds = {} }: { def: number; bounds?: { min?: number; max?: number } }
 ): number => {
   const raw = env[name]?.trim()
   if (!raw) return def
@@ -192,19 +191,18 @@ export const loadConfig = (
     reallocatorPrivateKey,
     vaultWhitelist: addressListEnv(env, 'VAULT_WHITELIST'),
     strategy,
-    reallocationIntervalMs: intEnv(
-      env,
-      'REALLOCATION_INTERVAL_MS',
-      DEFAULT_REALLOCATION_INTERVAL_MS,
-      { min: 1, max: MAX_REALLOCATION_INTERVAL_MS }
-    ),
-    minApyDeltaBips: intEnv(env, 'MIN_APY_DELTA_BIPS', DEFAULT_MIN_APY_DELTA_BIPS, { min: 0 }),
-    minUtilizationDeltaBips: intEnv(
-      env,
-      'MIN_UTILIZATION_DELTA_BIPS',
-      DEFAULT_MIN_UTILIZATION_DELTA_BIPS,
-      { min: 0 }
-    ),
+    reallocationIntervalMs: intEnv(env, 'REALLOCATION_INTERVAL_MS', {
+      def: DEFAULT_REALLOCATION_INTERVAL_MS,
+      bounds: { min: 1, max: MAX_REALLOCATION_INTERVAL_MS }
+    }),
+    minApyDeltaBips: intEnv(env, 'MIN_APY_DELTA_BIPS', {
+      def: DEFAULT_MIN_APY_DELTA_BIPS,
+      bounds: { min: 0 }
+    }),
+    minUtilizationDeltaBips: intEnv(env, 'MIN_UTILIZATION_DELTA_BIPS', {
+      def: DEFAULT_MIN_UTILIZATION_DELTA_BIPS,
+      bounds: { min: 0 }
+    }),
     allowIdleReallocation: boolEnv(env, 'ALLOW_IDLE_REALLOCATION', true),
     dryRun: boolEnv(env, 'DRY_RUN', false),
     kernel: parseKernelSettings(env, chain, { spendBounds: 'fee-cap' }),

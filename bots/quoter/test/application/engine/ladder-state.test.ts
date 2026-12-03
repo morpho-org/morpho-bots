@@ -11,7 +11,8 @@ import { derive } from '../../../src/application/engine/world'
 import { validateLadderConfig } from '../../../src/domain/ladder'
 import { MAX_LOSS_FACTOR } from '../../../src/domain/loss-factor'
 import { LadderAdapterError } from '../../../src/errors'
-import { accounting, maker, marketId, world } from './world.fixtures'
+import { ownedPublication } from '../../infrastructure/ladder/ladder-publication.fixtures'
+import { accounting, buyGroup, maker, marketId, world } from './world.fixtures'
 
 const groupId: Hex = `0x${'77'.repeat(32)}`
 const config = validateLadderConfig({
@@ -198,8 +199,7 @@ describe('the resting ladder a market reconstructs', () => {
         groups: [sell],
         ownership: {
           ladderPublications: [
-            {
-              marketId,
+            ownedPublication({
               status: 'confirmed',
               quote: {
                 marketId,
@@ -210,7 +210,7 @@ describe('the resting ladder a market reconstructs', () => {
                 higher: []
               },
               groups: [{ groupId, side: 'lower', rungIndexes: [0], ticks: [4_520n] }]
-            }
+            })
           ]
         },
         consumed: { [groupId]: 100n },
@@ -223,6 +223,224 @@ describe('the resting ladder a market reconstructs', () => {
       value: {
         quote: { lower: [{ index: 0, assets: 300n }] },
         consumption: [{ groupId, consumed: 100n, remainingUnits: 300n }]
+      }
+    })
+  })
+})
+
+describe('what a ladder rests on', () => {
+  const sellId: Hex = `0x${'71'.repeat(32)}`
+  const buyId: Hex = `0x${'72'.repeat(32)}`
+  const strayId: Hex = `0x${'73'.repeat(32)}`
+  const desk = `ladder:${marketId}`
+  const desired = {
+    marketId,
+    centerRateBps: 500n,
+    referenceObservationId: 'hour:1',
+    groupMode: 'shared-rung' as const,
+    lower: [{ index: 0, rateBps: 400n, assets: 10n }],
+    higher: [{ index: 0, rateBps: 600n, assets: 10n }]
+  }
+  const publicationOf = (
+    status: 'reserved' | 'confirmed',
+    groups: readonly { groupId: Hex; side: 'lower' | 'higher' }[]
+  ) =>
+    ownedPublication({
+      status,
+      quote: desired,
+      groups: groups.map(group => ({
+        ...group,
+        rungIndexes: [0],
+        ticks: [group.side === 'lower' ? 4_520n : 4_400n]
+      }))
+    })
+  const settled = publicationOf('confirmed', [
+    { groupId: sellId, side: 'lower' },
+    { groupId: buyId, side: 'higher' }
+  ])
+  const accepted = (funded: readonly Hex[] = [sellId, buyId]) => ({
+    [desk]: { ladder: { desired: [desired], funded } }
+  })
+  const active = (parameters: Parameters<typeof world>[0]) => {
+    const reading = read(world({ book: { ok: true, value: [] }, ...parameters }))
+    if (!reading.active?.ok) throw new Error('expected an active reading')
+    return reading.active.value
+  }
+  const capacityOf = (parameters: Parameters<typeof world>[0]) => {
+    const reading = read(world({ book: { ok: true, value: [] }, ...parameters }))
+    if (!reading.market?.ok) throw new Error('expected a market reading')
+    return reading.market.value.higherRateCapacityAssets ?? 0n
+  }
+
+  test('rests intact on its settled desire while every group it funded is live and untaken', () => {
+    expect(
+      active({ ownership: { ladderPublications: [settled], accepted: accepted() } })
+    ).toMatchObject({ retained: { quote: desired, intact: true } })
+  })
+
+  test('changes once a group it funded is taken, or retired beside an untouched one', () => {
+    expect(
+      active({
+        ownership: { ladderPublications: [settled], accepted: accepted() },
+        consumed: { [buyId]: 1n }
+      }).retained
+    ).toEqual({ quote: desired, intact: false })
+    const withoutBuy = publicationOf('confirmed', [{ groupId: sellId, side: 'lower' }])
+    expect(
+      active({ ownership: { ladderPublications: [withoutBuy], accepted: accepted() } }).retained
+    ).toEqual({ quote: desired, intact: false })
+  })
+
+  test('changes while it holds a group its settled result did not fund', () => {
+    const stray = publicationOf('confirmed', [{ groupId: strayId, side: 'higher' }])
+    expect(
+      active({ ownership: { ladderPublications: [settled, stray], accepted: accepted() } }).retained
+    ).toEqual({ quote: desired, intact: false })
+  })
+
+  test('ignores a group whose cancellation landed', () => {
+    const old = publicationOf('confirmed', [{ groupId: strayId, side: 'higher' }])
+    expect(
+      active({
+        ownership: {
+          ladderPublications: [old, settled],
+          ladderGroupStates: { [sellId]: 'live', [buyId]: 'live', [strayId]: 'cancelled' },
+          accepted: accepted()
+        }
+      })
+    ).toMatchObject({ retained: { intact: true } })
+  })
+
+  test('rests on an intentionally empty result only while it holds nothing', () => {
+    expect(active({ ownership: { accepted: accepted([]) } })).toMatchObject({
+      retained: { quote: desired, intact: true }
+    })
+    expect(
+      active({ ownership: { ladderPublications: [settled], accepted: accepted([]) } }).retained
+    ).toEqual({ quote: desired, intact: false })
+  })
+
+  test('rests on nothing once every group its settled result funded is gone', () => {
+    expect(active({ ownership: { accepted: accepted() } }).retained).toBeUndefined()
+  })
+
+  test('rests on a running operation’s target, whatever its groups’ states', () => {
+    const running = publicationOf('reserved', [{ groupId: strayId, side: 'higher' }])
+    expect(
+      active({
+        ownership: {
+          ladderPublications: [settled, running],
+          ladderGroupStates: {
+            [sellId]: 'withdrawing',
+            [buyId]: 'withdrawing',
+            [strayId]: 'pending'
+          }
+        }
+      })
+    ).toEqual(expect.objectContaining({ retained: { quote: desired, intact: true } }))
+  })
+
+  test('reserves a group withdrawn outside an operation, and blocks a replacement', () => {
+    const withdrawing = {
+      ladderPublications: [settled],
+      ladderGroupStates: { [sellId]: 'live', [buyId]: 'withdrawing' } as const,
+      accepted: accepted()
+    }
+    const groups = [buyGroup(buyId, { maxUnits: 10n, tick: 4_400n })]
+
+    expect(active({ groups, ownership: withdrawing })).toMatchObject({
+      withdrawing: true,
+      retained: { intact: false }
+    })
+    expect(capacityOf({ groups, ownership: withdrawing })).toBe(
+      capacityOf({ groups, ownership: { ladderPublications: [settled] } }) - 10n
+    )
+  })
+
+  test('sizes the same at every poll of an operation, before and after its cancellation lands', () => {
+    const next: Hex = `0x${'74'.repeat(32)}`
+    const running = publicationOf('reserved', [{ groupId: next, side: 'higher' }])
+    const groups = [
+      buyGroup(buyId, { maxUnits: 10n, tick: 4_400n }),
+      buyGroup(next, { maxUnits: 10n, tick: 4_400n })
+    ]
+    const at = (states: Record<Hex, 'live' | 'withdrawing' | 'cancelled' | 'pending'>) =>
+      capacityOf({
+        groups,
+        ownership: { ladderPublications: [settled, running], ladderGroupStates: states }
+      })
+    const before = at({ [sellId]: 'live', [buyId]: 'live', [next]: 'pending' })
+
+    expect(at({ [sellId]: 'withdrawing', [buyId]: 'withdrawing', [next]: 'pending' })).toBe(before)
+    expect(at({ [sellId]: 'cancelled', [buyId]: 'cancelled', [next]: 'live' })).toBe(before)
+  })
+})
+
+describe('a shared member’s live book', () => {
+  test('joins its own sells to the shared buys', () => {
+    const other: Hex = `0x${'12'.repeat(32)}`
+    const sellId: Hex = `0x${'81'.repeat(32)}`
+    const buyId: Hex = `0x${'82'.repeat(32)}`
+    const base = { centerRateBps: 500n, groupMode: 'shared-rung' as const }
+    const shared = {
+      intentId: 'ladder:desk#run.0',
+      deskId: 'ladder:desk',
+      status: 'confirmed' as const,
+      components: {
+        buys: {
+          quotes: [
+            { ...base, marketId, lower: [], higher: [{ index: 0, rateBps: 600n, assets: 10n }] },
+            {
+              ...base,
+              marketId: other,
+              lower: [],
+              higher: [{ index: 0, rateBps: 610n, assets: 10n }]
+            }
+          ],
+          funded: [
+            {
+              groupId: buyId,
+              side: 'higher' as const,
+              rungIndexes: [0],
+              cap: 10n,
+              offers: [
+                { marketId, tick: 4_400n },
+                { marketId: other, tick: 4_400n }
+              ]
+            }
+          ]
+        },
+        [`sells:${marketId}`]: {
+          quotes: [
+            { ...base, marketId, lower: [{ index: 0, rateBps: 400n, assets: 5n }], higher: [] }
+          ],
+          funded: [
+            {
+              groupId: sellId,
+              side: 'lower' as const,
+              rungIndexes: [0],
+              cap: 5n,
+              offers: [{ marketId, tick: 4_520n }]
+            }
+          ]
+        }
+      }
+    }
+    const reading = ladderReading({
+      world: world({ ownership: { ladderPublications: [shared] }, book: { ok: true, value: [] } }),
+      exposure: { ok: false, errorName: 'UnknownError' },
+      config,
+      accounting,
+      deskId: 'ladder:desk'
+    })
+    expect(reading.active).toMatchObject({
+      ok: true,
+      value: {
+        quote: {
+          marketId,
+          lower: [{ index: 0, rateBps: 400n, assets: 5n }],
+          higher: [{ index: 0, rateBps: 600n, assets: 10n }]
+        }
       }
     })
   })

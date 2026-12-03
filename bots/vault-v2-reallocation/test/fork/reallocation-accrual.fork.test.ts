@@ -19,14 +19,9 @@ import { describe, expect, it } from 'vitest'
 import { VaultV2ReallocationLens } from '../../src/state/lens.sol'
 import { VaultV2AccrualReferenceLens } from './reference-lens.sol'
 
-// THE funds-at-risk gate for the read-only accrual projection, mirroring the v1 suite. The production
-// lens does not call `Morpho.accrueInterest`; it projects the same arithmetic read-only so the
-// deployless envelope's STATICCALL dispatch can reach it. This asserts the projection is EXACT by
-// running both lenses at one pinned block and diffing every field reallocation sizing consumes.
-//
-// The fixture is pinned rather than taken from the environment, so CI runs this gate with the
-// `RPC_URL_8453` secret it already sets and nothing more. Gauntlet USDC Prime (V2) on Base: ~$165M,
-// and exactly one MorphoMarketV1 adapter, which is the only shape this bot supports.
+// Compare the projection to real `Morpho.accrueInterest` at one block, without shared math.
+// The pinned Base Gauntlet USDC Prime fixture uses the supported single-adapter shape.
+// CI needs only its existing `RPC_URL_8453`.
 
 const VAULT = getAddress('0x050cE30b927Da55177A4914EC73480238BAD56f0')
 const FORK_BLOCK = 51_600_000n
@@ -163,8 +158,14 @@ async function readBoth(stateOverride?: Parameters<typeof call>[1]['stateOverrid
   const client = makeClient()
   const args = lensArgs()
   const [projected, reference] = await Promise.all([
-    readLensViaCall(client, VaultV2ReallocationLens.with(...args), 'item', stateOverride),
-    readLensViaCall(client, VaultV2AccrualReferenceLens.with(...args), 'array', stateOverride)
+    readLensViaCall(client, VaultV2ReallocationLens.with(...args), {
+      shape: 'item',
+      stateOverride
+    }),
+    readLensViaCall(client, VaultV2AccrualReferenceLens.with(...args), {
+      shape: 'array',
+      stateOverride
+    })
   ])
   return { projected, reference }
 }
@@ -173,8 +174,10 @@ async function readBoth(stateOverride?: Parameters<typeof call>[1]['stateOverrid
 async function readLensViaCall(
   client: Parameters<typeof call>[0],
   compiled: { abi: Abi; address: Address; factory: Address; factoryData: Hex },
-  shape: 'item' | 'array',
-  stateOverride: Parameters<typeof call>[1]['stateOverride']
+  {
+    shape,
+    stateOverride
+  }: { shape: 'item' | 'array'; stateOverride: Parameters<typeof call>[1]['stateOverride'] }
 ): Promise<Row> {
   const { abi } = compiled
   const input = { vault: VAULT, eoa: EOA }

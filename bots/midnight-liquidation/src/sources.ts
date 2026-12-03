@@ -3,13 +3,18 @@ import type { KernelHead } from '@repo/kernel'
 import type { Logger } from '@repo/kit'
 import type { Address, Hex } from 'viem'
 
+import { rpcFailureCode } from '@repo/kit'
 import { lensKey, tryCatch } from '@repo/utils'
 
 import type { BorrowerCandidate } from './discovery/borrowers'
 import type { PositionReading } from './liquidation'
 import type { LensInput, LensOut } from './state/lens.sol'
 
-import { revertReason } from './revert.utils'
+import {
+  CandidatesApiRefusedError,
+  CandidatesApiUnavailableError,
+  MalformedPageError
+} from './errors'
 import { isLiquidatable } from './runner/eligibility'
 
 export type WorldDeps = Readonly<{
@@ -32,6 +37,12 @@ export type Whitelist = Readonly<{
 
 /** One world read: what it writes, and how many pairs discovery handed the lens. */
 type WorldRead = Readonly<{ write: KeyedWrite<PositionReading>; pairs: number }>
+
+const DISCOVERY_CODES = [
+  [CandidatesApiRefusedError, 'api_refused'],
+  [CandidatesApiUnavailableError, 'api_unavailable'],
+  [MalformedPageError, 'api_response_invalid']
+] as const
 
 const failed = (reason: string): WorldRead => ({
   write: { coverage: 'failed', reason },
@@ -61,7 +72,10 @@ export const readWorld = async (
   }
   const discovered = await tryCatch(deps.discover())
   if (discovered.error) {
-    logger.warn('discover.error', { error: revertReason(discovered.error) })
+    const { error } = discovered
+    logger.warn('discover.error', {
+      code: DISCOVERY_CODES.find(([type]) => error instanceof type)?.[1] ?? rpcFailureCode(error)
+    })
     return failed('discovery')
   }
   const { candidates } = discovered.data
@@ -85,7 +99,7 @@ export const readWorld = async (
   }))
   const lens = await tryCatch(deps.readLens(pairs, at))
   if (lens.error) {
-    logger.warn('tick.error', { reason: revertReason(lens.error) })
+    logger.warn('tick.error', { code: rpcFailureCode(lens.error) })
     return failed('lens')
   }
   logger.info('lens.read', { pairs: pairs.length, returned: lens.data.size })

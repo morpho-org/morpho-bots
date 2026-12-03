@@ -14,11 +14,8 @@ export function tryCatch<T, E extends Error = Error>(fn: Promise<T> | (() => T))
     return { data: null, error: error as E }
   }
 
-  // Branch on callable, not on `instanceof Promise`: a thenable that is not a native Promise — most
-  // notably execa's subprocess, which its own typings declare as `extends Promise<Result>` — would
-  // otherwise fall through to the sync path and be *called*, turning every such await into a
-  // `fn is not a function` failure that reads like the awaited operation itself failed.
-  // `Promise.resolve` assimilates a thenable and passes a real Promise straight through.
+  // Distinguish callbacks from thenables by callability, not Promise identity. Execa's
+  // subprocess isn't a native Promise; `Promise.resolve` assimilates it without calling it.
   if (typeof fn === 'function') {
     try {
       return { data: fn(), error: null }

@@ -26,14 +26,18 @@ describe('getCapHeadroom', () => {
     }
     // The accrued position (basis) sits above the stored allocation — headroom shrinks with it,
     // because allocate trues allocation up to the accrued position before the cap check.
-    expect(getCapHeadroom(cap, parseUnits('10500', 6), totalAssets, WAD)).toBe(parseUnits('500', 6))
+    expect(getCapHeadroom(cap, parseUnits('10500', 6), { totalAssets, capBufferWad: WAD })).toBe(
+      parseUnits('500', 6)
+    )
   })
 
   it('treats a WAD relative cap as no relative constraint, never a 100% ceiling', () => {
     // The production shape: fully deployed vault, relativeCap = WAD, huge absolute cap. A binding
     // 100%-of-totalAssets reading would return ~0 here and silently no-op the bot forever.
     const cap = { absolute: parseUnits('1000000', 6), relative: WAD, allocation: totalAssets }
-    expect(getCapHeadroom(cap, totalAssets, totalAssets, WAD)).toBe(parseUnits('900000', 6))
+    expect(getCapHeadroom(cap, totalAssets, { totalAssets, capBufferWad: WAD })).toBe(
+      parseUnits('900000', 6)
+    )
   })
 
   it('applies the buffer and floors at zero', () => {
@@ -43,9 +47,12 @@ describe('getCapHeadroom', () => {
       allocation: parseUnits('10000', 6)
     }
     // Buffered absolute (99.99%) is below the basis → zero headroom.
-    expect(getCapHeadroom(cap, parseUnits('10000', 6), totalAssets, wholePercentToWAD(99.99))).toBe(
-      0n
-    )
+    expect(
+      getCapHeadroom(cap, parseUnits('10000', 6), {
+        totalAssets,
+        capBufferWad: wholePercentToWAD(99.99)
+      })
+    ).toBe(0n)
   })
 
   it('binds on a sub-WAD relative cap when it is the smaller ceiling', () => {
@@ -54,7 +61,9 @@ describe('getCapHeadroom', () => {
       relative: parseUnits('0.1', 18), // 10% of totalAssets = 10k
       allocation: parseUnits('9000', 6)
     }
-    expect(getCapHeadroom(cap, parseUnits('9000', 6), totalAssets, WAD)).toBe(parseUnits('1000', 6))
+    expect(getCapHeadroom(cap, parseUnits('9000', 6), { totalAssets, capBufferWad: WAD })).toBe(
+      parseUnits('1000', 6)
+    )
   })
 })
 
@@ -68,12 +77,10 @@ describe('getDepositableAmount / getWithdrawableAmount', () => {
       rateAtTarget: RATE_AT_TARGET
     })
     // Utilization headroom to 45% target would be huge; the cap allows only ~100 more.
-    const depositable = getDepositableAmount(
-      market,
-      parseUnits('100000', 6),
-      (45n * WAD) / 100n,
-      WAD
-    )
+    const depositable = getDepositableAmount(market, parseUnits('100000', 6), {
+      targetUtilization: (45n * WAD) / 100n,
+      capBufferWad: WAD
+    })
     expect(depositable).toBe(parseUnits('100', 6))
 
     // Accrual drift: the position accrued 40 past the stored allocation; allocate trues the
@@ -82,12 +89,18 @@ describe('getDepositableAmount / getWithdrawableAmount', () => {
       ...market,
       cap: { ...market.cap, allocation: vaultAssets - parseUnits('40', 6) }
     }
-    expect(getDepositableAmount(drifted, parseUnits('100000', 6), (45n * WAD) / 100n, WAD)).toBe(
-      parseUnits('100', 6)
-    )
+    expect(
+      getDepositableAmount(drifted, parseUnits('100000', 6), {
+        targetUtilization: (45n * WAD) / 100n,
+        capBufferWad: WAD
+      })
+    ).toBe(parseUnits('100', 6))
     const driftedAboveCapBase = { ...market, vaultAssets: vaultAssets + parseUnits('40', 6) }
     expect(
-      getDepositableAmount(driftedAboveCapBase, parseUnits('100000', 6), (45n * WAD) / 100n, WAD)
+      getDepositableAmount(driftedAboveCapBase, parseUnits('100000', 6), {
+        targetUtilization: (45n * WAD) / 100n,
+        capBufferWad: WAD
+      })
     ).toBe(parseUnits('60', 6))
   })
 
@@ -106,7 +119,12 @@ describe('getDepositableAmount / getWithdrawableAmount', () => {
       vaultAssets: parseUnits('10000', 6),
       rateAtTarget: RATE_AT_TARGET
     })
-    expect(getDepositableAmount(market, parseUnits('100000', 6), 0n, WAD)).toBe(0n)
+    expect(
+      getDepositableAmount(market, parseUnits('100000', 6), {
+        targetUtilization: 0n,
+        capBufferWad: WAD
+      })
+    ).toBe(0n)
     const emptyMarket = makeMarket({
       utilization: 0n,
       vaultAssets: parseUnits('10000', 6),

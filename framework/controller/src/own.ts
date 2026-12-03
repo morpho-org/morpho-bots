@@ -22,8 +22,7 @@ export const taskEntryOf = <T>(byTask: ByTask<T>, key: string, task: string) => 
 export const withTaskEntry = <T>(
   byTask: ByTask<T>,
   key: string,
-  task: string,
-  value: T | undefined
+  { task, value }: { task: string; value: T | undefined }
 ): ByTask<T> => {
   const { [task]: _, ...others } = entryOf(byTask, key) ?? {}
   const entries = value === undefined ? others : { ...others, [task]: value }

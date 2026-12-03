@@ -7,6 +7,7 @@ import type { WorldOwnership } from '../../../src/application/engine/world'
 
 import { completeBook } from '../../../src/application/engine/complete-book'
 import { LadderAdapterError } from '../../../src/errors'
+import { ownedPublication } from '../../infrastructure/ladder/ladder-publication.fixtures'
 import { buyGroup, intent, maker, marketId, otherMarketId } from './world.fixtures'
 
 const thirdParty: Address = '0x00000000000000000000000000000000000000AA'
@@ -22,6 +23,8 @@ const ownership = (overrides: Partial<WorldOwnership> = {}): WorldOwnership => (
   bootstrapOffers: [],
   heldBuyGroups: [],
   retiredGroupIds: [],
+  ladderGroupStates: {},
+  accepted: {},
   ...overrides
 })
 
@@ -112,8 +115,7 @@ describe('completeBook', () => {
       book({
         ownership: ownership({
           ladderPublications: [
-            {
-              marketId,
+            ownedPublication({
               status: 'reserved',
               quote: {
                 marketId,
@@ -123,17 +125,61 @@ describe('completeBook', () => {
                 higher: []
               },
               groups: [{ groupId: ladderLow, side: 'lower', rungIndexes: [0], ticks: [4_520n] }]
-            }
+            })
           ]
         })
       })
     ).toEqual([{ groupId: ladderLow, marketId, maker, buy: false, tick: 4_520n }])
   })
 
+  test('replays only the offers a group signed in the assessed market', () => {
+    const quoteIn = (market: Hex) => ({
+      marketId: market,
+      centerRateBps: 500n,
+      groupMode: 'shared-rung' as const,
+      lower: [],
+      higher: [{ index: 0, rateBps: 600n, assets: 10n }]
+    })
+    const shared: WorldOwnership['ladderPublications'][number] = {
+      intentId: 'ladder:desk#run.0',
+      deskId: 'ladder:desk',
+      status: 'reserved',
+      components: {
+        buys: {
+          quotes: [quoteIn(marketId), quoteIn(otherMarketId)],
+          funded: [
+            {
+              groupId: ladderLow,
+              side: 'higher',
+              rungIndexes: [0],
+              cap: 10n,
+              offers: [
+                { marketId, tick: 4_400n },
+                { marketId: otherMarketId, tick: 4_800n }
+              ]
+            }
+          ]
+        }
+      }
+    }
+    const ownedBook = (market: Hex) =>
+      book({
+        marketId: market,
+        ownership: ownership({ ladderPublications: [shared] }),
+        consumed: { [ladderLow]: 0n }
+      })
+
+    expect(ownedBook(marketId)).toEqual([
+      { groupId: ladderLow, marketId, maker, buy: true, tick: 4_400n }
+    ])
+    expect(ownedBook(otherMarketId)).toEqual([
+      { groupId: ladderLow, marketId: otherMarketId, maker, buy: true, tick: 4_800n }
+    ])
+  })
+
   test('takes own liquidity from chain consumption, dropping spent and cancelled groups', () => {
-    const publication = {
-      marketId,
-      status: 'reserved' as const,
+    const publication = ownedPublication({
+      status: 'reserved',
       quote: {
         marketId,
         centerRateBps: 500n,
@@ -141,8 +187,8 @@ describe('completeBook', () => {
         lower: [{ index: 0, rateBps: 400n, assets: 10n }],
         higher: []
       },
-      groups: [{ groupId: ladderLow, side: 'lower' as const, rungIndexes: [0], ticks: [4_520n] }]
-    }
+      groups: [{ groupId: ladderLow, side: 'lower', rungIndexes: [0], ticks: [4_520n] }]
+    })
     const withPublication = { ownership: ownership({ ladderPublications: [publication] }) }
 
     expect(book({ ...withPublication, consumed: { [ladderLow]: 10n } })).toEqual([])

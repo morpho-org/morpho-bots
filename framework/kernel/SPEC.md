@@ -15,7 +15,8 @@ releases a signature, and the only code that changes the ledger. Everything hand
 except its own configuration, its validators, its own chain reads, and the effects that sign: `signTx`
 and `signTyped` must sign exactly the payload they are given, at the given nonce and within the given
 fee, and report the hash of the bytes they signed and, for a transaction, the fees and gas limit it
-was signed at. The kernel does not re-check what they return; a ledger records it as given (§6).
+was signed at. The kernel checks that the result has the required fields (§4.5); it trusts the
+signer for their values and does not decode or independently verify the signed bytes (§6).
 
 ## 1. Identities
 
@@ -405,6 +406,14 @@ The irreversible acts are broadcast and release. A signature that stays in the p
 nothing (§5, `signed`), yet every payload passes authorization (§4.2) before it is signed, so the
 kernel never produces a signature it would refuse to expose ("after a typed signature but before its release: the signature died with the process", "typed data whose domain names another chain is refused before anything is signed").
 
+A `Signed` result needs the step's validator reading. A transaction result needs the request's
+terms, a string hash and raw bytes, and three bigint bid fields. A typed result needs a string
+signature. An incomplete result fails the plan before it records a nonce candidate or advances to
+a dependent step. The signer still owns the fee checks (§6) ("refuses a signer completion missing
+%s before recording a nonce or dispatching bytes", "refuses a typed signer completion with no
+signature and never materializes its dependent step", "refuses a signer completion when its step
+lacks a validator reading").
+
 The commit point is the reducer transition at `Signed` (transaction) or slot acquisition (release)
 that passes §4.4. In that one transition:
 
@@ -443,6 +452,12 @@ it would have retired go back to their prior state at once, unless another candi
 that was not withheld still retires them (§5). The recovery controller then neutralizes them
 again, and a withheld recovery candidate no longer counts as contesting its nonce (`nonces.test.ts`,
 "a withheld recovery neutralizer hands its entry back, and recovery occupies the nonce again", "a fact that changes during the flush withholds a risk-increasing broadcast; the recorded nonce is filled", "dispatch withholds an act whose simulation block the kernel knows was orphaned").
+
+If a step has no materialized payload, dispatch withholds the act. A transaction dispatch uses
+the pending plan's hash and bytes. If the plan has no pending transaction, the kernel stops unsafe before
+dispatching ("withholds dispatch when a committed step lacks its materialized payload",
+"dispatches the plan's pending bytes rather than the candidate record's copy", "stops unsafe before
+dispatch when a committed plan lacks pending bytes").
 
 This bounds the window in which the kernel knowingly sends obsolete bytes to the time between the
 dispatch check and the network call itself, which is one reducer transition plus the runtime's queue.
@@ -965,7 +980,9 @@ is valid only if its reading retires exactly the ids it claims (review).
 
 The production validator (`@repo/validators`) gives a group one shared cap, in units or in assets,
 and reserves a buy's `loan:<token>` at that cap either way: every tick prices a unit below one
-asset, so a unit cap bounds the assets any fill can pay (review).
+asset, so a unit cap bounds the assets any fill can pay (review). Since Midnight tracks consumption
+per maker and group, not per market, a buy group may span allowlisted markets with one loan token,
+cap and side, and reserves `loan:<token>` once; a sell group stays in one market (review).
 
 ### 9.3 No persistent commitments
 
@@ -1076,6 +1093,13 @@ an unsafe stop", "an unrecorded pending transaction is an open obligation, never
 | **clean stop**     | recovering; no unretired entry; no nonce record (foreign ones included); no executing plan occupying a nonce; no slot held; and `ackedSeq ≥ seq`, so the final flush is acknowledged. Until then the kernel waits in `recovering` |
 | **unsafe stop**    | recovering for `recoveryBoundMs`, a fenced flush, or any failed flush while recovering (including the final one); `report.open` lists every open entry and nonce                                                                  |
 | next start gated   | any durable entry or record: `starting` until resolved or observed, latched while unknown                                                                                                                                         |
+
+A missing required value in private kernel state also stops the kernel as unsafe. The reducer
+keeps the prior state and discards the failed transition's commands. In `stopped`, the guards deny
+signing and handoff, even for recovery or a send with no tracked request ("stops unsafe without
+committing or broadcasting when a held entry loses its origin", "discards a queued broadcast when a
+flush acknowledgement stops unsafe", "denies a previously authorized
+recovery signature once the kernel stops", "denies a %s handoff once the kernel stops").
 
 ## 11. Durable format and crash boundaries
 
@@ -1275,8 +1299,10 @@ that scope is no longer routed once the graph degrades (untested).
 pushing Start").
 A bot process owns its stop lifecycle. On `SIGINT` or `SIGTERM` it pushes `Stop` and emits
 `shutdown` with `signal`. When the runner settles it emits `kernel.stopped` with `outcome`, `reason`
-and `open`, or `runner.failed` with `error`, `origin` and the report fields `outcome`, `reason` and
-`open`, then chooses its process exit code (review).
+and `open`, or `runner.failed` with kit's `runnerFailure` fields: a fixed `code`, never text read
+from the error, and for a failed node its `origin` and the report fields `outcome`, `reason` and
+`open`, and `journalFailed` when its journal failed too. Then it chooses its process exit code
+(review).
 `nodes.activity` is history: what the
 kernel observed and did in each transition. No event retracts an inclusion a later reorg undoes, so
 current inclusion, exposure and plan status are read from `nodes.state`, never accumulated from

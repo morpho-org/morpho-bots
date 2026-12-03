@@ -1,18 +1,24 @@
 import type { JournalEntry, KeyRecord } from '@repo/engine'
-import type { Block, KernelChain, KernelState, LedgerStore, TxPayload } from '@repo/kernel'
+import type { Block, KernelChain, KernelState, TxPayload } from '@repo/kernel'
 import type { Logger } from '@repo/kit'
 import type { Address, Hex } from 'viem'
 
-import { MarketUtils, Offer, Tree } from '@morpho-org/midnight-sdk'
+import { Group, MarketUtils, midnightAbi, Offer, Tree } from '@morpho-org/midnight-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
 import { createGraph, createRunner, describeGraph, keyRecord } from '@repo/engine'
 import { replay } from '@repo/engine/replay'
 import { available, createKernel } from '@repo/kernel'
+import { MemoryStore } from '@repo/kernel/testing'
 import { LIVE_PART_BYTES } from '@repo/kit'
 import { journaledSteps, liveGraph, liveSteps } from '@repo/kit/testing'
-import { midnightCommitmentId, midnightRedemption, midnightTreeWitness } from '@repo/validators'
+import {
+  midnightCancellation,
+  midnightCommitmentId,
+  midnightRedemption,
+  midnightTreeWitness
+} from '@repo/validators'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { zeroAddress } from 'viem'
+import { decodeFunctionData, size, zeroAddress } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -39,6 +45,8 @@ import { LadderAdapterError } from '../../src/errors'
 import { declareQuoter } from '../../src/graph'
 import { VALID_FOR_READS } from '../../src/infrastructure/engine/quoter-sources'
 import { holdingsOf, liveViewOf } from '../../src/infrastructure/kernel/quoter-holdings'
+import { kernelGroups } from '../../src/infrastructure/kernel/quoter-ownership'
+import { durableLadderGroups } from '../../src/infrastructure/ladder/ladder-group-ownership.utils'
 import { createReadClients } from '../../src/infrastructure/provider/read-clients'
 import { createReferenceRates } from '../../src/infrastructure/reference/reference-rates'
 import { dryHosting, quoterKernelConfig, quoterReceiptLogs } from '../../src/kernel'
@@ -68,6 +76,17 @@ const market = {
 }
 const marketId = MarketUtils.toId(market)
 const KEY = `ladder:${marketId.toLowerCase()}`
+/** A second market a shared lend budget quotes beside the first. */
+const memberMarket = {
+  ...market,
+  collateralParams: [
+    {
+      ...market.collateralParams[0]!,
+      oracle: '0x0000000000000000000000000000000000009000' as Address
+    }
+  ]
+}
+const memberId = MarketUtils.toId(memberMarket)
 const NOW = BigInt(Date.UTC(2026, 9, 1) / 1000)
 /** Past the world read's validity: three polls of the ladder's one-second cadence. */
 const PAST_A_READ = 5_000
@@ -238,23 +257,6 @@ class HeldChain implements KernelChain {
   }
 }
 
-class MemoryStore implements LedgerStore {
-  text: string | null = null
-  read = () =>
-    Promise.resolve(this.text === null ? null : (JSON.parse(this.text, reviver) as unknown))
-  write = (ledger: unknown) => {
-    this.text = JSON.stringify(ledger, (_k, v: unknown) =>
-      typeof v === 'bigint' ? { $bigint: v.toString() } : v
-    )
-    return Promise.resolve()
-  }
-}
-
-const reviver = (_key: string, value: unknown) =>
-  typeof value === 'object' && value !== null && '$bigint' in value
-    ? BigInt((value as { $bigint: string }).$bigint)
-    : value
-
 const until = async (done: () => boolean, what: string, timeoutMs = 10_000) => {
   const deadline = vi.getRealSystemTime() + timeoutMs
   while (!done()) {
@@ -287,6 +289,7 @@ const reads = (
     credit?: bigint
     withdrawable?: bigint
     maturity?: bigint
+    bookFails?: Hex
   } = {}
 ): WorldReads => ({
   readLatestBlock: async () => ({ number: 1n, hash: `0x${'01'.repeat(32)}`, timestamp: NOW }),
@@ -294,7 +297,10 @@ const reads = (
     throw new Error('these reads prepare nothing')
   },
   readGroups: async () => [],
-  readBook: async () => [],
+  readBook: async id => {
+    if (held.bookFails?.toLowerCase() === id.toLowerCase()) throw new TypeError('fetch failed')
+    return []
+  },
   readPositions: async ids =>
     Promise.allSettled(
       ids.map(async id => {
@@ -327,8 +333,10 @@ const reads = (
 const heldHosting = (
   config: ConfigService,
   chain: HeldChain,
-  store: MemoryStore,
-  simulate: (payload: TxPayload) => boolean = () => true
+  {
+    store,
+    simulate = () => true
+  }: { store: MemoryStore; simulate?: (payload: TxPayload) => boolean }
 ): NonNullable<Parameters<typeof startQuoterEngine>[0]['kernel']> => ({
   config: quoterKernelConfig(config, maker),
   store,
@@ -409,6 +417,7 @@ const quoter = async (
       credit?: bigint
       withdrawable?: bigint
       maturity?: bigint
+      bookFails?: Hex
     }
     /** Environment beside the scenario's own. */
     environment?: Readonly<Record<string, string>>
@@ -429,11 +438,20 @@ const quoter = async (
     until?: 'settled'
     /** Whether the journal fails to finalize, as a full disk would make it. */
     finalizeFails?: boolean
+    /** The ladder's `maximumTotalExposureAssets`, raised so further markets fit beside the first. */
+    totalExposure?: bigint
+    /** Quotes the default market and {@link memberMarket} under one shared lend budget. */
+    shared?: true
+    /** Ladder fields replacing the defaults. */
+    ladderFields?: Readonly<Record<string, string>>
   }> = {}
 ) => {
   const ladder = environment.LADDER_MARKETS.replace(
     '"loopIntervalSeconds":"1"',
     `"loopIntervalSeconds":"${overrides.pollSeconds ?? 1}"`
+  ).replace(
+    '"maximumTotalExposureAssets":"20"',
+    `"maximumTotalExposureAssets":"${overrides.totalExposure ?? 20n}"`
   )
   const markets = [
     JSON.parse(ladder)[0],
@@ -441,16 +459,27 @@ const quoter = async (
       ...JSON.parse(ladder)[0],
       marketId: id
     }))
-  ].map(item =>
-    overrides.borrowing
-      ? { ...item, debt: { maximumDebtUnits: '10', stopBorrowingBeforeMaturitySeconds: '0' } }
-      : item
-  )
+  ]
+    .map(item => ({ ...item, ...overrides.ladderFields }))
+    .map(item =>
+      overrides.borrowing
+        ? { ...item, debt: { maximumDebtUnits: '10', stopBorrowingBeforeMaturitySeconds: '0' } }
+        : item
+    )
+  const { marketId: _, ...sharedFields } = markets[0]
   const config = ConfigService.from({
     ...environment,
     ...overrides.environment,
-    MARKET_IDS: [marketId, ...(overrides.others ?? [])].join(','),
-    LADDER_MARKETS: JSON.stringify(markets)
+    MARKET_IDS: [marketId, ...(overrides.shared ? [memberId] : (overrides.others ?? []))].join(','),
+    LADDER_MARKETS: JSON.stringify(
+      overrides.shared
+        ? {
+            ...sharedFields,
+            sharedLendBudget: true,
+            markets: [{ marketId }, { marketId: memberId }]
+          }
+        : markets
+    )
   })
   const chain = overrides.chain ?? new HeldChain()
   const store = overrides.store ?? new MemoryStore()
@@ -467,11 +496,77 @@ const quoter = async (
   const prepare = vi.fn<LadderAdapters['prepareReplacement']>(
     setterPreparation(overrides.borrowing === true, overrides.preparing)
   )
+  const sharedPrepare = vi.fn<LadderAdapters['prepareSharedReplacement']>(async request => {
+    await overrides.preparing?.(request.marketIds[0]!)
+    const start = BigInt(++prepared)
+    const paramsOf = (id: Hex) =>
+      id.toLowerCase() === marketId.toLowerCase() ? market : memberMarket
+    const offer = (quote: LadderQuoteSet, buy: boolean, rung: { index: number; assets: bigint }) =>
+      Offer.create({
+        market: paramsOf(quote.marketId),
+        buy,
+        maker,
+        start,
+        expiry: market.maturity,
+        ratifier: setter,
+        tick: (buy ? 6_000n : 6_200n) - BigInt(rung.index) * 8n,
+        maxUnits: rung.assets,
+        continuousFeeCap: 0n,
+        ...(buy ? {} : { reduceOnly: true, receiverIfMakerIsSeller: maker })
+      })
+    const funded = Object.entries(request.components).flatMap(([componentId, quotes]) => {
+      const buy = componentId === 'buys'
+      if (buy) {
+        const rungs = quotes[0]?.higher ?? []
+        return rungs.map(rung => ({
+          componentId,
+          rung,
+          group: Group.create(quotes.map(quote => offer(quote, true, rung)))
+        }))
+      }
+      return quotes.flatMap(quote =>
+        quote.lower.map(rung => ({
+          componentId,
+          rung,
+          group: Group.create([offer(quote, false, rung)])
+        }))
+      )
+    })
+    if (funded.length === 0) return { preparedAtTimestamp: NOW }
+    const tree = Tree.create(funded.map(item => item.group))
+    return {
+      preparedAtTimestamp: NOW,
+      publication: {
+        components: Object.fromEntries(
+          Object.entries(request.components).map(([componentId, quotes]) => [
+            componentId,
+            {
+              quotes,
+              funded: funded
+                .filter(item => item.componentId === componentId)
+                .map(({ group, rung }) => ({
+                  groupId: group.id,
+                  side: componentId === 'buys' ? ('higher' as const) : ('lower' as const),
+                  rungIndexes: [rung.index],
+                  cap: rung.assets,
+                  offers: group.offers.map(item => ({
+                    marketId: MarketUtils.toId(item.market),
+                    tick: item.tick
+                  }))
+                }))
+            }
+          ])
+        ),
+        witness: midnightTreeWitness(tree)
+      }
+    }
+  })
   const validated = vi.fn(async () => {})
   const notices: { intentId: string; notice: string; reason?: string }[] = []
   const advances: { intentId: string; stage: number; block: number }[] = []
   const stops: MonitoringEvent[] = []
   const setups: MonitoringEvent[] = []
+  const cycles: MonitoringEvent[] = []
   const engine: QuoterEngine = await startQuoterEngine({
     config,
     clients: createReadClients(config),
@@ -485,11 +580,15 @@ const quoter = async (
       capacityBytes: 100_000_000
     },
     strategies: { ladder: true, bootstrap: false },
-    kernel: heldHosting(config, chain, store, overrides.simulate),
+    kernel: heldHosting(config, chain, { store, simulate: overrides.simulate }),
     world: reads(overrides.held),
     references,
     adapters: {
-      ladder: () => ({ prepareReplacement: prepare, validateRatified: validated })
+      ladder: () => ({
+        prepareReplacement: prepare,
+        prepareSharedReplacement: sharedPrepare,
+        validateRatified: validated
+      })
     },
     ...(overrides.onEvent && { onEvent: overrides.onEvent }),
     ...(overrides.onStartupSent && { onStartupSent: overrides.onStartupSent }),
@@ -500,6 +599,7 @@ const quoter = async (
       if (event.event === 'kernel.notice') notices.push(event)
       if (event.event === 'kernel.advance') advances.push(event)
       if (event.event === 'kernel.stopped') stops.push(event)
+      if (event.event === 'cycle.completed') cycles.push(event)
       if (event.event.startsWith('setup.')) setups.push(event)
     },
     now: () => clock.at
@@ -511,11 +611,13 @@ const quoter = async (
     clock,
     engine,
     prepare,
+    sharedPrepare,
     validated,
     notices,
     advances,
     stops,
     setups,
+    cycles,
     setRate: (next: bigint) => {
       rate = next
     }
@@ -671,8 +773,8 @@ describe('a Setter workflow across its stages', () => {
     run.chain.mine()
     await until(() => run.prepare.mock.calls.length > 1, 'the replacement preparation')
     const [{ ownership }] = run.prepare.mock.calls.at(-1)!
-    const held = ownership.ladderPublications.flatMap(publication =>
-      publication.groups.map(reference => reference.groupId.toLowerCase())
+    const held = durableLadderGroups(ownership.ladderPublications).map(reference =>
+      reference.groupId.toLowerCase()
     )
     expect(held).toContain(group)
   })
@@ -1124,8 +1226,7 @@ describe('the holdings a sizing decision reads', () => {
     const entry = (
       id: string,
       intentId: string,
-      entryState: 'revoking' | 'live',
-      adopted: boolean
+      { entryState, adopted }: { entryState: 'revoking' | 'live'; adopted: boolean }
     ) => ({
       spec: {
         id,
@@ -1137,7 +1238,7 @@ describe('the holdings a sizing decision reads', () => {
       },
       state: entryState,
       intentId,
-      validator: 'midnight-offers@2',
+      validator: 'midnight-offers@3',
       creators: [],
       deadCreators: [],
       origin: {
@@ -1158,7 +1259,7 @@ describe('the holdings a sizing decision reads', () => {
     ] as const) {
       const held = {
         ...state,
-        entries: { [id]: entry(id, `${KEY}#earlier.0`, entryState, adopted) }
+        entries: { [id]: entry(id, `${KEY}#earlier.0`, { entryState, adopted }) }
       }
       const ownership = holdingsOf(held, [], { v0GroupIds: [] })
       expect(ownership.heldBuyGroups.map(g => g.groupId)).toEqual([offer.group.toLowerCase()])
@@ -1923,7 +2024,7 @@ describe('the live log', () => {
     const account = privateKeyToAccount(environment.MAKER_PRIVATE_KEY as Hex)
     const signed = new Map<string, string>()
     const calldata: string[] = []
-    const held = heldHosting(config, chain, new MemoryStore())
+    const held = heldHosting(config, chain, { store: new MemoryStore() })
     const hosting: typeof held = {
       ...held,
       effects: {
@@ -2095,5 +2196,422 @@ describe('the live log', () => {
     const stopped = await run.engine.stopped.finally(() => clearInterval(finality))
     expect(stopped).toMatchObject({ outcome: 'clean' })
     expect(lateLines()).toBeGreaterThan(0)
+  })
+})
+
+describe('replacements across markets', () => {
+  test('take turns on the book instead of being refused beside each other, and each lands', async () => {
+    const run = await quoter({
+      others: [`0x${'22'.repeat(32)}`, `0x${'33'.repeat(32)}`],
+      totalExposure: 30n
+    })
+    running.push(run.engine)
+    const mining = setInterval(() => run.chain.mine(), 300)
+    await until(
+      () => run.notices.filter(notice => notice.notice === 'settled').length === 3,
+      'every market settled'
+    ).finally(() => clearInterval(mining))
+
+    expect(run.notices.filter(notice => notice.notice === 'refused')).toEqual([])
+    const settled = run.notices.filter(notice => notice.notice === 'settled')
+    expect(new Set(settled.map(notice => notice.intentId.split('#')[0])).size).toBe(3)
+  })
+})
+
+describe('the startup withdrawal of several adopted groups', () => {
+  const OTHERS = [`0x${'22'.repeat(32)}`, `0x${'33'.repeat(32)}`] as const
+  const midnight = getChainAddress(CHAIN_ID, 'midnight')
+
+  /** Three markets, each with one live group, left behind by a run that stopped without withdrawing. */
+  const leftBehind = async () => {
+    const run = await quoter({ others: OTHERS, totalExposure: 30n })
+    running.push(run.engine)
+    const mining = setInterval(() => run.chain.mine(), 300)
+    await until(
+      () => run.notices.filter(notice => notice.notice === 'settled').length === 3,
+      'every market settled'
+    ).finally(() => clearInterval(mining))
+    run.chain.finalize()
+    await until(
+      () => Object.values(run.engine.kernelState()!.nonces).every(n => n.resolution !== undefined),
+      'publication finality'
+    )
+    const groups = run.engine.held()
+    expect(groups).toHaveLength(3)
+    await run.engine.abandon()
+    running = []
+    return { ...run, groups }
+  }
+
+  /** The batch cancellation limit that fits exactly two groups. */
+  const twoGroupBytes = (groups: readonly Hex[]) =>
+    String(size(midnightCancellation(CHAIN_ID, maker, groups.slice(0, 2)).data as Hex))
+
+  test('withdraws them in batches within the limits, and opens the gate only once every batch is included', async () => {
+    const run = await leftBehind()
+    const before = run.chain.sentTo(midnight).length
+    let started = false
+    const restarting = quoter({
+      store: run.store,
+      chain: run.chain,
+      clock: run.clock,
+      others: OTHERS,
+      totalExposure: 30n,
+      environment: { MAX_BATCH_CANCELLATION_DATA_BYTES: twoGroupBytes(run.groups) }
+    })
+    void restarting.then(() => (started = true))
+
+    await until(() => run.chain.sentTo(midnight).length === before + 1, 'the first batch')
+    run.chain.mine()
+    await until(() => run.chain.sentTo(midnight).length === before + 2, 'the second batch')
+    await sleep(200)
+    expect(started).toBe(false)
+    run.chain.mine()
+    const restarted = await restarting
+    running.push(restarted.engine)
+
+    const batches = run.chain
+      .sentTo(midnight)
+      .slice(before)
+      .map(hash => run.chain.payloads.get(hash)!.data as Hex)
+    expect(
+      batches.map(data => decodeFunctionData({ abi: midnightAbi, data }).functionName)
+    ).toEqual(['multicall', 'setConsumed'])
+    expect(batches.map(data => size(data))).toEqual([Number(twoGroupBytes(run.groups)), 100])
+    const adopted = Object.values(restarted.engine.kernelState()!.entries).filter(e => e.adopted)
+    expect(adopted).toHaveLength(3)
+    expect(adopted.every(e => e.state === 'revoking' || e.state === 'retired')).toBe(true)
+    expect(
+      restarted.notices.filter(n => n.intentId.startsWith('startup#')).map(n => n.notice)
+    ).toEqual(['admitted', 'settled', 'admitted', 'settled'])
+  }, 20_000)
+
+  test('refuses to start, sending no withdrawal, when one group alone exceeds the cancellation limit', async () => {
+    const run = await leftBehind()
+    const startupSent: Hex[] = []
+    const mining = setInterval(() => {
+      run.chain.mine()
+      run.chain.finalize()
+    }, 300)
+    await expect(
+      quoter({
+        store: run.store,
+        chain: run.chain,
+        clock: run.clock,
+        others: OTHERS,
+        totalExposure: 30n,
+        environment: { MAX_CANCELLATION_GAS: '60000' },
+        onStartupSent: hash => void startupSent.push(hash)
+      })
+    )
+      .rejects.toMatchObject({
+        name: 'QuoterStartError',
+        cause: { name: 'QuoterTransactionError', operation: 'oversized-cancellation' }
+      })
+      .finally(() => clearInterval(mining))
+    expect(startupSent).toEqual([])
+  }, 20_000)
+})
+
+describe('a ladder replaced as one component', () => {
+  test('rests on a publication that omitted a rung, rather than republishing it each poll', async () => {
+    const run = await ratifying({ held: { credit: 5n } })
+    const [{ desired }] = run.prepare.mock.calls[0]!
+    expect(desired.lower.length).toBeGreaterThan(0)
+    run.chain.mine()
+    await published(run)
+    for (let poll = 0; poll < 3; poll += 1) {
+      run.chain.mine()
+      run.chain.finalize()
+      run.engine.refresh()
+      await until(() => run.engine.steady(), 'a steady poll')
+    }
+    expect(run.prepare).toHaveBeenCalledTimes(1)
+    expect(run.chain.sentTo(setter)).toHaveLength(1)
+  })
+})
+
+describe('a shared lend budget', () => {
+  test('publishes one tree whose buys span both members, then rests on it', async () => {
+    const run = await quoter({ shared: true, totalExposure: 40n })
+    running.push(run.engine)
+    await until(() => run.chain.sentTo(setter).length === 1, 'the ratification')
+    const [request] = run.sharedPrepare.mock.calls[0]!
+    expect(request.marketIds).toHaveLength(2)
+    expect(request.components.buys?.map(quote => quote.marketId.toLowerCase())).toEqual(
+      [marketId, memberId].map(id => id.toLowerCase())
+    )
+    run.chain.mine()
+    await until(
+      () => run.chain.sentTo(getChainAddress(CHAIN_ID, 'midnightMempool')).length === 1,
+      'the publication to be sent'
+    )
+    run.chain.mine()
+    await until(() => run.notices.some(notice => notice.notice === 'settled'), 'the settlement')
+    for (let poll = 0; poll < 3; poll += 1) {
+      run.chain.mine()
+      run.chain.finalize()
+      run.engine.refresh()
+      await until(() => run.engine.steady(), 'a steady poll')
+    }
+    expect(run.sharedPrepare).toHaveBeenCalledTimes(1)
+    expect(run.prepare).not.toHaveBeenCalled()
+    expect(run.engine.held()).toHaveLength(request.components.buys![0]!.higher.length)
+  })
+})
+
+describe('a fill while a replacement cancels', () => {
+  const midnight = getChainAddress(CHAIN_ID, 'midnight')
+  /** Room enough that only the credit a fill adds can move the target. */
+  const roomy = { targetMarketExposureAssets: '100', lowerRateBudgetAssets: '10' }
+
+  /** A published book whose replacement, for a moved reference, has sent its cancellation. */
+  const cancelling = async (parameters: { shared?: true; credit: bigint }) => {
+    const held = { credit: parameters.credit }
+    const run = await ratifying({
+      held,
+      totalExposure: 300n,
+      ladderFields: roomy,
+      ...(parameters.shared && { shared: true })
+    })
+    run.chain.mine()
+    await published(run)
+    run.chain.finalize()
+    await until(
+      () => Object.values(run.kernel().nonces).every(n => n.resolution !== undefined),
+      'first book finality'
+    )
+    const prepared = () => run.prepare.mock.calls.length + run.sharedPrepare.mock.calls.length
+    const before = prepared()
+    run.setRate(600n)
+    await until(() => run.chain.sentTo(midnight).length === 1, 'the replacement cancellation')
+    const replacement = Object.values(run.kernel().plans).find(
+      p => p.status === 'executing' && !p.recovery && p.steps[0]?.payload?.kind === 'tx'
+    )!
+    return { ...run, held, replacement, prepared, before }
+  }
+
+  const cancellationBlock = (run: Awaited<ReturnType<typeof cancelling>>) =>
+    run.chain.mined.get(run.chain.sentTo(midnight)[0]!)!.block
+
+  test.each([{ shared: false }, { shared: true }] as const)(
+    'advances on a fresh read when the fill leaves the target unchanged (shared: $shared)',
+    async ({ shared }) => {
+      const run = await cancelling({ credit: 15n, ...(shared && { shared: true }) })
+      expect(run.prepared()).toBe(run.before + 1)
+      run.held.credit = 20n
+      run.chain.mine()
+      await until(() => run.chain.sentTo(setter).length === 2, 'the replacement ratification')
+      const advance = run.advances.find(a => a.intentId === run.replacement.intentId)
+      expect(advance?.block).toBeGreaterThanOrEqual(cancellationBlock(run))
+      expect(run.prepared()).toBe(run.before + 1)
+    }
+  )
+
+  test.each([{ shared: false }, { shared: true }] as const)(
+    'never advances the old tree, and prepares again from fresh capacity, when the fill moves the target (shared: $shared)',
+    async ({ shared }) => {
+      const run = await cancelling({ credit: 0n, ...(shared && { shared: true }) })
+      run.held.credit = 95n
+      run.chain.mine()
+      run.chain.finalize()
+      await until(() => run.chain.sentTo(setter).length === 2, 'the resized ratification')
+      expect(run.advances.filter(a => a.intentId === run.replacement.intentId)).toEqual([])
+      expect(run.prepared()).toBeGreaterThan(run.before + 1)
+      const buys = shared
+        ? run.sharedPrepare.mock.calls.at(-1)![0].components.buys?.[0]?.higher
+        : run.prepare.mock.calls.at(-1)![0].desired.higher
+      expect(buys?.reduce((sum, rung) => sum + rung.assets, 0n)).toBe(5n)
+    }
+  )
+})
+
+describe('a shared desk superseding its own operation', () => {
+  test('carries every component its running tree publishes, withdrawing nothing it still wants', async () => {
+    const rates = new Map([
+      [marketId.toLowerCase(), 500n],
+      [memberId.toLowerCase(), 500n]
+    ])
+    const references: ReferenceRates = async markets =>
+      markets.map(item => ({
+        ok: true,
+        value: {
+          mode: 'static',
+          rateBps: rates.get(item.marketId.toLowerCase()) ?? 500n,
+          observationId: 'hour:1'
+        }
+      }))
+    const run = await ratifying({
+      shared: true,
+      held: { credit: 5n },
+      totalExposure: 300n,
+      references
+    })
+    const [first] = run.sharedPrepare.mock.calls[0]!
+    expect(Object.keys(first.components).toSorted()).toEqual(
+      ['buys', `sells:${marketId}`, `sells:${memberId}`].toSorted()
+    )
+    rates.set(marketId.toLowerCase(), 600n)
+    run.chain.mine()
+    await until(() => run.sharedPrepare.mock.calls.length === 2, 'the successor preparation')
+    const [successor] = run.sharedPrepare.mock.calls[1]!
+    expect(Object.keys(successor.components)).toContain(`sells:${memberId}`)
+    const mining = setInterval(() => run.chain.mine(), 200)
+    await until(
+      () => run.notices.filter(notice => notice.notice === 'settled').length === 1,
+      'the successor settlement'
+    ).finally(() => clearInterval(mining))
+    run.chain.finalize()
+    await until(() => run.engine.held().length === 3, 'every wanted component live')
+    run.chain.finalize()
+    await until(
+      () => run.notices.some(notice => notice.notice === 'compensated'),
+      'the superseded tree set aside'
+    )
+    const counted = run.cycles.length
+    run.engine.refresh()
+    await until(() => run.cycles.length > counted, 'a poll after the superseded tree ended')
+    expect(run.cycles.filter(event => (event as { status?: string }).status === 'failed')).toEqual(
+      []
+    )
+    const live = kernelGroups(Object.values(run.engine.kernelState()!.entries)).filter(
+      group => group.state === 'live' || group.state === 'exposed'
+    )
+    const sellsIn = (id: Hex) =>
+      live.filter(group =>
+        group.offers.some(
+          offer => !offer.buy && MarketUtils.toId(offer.market).toLowerCase() === id.toLowerCase()
+        )
+      )
+    expect(sellsIn(memberId)).toHaveLength(1)
+    expect(sellsIn(marketId)).toHaveLength(1)
+  })
+
+  test('ends a parked operation at its stage deadline when no successor can be prepared, then recovers', async () => {
+    const rates = new Map([[marketId.toLowerCase(), 500n]])
+    const references: ReferenceRates = async markets =>
+      markets.map(item => ({
+        ok: true,
+        value: {
+          mode: 'static',
+          rateBps: rates.get(item.marketId.toLowerCase()) ?? 500n,
+          observationId: 'hour:1'
+        }
+      }))
+    const failing = { now: false }
+    const run = await ratifying({
+      shared: true,
+      held: { credit: 5n },
+      totalExposure: 300n,
+      references,
+      preparing: async () => {
+        if (failing.now) throw new LadderAdapterError('book-response')
+      }
+    })
+    const parked = Object.values(run.kernel().plans).find(
+      plan => plan.recovery === undefined && plan.status === 'executing'
+    )!
+    failing.now = true
+    rates.set(marketId.toLowerCase(), 600n)
+    run.chain.mine()
+    await until(() => run.sharedPrepare.mock.calls.length >= 2, 'the failed successor preparation')
+    run.clock.at = parked.notAfter + PAST_A_READ
+    await sleep(50)
+    run.chain.mine()
+    await until(() => noticesOf(run, parked.intentId).includes('compensating'), 'the deadline')
+    expect(
+      run.notices.find(n => n.intentId === parked.intentId && n.notice === 'compensating')?.reason
+    ).toBe('evidence expired')
+    failing.now = false
+    const mining = setInterval(() => {
+      run.chain.mine()
+      run.chain.finalize()
+    }, 200)
+    await until(() => run.chain.sentTo(setter).length === 2, 'the recovered ratification').finally(
+      () => clearInterval(mining)
+    )
+  })
+
+  test('retires its whole running tree when a member read fails, then republishes what it wants', async () => {
+    const held: { credit: bigint; bookFails?: Hex } = { credit: 5n }
+    const run = await ratifying({ shared: true, held, totalExposure: 300n })
+    held.bookFails = memberId
+    run.chain.mine()
+    const midnight = getChainAddress(CHAIN_ID, 'midnight')
+    await until(() => run.chain.sentTo(midnight).length === 1, 'the withdrawal')
+    const withdrawal = Object.values(run.kernel().plans).find(
+      plan => plan.steps[0]?.payload?.kind === 'tx' && plan.steps[0].payload.to === midnight
+    )!
+    const cancelled = (withdrawal.steps[0]!.payload as { data: Hex }).data
+    const exposed = kernelGroups(Object.values(run.kernel().entries))
+    expect(exposed).toHaveLength(3)
+    for (const group of exposed)
+      expect(cancelled.toLowerCase()).toContain(group.groupId.slice(2).toLowerCase())
+    held.bookFails = undefined
+    const mining = setInterval(() => {
+      run.chain.mine()
+      run.chain.finalize()
+    }, 200)
+    await until(
+      () => run.notices.filter(notice => notice.notice === 'settled').length >= 2,
+      'the republication'
+    ).finally(() => clearInterval(mining))
+    await until(() => run.engine.held().length === 3, 'every wanted component live')
+  })
+})
+
+describe('a desk that wants to replace while another desk writes the book', () => {
+  const other: Hex = `0x${'22'.repeat(32)}`
+  const midnight = getChainAddress(CHAIN_ID, 'midnight')
+
+  test('withdraws its offers at once, then publishes afresh once the book is free', async () => {
+    const rates = new Map<string, bigint>()
+    const references: ReferenceRates = async markets =>
+      markets.map(item => ({
+        ok: true,
+        value: {
+          mode: 'static',
+          rateBps: rates.get(item.marketId.toLowerCase()) ?? 500n,
+          observationId: 'hour:1'
+        }
+      }))
+    const run = await quoter({ others: [other], totalExposure: 30n, references })
+    running.push(run.engine)
+    const mining = setInterval(() => run.chain.mine(), 200)
+    await until(
+      () => run.notices.filter(notice => notice.notice === 'settled').length === 2,
+      'both desks live'
+    ).finally(() => clearInterval(mining))
+    const cancels = run.chain.sentTo(midnight).length
+    const ratifications = run.chain.sentTo(setter).length
+    rates.set(marketId.toLowerCase(), 600n)
+    rates.set(other.toLowerCase(), 600n)
+    run.engine.refresh()
+    await until(
+      () => run.chain.sentTo(midnight).length === cancels + 2,
+      'the first desk’s cancel and the second desk’s withdrawal'
+    )
+    expect(run.chain.sentTo(setter)).toHaveLength(ratifications)
+    const publishing = setInterval(() => {
+      run.chain.mine()
+      run.chain.finalize()
+    }, 200)
+    const settled = () => run.notices.filter(notice => notice.notice === 'settled').length
+    await until(
+      () => run.chain.sentTo(setter).length === ratifications + 2 && settled() === 5,
+      'both desks republished: the first desk’s replacement, the second’s withdrawal and its replacement'
+    )
+    await until(() => run.engine.held().length === 2, 'one live book per desk').finally(() =>
+      clearInterval(publishing)
+    )
+    for (const id of [marketId, other])
+      expect(liveViewOf(run.engine.kernelState(), `ladder:${id.toLowerCase()}`).live).toHaveLength(
+        1
+      )
+    expect(run.notices.filter(notice => notice.notice === 'refused')).toEqual([])
+    expect(run.cycles.filter(event => (event as { status?: string }).status === 'failed')).toEqual(
+      []
+    )
+    expect(run.engine.kernelState()?.lifecycle.kind).toBe('running')
   })
 })

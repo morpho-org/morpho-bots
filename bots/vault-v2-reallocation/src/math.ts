@@ -56,10 +56,8 @@ export const getUtilizationAfter = (
       side === 'deallocate' ? state.totalSupplyAssets - take : state.totalSupplyAssets + take
   })
 
-// A 0 target is reachable (an APY bound at/below the curve's minimum rate, or an aggregate borrow
-// that rounds to zero) and `wDivDown(_, 0n)` would throw, erroring the whole vault every pass.
-// Depositing toward 0% utilization is unachievable and a 0-utilization market has nothing a
-// withdrawal target constrains, so both moves size to 0 via the `undefined` ratio.
+// A zero target would make the ratio divide by zero. Neither depositing toward 0% utilization
+// nor withdrawing from a market already at 0% gives a valid leg; size both to zero.
 const getUtilizationRatio = (state: MarketState, targetUtilization: bigint): bigint | undefined =>
   targetUtilization === 0n ? undefined : MathLib.wDivDown(getUtilization(state), targetUtilization)
 
@@ -97,8 +95,7 @@ export const getWithdrawableAmount = (
 export const getCapHeadroom = (
   cap: CapState,
   basis: bigint,
-  totalAssets: bigint,
-  capBufferWad: bigint
+  { totalAssets, capBufferWad }: { totalAssets: bigint; capBufferWad: bigint }
 ): bigint => MathLib.zeroFloorSub(getBufferedCeiling(cap, totalAssets, capBufferWad), basis)
 
 // The binding buffered ceiling across both cap dimensions (see {@link getCapHeadroom} for the
@@ -112,15 +109,12 @@ const getBufferedCeiling = (cap: CapState, totalAssets: bigint, capBufferWad: bi
   )
 }
 
-// A pool can start UNDER water: accrual or a curator's cap reduction can leave the effective
-// allocation above the buffered ceiling. The deficit must be repaid by deallocations before any
-// credit becomes headroom — otherwise an allocation could restore the over-cap balance the plan's
-// own deallocations just relieved.
+// Accrual or a cap reduction can leave allocation above the ceiling. Apply deallocation
+// credits to that deficit before creating headroom, or allocations can put it over cap again.
 const getCapRoom = (
   cap: CapState,
   basis: bigint,
-  totalAssets: bigint,
-  capBufferWad: bigint
+  { totalAssets, capBufferWad }: { totalAssets: bigint; capBufferWad: bigint }
 ): CapRoom => {
   const ceiling = getBufferedCeiling(cap, totalAssets, capBufferWad)
   return {
@@ -144,17 +138,14 @@ const accrualDrift = (marketData: VaultV2MarketData): bigint =>
 export const getDepositableAmount = (
   marketData: VaultV2MarketData,
   totalAssets: bigint,
-  targetUtilization: bigint,
-  capBufferWad: bigint
+  { targetUtilization, capBufferWad }: { targetUtilization: bigint; capBufferWad: bigint }
 ): bigint =>
   MathLib.min(
     getDepositToUtilization(marketData.state, targetUtilization),
-    getCapHeadroom(
-      marketData.cap,
-      MathLib.max(marketData.cap.allocation, marketData.vaultAssets),
+    getCapHeadroom(marketData.cap, MathLib.max(marketData.cap.allocation, marketData.vaultAssets), {
       totalAssets,
       capBufferWad
-    )
+    })
   )
 
 /**
@@ -181,21 +172,17 @@ export const createDepositPools = (vaultData: VaultV2Data, capBufferWad: bigint)
     driftByCollateral.set(key, (driftByCollateral.get(key) ?? 0n) + accrualDrift(marketData))
   }
   return {
-    adapter: getCapRoom(
-      vaultData.adapterCap,
-      vaultData.adapterCap.allocation + totalDrift,
-      vaultData.totalAssets,
+    adapter: getCapRoom(vaultData.adapterCap, vaultData.adapterCap.allocation + totalDrift, {
+      totalAssets: vaultData.totalAssets,
       capBufferWad
-    ),
+    }),
     byCollateral: new Map(
       Object.entries(vaultData.collateralCaps).map(([token, cap]) => [
         getAddress(token),
-        getCapRoom(
-          cap,
-          cap.allocation + (driftByCollateral.get(getAddress(token)) ?? 0n),
-          vaultData.totalAssets,
+        getCapRoom(cap, cap.allocation + (driftByCollateral.get(getAddress(token)) ?? 0n), {
+          totalAssets: vaultData.totalAssets,
           capBufferWad
-        )
+        })
       ])
     )
   }

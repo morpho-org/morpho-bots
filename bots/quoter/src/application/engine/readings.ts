@@ -24,7 +24,20 @@ export type LadderReading = Readonly<{
   block: number
   guard: Read<LossFactorObservation>
   /** Absent when the guard halted lending, which skips every other read. */
-  active?: Read<{ quote?: LadderQuoteSet; consumption: readonly LadderGroupConsumption[] }>
+  active?: Read<{
+    /** The live book: the newest publication's rungs at their remaining sizes. */
+    quote?: LadderQuoteSet
+    consumption: readonly LadderGroupConsumption[]
+    /**
+     * What the ladder rests on: a running operation's target, else its last settled desire, which
+     * is `intact` only while every group it funded is live and untaken and the ladder holds no other.
+     */
+    retained?: Readonly<{ quote: LadderQuoteSet; intact: boolean }>
+    /** A group of the ladder is being withdrawn outside an operation, so no replacement starts. */
+    withdrawing?: true
+    /** An operation of the ladder runs, which a successor must supersede rather than leave parked. */
+    running?: true
+  }>
   market?: Read<LadderMarketState>
 }>
 

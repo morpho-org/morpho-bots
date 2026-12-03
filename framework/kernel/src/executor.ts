@@ -111,12 +111,17 @@ export const createExecutor = (options: ExecutorOptions) => {
   const run = <T>(
     port: ExecutorPort,
     request: number,
-    work: (signal: AbortSignal) => Promise<T>,
-    outcome: {
-      done: (result: T) => KernelEvent
-      failed: KernelEvent | (() => KernelEvent)
-      limitMs?: number
-      timedOut?: () => KernelEvent
+    {
+      work,
+      outcome
+    }: {
+      work: (signal: AbortSignal) => Promise<T>
+      outcome: {
+        done: (result: T) => KernelEvent
+        failed: KernelEvent | (() => KernelEvent)
+        limitMs?: number
+        timedOut?: () => KernelEvent
+      }
     }
   ) =>
     new Promise<void>(settle => {
@@ -160,9 +165,8 @@ export const createExecutor = (options: ExecutorOptions) => {
   const withheld = (port: ExecutorPort, request: number, now: number) => {
     const state = port.state()
     const outstanding = state.outstanding[request]
-    if (outstanding === undefined) return undefined
-    const hash = outstanding.kind === 'broadcast' ? outstanding.hash : undefined
-    return kernel.withholds(state, outstanding.plan, now, hash)
+    const hash = outstanding?.kind === 'broadcast' ? outstanding.hash : undefined
+    return kernel.withholds(state, outstanding?.plan, { now, hash })
   }
 
   /**
@@ -172,8 +176,7 @@ export const createExecutor = (options: ExecutorOptions) => {
   const journaledGuard = (
     port: ExecutorPort,
     note: Pick<GuardVerdict, 'guard' | 'request'>,
-    signal: AbortSignal,
-    judge: (observedAt: number) => string
+    { signal, judge }: { signal: AbortSignal; judge: (observedAt: number) => string }
   ): EffectGuard => {
     const journaled = () => {
       const observedAt = port.now()
@@ -209,8 +212,10 @@ export const createExecutor = (options: ExecutorOptions) => {
     }
     return {
       guard: (signal: AbortSignal): EffectGuard => {
-        const guard = journaledGuard(port, { guard: 'handoff', request }, signal, observedAt =>
-          judge(signal, observedAt)
+        const guard = journaledGuard(
+          port,
+          { guard: 'handoff', request },
+          { signal, judge: observedAt => judge(signal, observedAt) }
         )
         return {
           signal,
@@ -230,22 +235,28 @@ export const createExecutor = (options: ExecutorOptions) => {
 
   /** The signing guard: the kernel's checks at `Signed`, judged as the signer is about to sign. */
   const signGuard = (port: ExecutorPort, request: number, signal: AbortSignal) =>
-    journaledGuard(port, { guard: 'sign', request }, signal, observedAt =>
-      signal.aborted ? 'aborted' : (kernel.signRefusal(port.state(), request, observedAt) ?? 'act')
+    journaledGuard(
+      port,
+      { guard: 'sign', request },
+      {
+        signal,
+        judge: observedAt =>
+          signal.aborted
+            ? 'aborted'
+            : (kernel.signRefusal(port.state(), request, observedAt) ?? 'act')
+      }
     )
 
   const sign = (port: ExecutorPort, command: Extract<Command, { type: 'sign' }>) => {
     const { request } = command
     if (!('nonce' in command)) {
-      return run(
-        port,
-        request,
-        signal => effects.signTyped(command.payload, signGuard(port, request, signal)),
-        {
+      return run(port, request, {
+        work: signal => effects.signTyped(command.payload, signGuard(port, request, signal)),
+        outcome: {
           done: signature => ({ type: 'Signed', request, signature }),
           failed: { type: 'EffectFailed', request }
         }
-      )
+      })
     }
     const { payload, nonce, fee, feeLevel: level, kind, outbid } = command
     const bid: TxBid = {
@@ -258,12 +269,15 @@ export const createExecutor = (options: ExecutorOptions) => {
     }
     const signTx = (signal: AbortSignal) =>
       effects.signTx(payload, bid, signGuard(port, request, signal))
-    return run(port, request, signTx, {
-      done: (signed): KernelEvent =>
-        signed === 'capped'
-          ? { type: kind === 'step' ? 'StepCapReached' : 'FeeCeilingReached', request }
-          : { type: 'Signed', request, hash: signed.hash, raw: signed.raw, bid: signed.bid },
-      failed: { type: 'EffectFailed', request }
+    return run(port, request, {
+      work: signTx,
+      outcome: {
+        done: (signed): KernelEvent =>
+          signed === 'capped'
+            ? { type: kind === 'step' ? 'StepCapReached' : 'FeeCeilingReached', request }
+            : { type: 'Signed', request, hash: signed.hash, raw: signed.raw, bid: signed.bid },
+        failed: { type: 'EffectFailed', request }
+      }
     })
   }
 
@@ -287,24 +301,25 @@ export const createExecutor = (options: ExecutorOptions) => {
       hash,
       outcome: latch.close() ? outcome : 'withheld'
     })
-    return run(port, request, signal => effects.broadcast(command.raw, latch.guard(signal)), {
-      done: outcome => {
-        latch.close()
-        return { type: 'Broadcasted', request, hash, outcome }
-      },
-      failed: () => ended('unknown'),
-      limitMs: sendLimitMs,
-      timedOut: () => (latch.close() ? { type: 'TimedOut', request } : ended('withheld'))
+    return run(port, request, {
+      work: signal => effects.broadcast(command.raw, latch.guard(signal)),
+      outcome: {
+        done: outcome => {
+          latch.close()
+          return { type: 'Broadcasted', request, hash, outcome }
+        },
+        failed: () => ended('unknown'),
+        limitMs: sendLimitMs,
+        timedOut: () => (latch.close() ? { type: 'TimedOut', request } : ended('withheld'))
+      }
     })
   }
 
   const release = (port: ExecutorPort, command: Extract<Command, { type: 'release' }>) => {
     const latch = latchFor(port, command.request)
-    return run(
-      port,
-      command.request,
-      signal => effects.release(command.payload, latch.guard(signal)),
-      {
+    return run(port, command.request, {
+      work: signal => effects.release(command.payload, latch.guard(signal)),
+      outcome: {
         done: outcome => {
           latch.close()
           return { type: 'Released', request: command.request, outcome }
@@ -315,33 +330,39 @@ export const createExecutor = (options: ExecutorOptions) => {
         },
         limitMs: sendLimitMs
       }
-    )
+    })
   }
 
   const execute = (command: Command, port: ExecutorPort): void | Promise<void> => {
     switch (command.type) {
       case 'materialize':
-        return run(port, command.request, signal => effects.materialize(command, signal), {
-          done: ({ payload, witness }) => ({
-            type: 'Materialized',
-            request: command.request,
-            payload,
-            witness
-          }),
-          failed: { type: 'EffectFailed', request: command.request }
+        return run(port, command.request, {
+          work: signal => effects.materialize(command, signal),
+          outcome: {
+            done: ({ payload, witness }) => ({
+              type: 'Materialized',
+              request: command.request,
+              payload,
+              witness
+            }),
+            failed: { type: 'EffectFailed', request: command.request }
+          }
         })
       case 'simulate': {
         const at = simulationHead(port.state())
         if (!at || !port.state().outstanding[command.request]) return
-        return run(port, command.request, signal => effects.simulate(command.payload, at, signal), {
-          done: ok => ({
-            type: 'Simulated',
-            request: command.request,
-            ok,
-            block: at.number,
-            blockHash: at.hash
-          }),
-          failed: { type: 'EffectFailed', request: command.request }
+        return run(port, command.request, {
+          work: signal => effects.simulate(command.payload, at, signal),
+          outcome: {
+            done: ok => ({
+              type: 'Simulated',
+              request: command.request,
+              ok,
+              block: at.number,
+              blockHash: at.hash
+            }),
+            failed: { type: 'EffectFailed', request: command.request }
+          }
         })
       }
       case 'sign':

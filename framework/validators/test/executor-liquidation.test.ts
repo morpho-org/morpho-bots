@@ -134,9 +134,7 @@ const MIDNIGHT_MARKET = {
 const midnightLiquidation = (
   seized: bigint,
   receiver: Hex,
-  callbackTo: Hex,
-  data: Hex,
-  context: Hex
+  { callbackTo, data, context }: { callbackTo: Hex; data: Hex; context: Hex }
 ) =>
   call(
     PROTOCOL,
@@ -149,13 +147,11 @@ const midnightLiquidation = (
   )
 const MIDNIGHT_SUCCESS = keccak256(stringToHex('morpho.midnight.callbackSuccess'))
 const midnightSeizure = (queue: readonly Hex[] = [approveRepay(PROTOCOL)]) =>
-  midnightLiquidation(
-    5n,
-    EXECUTOR,
-    EXECUTOR,
-    callback(queue, MIDNIGHT_SUCCESS),
-    callbackContext(PROTOCOL, 8)
-  )
+  midnightLiquidation(5n, EXECUTOR, {
+    callbackTo: EXECUTOR,
+    data: callback(queue, MIDNIGHT_SUCCESS),
+    context: callbackContext(PROTOCOL, 8)
+  })
 
 describe('executorLiquidationValidator readings', () => {
   const at = (payload: Payload, account: string = ACCOUNT) => ({
@@ -309,23 +305,48 @@ describe('executorLiquidationValidator readings', () => {
           ])
         )
       ),
-      'a write-off': at(tx(exec([midnightLiquidation(0n, ACCOUNT, zeroAddress, '0x', zeroHash)]))),
+      'a write-off': at(
+        tx(
+          exec([
+            midnightLiquidation(0n, ACCOUNT, {
+              callbackTo: zeroAddress,
+              data: '0x',
+              context: zeroHash
+            })
+          ])
+        )
+      ),
       'a write-off paying someone else': at(
-        tx(exec([midnightLiquidation(0n, BORROWER, zeroAddress, '0x', zeroHash)]))
+        tx(
+          exec([
+            midnightLiquidation(0n, BORROWER, {
+              callbackTo: zeroAddress,
+              data: '0x',
+              context: zeroHash
+            })
+          ])
+        )
       ),
       'a write-off with a sweep': at(
-        tx(exec([midnightLiquidation(0n, ACCOUNT, zeroAddress, '0x', zeroHash), sweep(LOAN)]))
+        tx(
+          exec([
+            midnightLiquidation(0n, ACCOUNT, {
+              callbackTo: zeroAddress,
+              data: '0x',
+              context: zeroHash
+            }),
+            sweep(LOAN)
+          ])
+        )
       ),
       'a seizure received elsewhere': at(
         tx(
           exec([
-            midnightLiquidation(
-              5n,
-              BORROWER,
-              EXECUTOR,
-              callback([approveRepay(PROTOCOL)], MIDNIGHT_SUCCESS),
-              callbackContext(PROTOCOL, 8)
-            ),
+            midnightLiquidation(5n, BORROWER, {
+              callbackTo: EXECUTOR,
+              data: callback([approveRepay(PROTOCOL)], MIDNIGHT_SUCCESS),
+              context: callbackContext(PROTOCOL, 8)
+            }),
             ...sweeps
           ])
         )
@@ -333,13 +354,11 @@ describe('executorLiquidationValidator readings', () => {
       'a seizure called back elsewhere': at(
         tx(
           exec([
-            midnightLiquidation(
-              5n,
-              EXECUTOR,
-              BORROWER,
-              callback([approveRepay(PROTOCOL)], MIDNIGHT_SUCCESS),
-              callbackContext(PROTOCOL, 8)
-            ),
+            midnightLiquidation(5n, EXECUTOR, {
+              callbackTo: BORROWER,
+              data: callback([approveRepay(PROTOCOL)], MIDNIGHT_SUCCESS),
+              context: callbackContext(PROTOCOL, 8)
+            }),
             ...sweeps
           ])
         )
@@ -347,13 +366,11 @@ describe('executorLiquidationValidator readings', () => {
       'a callback returning the wrong value': at(
         tx(
           exec([
-            midnightLiquidation(
-              5n,
-              EXECUTOR,
-              EXECUTOR,
-              callback([approveRepay(PROTOCOL)], '0x'),
-              callbackContext(PROTOCOL, 8)
-            ),
+            midnightLiquidation(5n, EXECUTOR, {
+              callbackTo: EXECUTOR,
+              data: callback([approveRepay(PROTOCOL)], '0x'),
+              context: callbackContext(PROTOCOL, 8)
+            }),
             ...sweeps
           ])
         )
@@ -410,22 +427,47 @@ describe.each<LiquidationProtocol>([
   it.each([
     [
       'a payload that is not a transaction',
-      { kind: 'release', channel: 'api', message: {} },
-      ACCOUNT,
-      'only transactions are read'
+      {
+        payload: { kind: 'release', channel: 'api', message: {} },
+        account: ACCOUNT,
+        reason: 'only transactions are read'
+      }
     ],
-    ['value attached', tx(emptyExec, { value: 1n }), ACCOUNT, 'an Executor call carries no value'],
-    ['an account that is not an address', tx(emptyExec), '0xBot', 'the account is not an address'],
+    [
+      'value attached',
+      {
+        payload: tx(emptyExec, { value: 1n }),
+        account: ACCOUNT,
+        reason: 'an Executor call carries no value'
+      }
+    ],
+    [
+      'an account that is not an address',
+      { payload: tx(emptyExec), account: '0xBot', reason: 'the account is not an address' }
+    ],
     [
       'a call other than exec',
-      tx(encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [ACCOUNT, 1n] })),
-      ACCOUNT,
-      'calldata does not decode'
+      {
+        payload: tx(
+          encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [ACCOUNT, 1n] })
+        ),
+        account: ACCOUNT,
+        reason: 'calldata does not decode'
+      }
     ],
-    ['an exec that carries no call', tx(emptyExec), ACCOUNT, 'exec carries no call'],
-    ['calldata that is not hex', tx('0xzz'), ACCOUNT, 'calldata does not decode'],
-    ['an exec with trailing bytes', tx(`${emptyExec}00`), ACCOUNT, 'calldata is not canonical']
-  ])('refuses %s', (_, payload, account, reason) => {
+    [
+      'an exec that carries no call',
+      { payload: tx(emptyExec), account: ACCOUNT, reason: 'exec carries no call' }
+    ],
+    [
+      'calldata that is not hex',
+      { payload: tx('0xzz'), account: ACCOUNT, reason: 'calldata does not decode' }
+    ],
+    [
+      'an exec with trailing bytes',
+      { payload: tx(`${emptyExec}00`), account: ACCOUNT, reason: 'calldata is not canonical' }
+    ]
+  ])('refuses %s', (_, { payload, account, reason }) => {
     expect(read(payload as Payload, account)).toStrictEqual({ ok: false, reason })
   })
 

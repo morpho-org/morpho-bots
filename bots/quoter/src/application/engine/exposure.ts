@@ -15,6 +15,7 @@ import { MAX_LOSS_FACTOR } from '../../domain/loss-factor'
 import { borrowingOpen } from '../../domain/market-maturity'
 import { remainingBuyAssets, remainingCap } from '../../domain/offer-cap'
 import { calculateLadderCapacities } from '../../infrastructure/ladder/ladder-capacity.utils'
+import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils'
 import { strategyRead, valueOf } from './world'
 
 /** A recorded buy group; its cap is absent when no intent was recorded for it. */
@@ -68,6 +69,8 @@ export const spendableCash = (snapshot: Pick<ExposureSnapshot, 'cashBalance' | '
 type KnownBuyGroup = {
   marketIds: readonly Hex[]
   buyTicks: readonly bigint[]
+  /** Markets in which the index lists a buy offer of the group, at its tick. */
+  pricedMarketIds: ReadonlySet<Hex>
   cap?: OfferCap
   indexed: boolean
 }
@@ -86,12 +89,24 @@ const reconciledCap = (
   return indexed.maximum >= durable.maximum ? indexed : durable
 }
 
+/**
+ * A group's indexed buy ticks, or none when the index omits its offer in a market it reserves, so
+ * the group reserves cash at face.
+ */
+const pricingTicks = (group: KnownBuyGroup) =>
+  group.marketIds.every(marketId => group.pricedMarketIds.has(marketId)) ? group.buyTicks : []
+
 const knownBuyGroups = (
   indexedGroups: readonly MakerOfferGroup[],
   durableReservations: readonly DurableBuyReservation[],
   adapterError: OperatorAdapterErrorClass
 ) => {
-  const indexedIds = new Set(indexedGroups.map(group => group.id))
+  const indexedCaps = new Map(indexedGroups.map(group => [group.id, group.cap]))
+  const sellOnly = new Set(
+    indexedGroups
+      .filter(group => group.offers.length > 0 && group.offers.every(offer => !offer.buy))
+      .map(group => group.id)
+  )
   const known = new Map<Hex, KnownBuyGroup>()
   for (const group of indexedGroups) {
     const buys = group.offers.filter(offer => offer.buy)
@@ -103,23 +118,25 @@ const knownBuyGroups = (
         buys.map(offer => offer.marketId)
       ),
       buyTicks: [...(previous?.buyTicks ?? []), ...buys.map(offer => offer.tick)],
+      pricedMarketIds: new Set([
+        ...(previous?.pricedMarketIds ?? []),
+        ...buys.map(offer => offer.marketId)
+      ]),
       cap: group.cap,
       indexed: true
     })
   }
   for (const reservation of durableReservations) {
     const previous = known.get(reservation.groupId)
-    const durableCap = reservation.cap
-    if (indexedIds.has(reservation.groupId)) {
-      if (previous) previous.cap = reconciledCap(previous.cap, durableCap, adapterError)
-      continue
-    }
-    const cap = reconciledCap(previous?.cap, durableCap, adapterError)
+    if (previous === undefined && sellOnly.has(reservation.groupId)) continue
+    const indexedCap = indexedCaps.get(reservation.groupId)
+    const cap = reconciledCap(previous?.cap ?? indexedCap, reservation.cap, adapterError)
     known.set(reservation.groupId, {
       marketIds: addMarkets(previous?.marketIds, reservation.marketIds),
       buyTicks: previous?.buyTicks ?? [],
+      pricedMarketIds: previous?.pricedMarketIds ?? new Set(),
       ...(cap === undefined ? {} : { cap }),
-      indexed: false
+      indexed: indexedCap !== undefined
     })
   }
   return known
@@ -130,23 +147,13 @@ const knownBuyGroups = (
  * persisted caps when known.
  */
 const durableBuyReservations = (ownership: WorldOwnership): DurableBuyReservation[] => {
-  const ladder = ownership.ladderPublications.flatMap(publication =>
-    publication.groups
-      .filter(group => group.side === 'higher')
-      .map(group => {
-        const indexes = new Set(group.rungIndexes)
-        return {
-          groupId: group.groupId,
-          marketIds: [publication.marketId],
-          cap: {
-            kind: 'units' as const,
-            maximum: publication.quote.higher
-              .filter(rung => indexes.has(rung.index))
-              .reduce((sum, rung) => sum + rung.assets, 0n)
-          }
-        }
-      })
-  )
+  const ladder = durableLadderGroups(ownership.ladderPublications)
+    .filter(group => group.side === 'higher')
+    .map(group => ({
+      groupId: group.groupId,
+      marketIds: [...new Set(group.offers.map(offer => offer.marketId))],
+      cap: { kind: 'units' as const, maximum: group.cap }
+    }))
   const offers = new Map(ownership.bootstrapOffers.map(offer => [offer.groupId, offer]))
   const bootstrap = [...new Set([...ownership.bootstrapGroupIds, ...offers.keys()])].map(
     groupId => {
@@ -210,7 +217,7 @@ export const exposureGroups = (
         marketIds: group.marketIds,
         state: group.indexed ? 'indexed-live' : 'reserved-pending',
         remainingAssets: remainingCap(group.cap, groupConsumed),
-        remainingCashAssets: remainingBuyAssets(group.cap, groupConsumed, group.buyTicks)
+        remainingCashAssets: remainingBuyAssets(group.cap, groupConsumed, pricingTicks(group))
       }
     })
 }

@@ -99,39 +99,48 @@ describe('readLedgerGroups', () => {
   test.each([
     [
       'an older format',
-      (ledger: Record<string, unknown>) => ({
-        ...ledger,
-        header: { ...(ledger.header as object), format: 1 }
-      }),
-      signerA,
-      'malformed ledger: unknown format'
+      {
+        edit: (ledger: Record<string, unknown>) => ({
+          ...ledger,
+          header: { ...(ledger.header as object), format: 1 }
+        }),
+        signer: signerA,
+        reason: 'malformed ledger: unknown format'
+      }
     ],
     [
       'a malformed record',
-      (ledger: Record<string, unknown>) => ({ ...ledger, watermarks: { a: -1 } }),
-      signerA,
-      'malformed ledger: malformed watermarks'
+      {
+        edit: (ledger: Record<string, unknown>) => ({ ...ledger, watermarks: { a: -1 } }),
+        signer: signerA,
+        reason: 'malformed ledger: malformed watermarks'
+      }
     ],
     [
       "another signer's ledger",
-      (ledger: Record<string, unknown>) => ledger,
-      signerB,
-      'malformed ledger: bound to another chain or account'
-    ]
-  ])('refuses %s with the kernel reason, reading none of it', async (_, edit, signer, reason) => {
-    const ledger = decodeLedger(ledgerOf(makerA, signerA).text) as unknown as Record<
-      string,
-      unknown
-    >
-    await withLedgers(
-      { [`kernel-${CHAIN}-${signer.toLowerCase()}.json`]: encodeLedger(edit(ledger) as never) },
-      async directory => {
-        const error = await readLedgerGroups(CHAIN, makerA, directory).catch(
-          (value: unknown) => value
-        )
-        expect(error).toBeInstanceOf(LedgerRefusedError)
-        expect((error as LedgerRefusedError).reason).toBe(reason)
+      {
+        edit: (ledger: Record<string, unknown>) => ledger,
+        signer: signerB,
+        reason: 'malformed ledger: bound to another chain or account'
       }
-    )
-  })
+    ]
+  ])(
+    'refuses %s with the kernel reason, reading none of it',
+    async (_, { edit, signer, reason }) => {
+      const ledger = decodeLedger(ledgerOf(makerA, signerA).text) as unknown as Record<
+        string,
+        unknown
+      >
+      await withLedgers(
+        { [`kernel-${CHAIN}-${signer.toLowerCase()}.json`]: encodeLedger(edit(ledger) as never) },
+        async directory => {
+          const error = await readLedgerGroups(CHAIN, makerA, directory).catch(
+            (value: unknown) => value
+          )
+          expect(error).toBeInstanceOf(LedgerRefusedError)
+          expect((error as LedgerRefusedError).reason).toBe(reason)
+        }
+      )
+    }
+  )
 })

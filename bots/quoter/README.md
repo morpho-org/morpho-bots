@@ -221,16 +221,30 @@ not in flight: the outcome of an act that ended since its last report, else its 
 market not in flight that awaits its preparation is left out of the poll and reported once its
 preparation decides; a market in flight may still report `preparing`. A preparation still running
 one poll interval after it starts is reported as a failed `prepare` stage with
-`errorName: "TimeoutError"` and counts toward the market failure budget. A normal SIGINT or SIGTERM
-returns `status: "stopped"`; a halt, a failed decision graph, or a kernel that could not withdraw
-everything returns `status: "halted"` with the controller's halt reason and, when a counted market
-failed, each market's last counted report, and exits with code `1`.
+`errorName: "TimeoutError"` and counts toward the market failure budget. A desk, or a bootstrap
+market, whose
+replacement or redemption waits on another's book write withdraws its live offers at once, with
+`action: "publication-withdrawn"` and `reason: "book-busy"`, and publishes fresh ones once the book
+is free. While that withdrawal runs, its phase reads `in_flight` with detail `book_busy`. One with
+nothing live, or with a plan of its own running, only waits. Waiting on the book never counts toward
+the failure budget: a settled book-busy withdrawal neither charges nor clears it, while one that
+does not settle counts as any failed act. A market still waiting one poll interval after the book
+was first held from it is reported once as `book.held`, with the last plan that executed while
+holding the book, which may have ended since, and the time since the first hold. The trade-off: a
+waiting market shows no offers until its turn, rather than stale offers at terms it no longer wants.
+A normal SIGINT or SIGTERM returns
+`status: "stopped"`; a halt, a failed decision graph, or a kernel that could not withdraw everything
+returns `status: "halted"` with the controller's halt reason and, when a counted market failed, each
+market's last counted report, and exits with code `1`.
 
 `invalidate` is an explicit recovery command and does not run the normal offer-readiness gate. It
 starts the signer's kernel, so run it only while the bot is stopped: two processes on one ledger
 are not detected. With no group argument it cancels every active group the API lists for the
-maker, including configured `V0_OFFER_GROUP_IDS`, and every group the ledger holds, in one
-transaction through the kernel, and waits until the cancellation is final. A group the ledger does
+maker, including configured `V0_OFFER_GROUP_IDS`, and every group the ledger holds, through the
+kernel, in as few transactions as fit the `MAX_CANCELLATION_GAS` and `MAX_BATCH_CANCELLATION_*`
+limits, one after another, and waits until each cancellation is final. It reports each group with
+the hash of the transaction that cancelled it; if a later transaction fails, the groups earlier
+ones cancelled are still reported, and the rest fail with that error. A group the ledger does
 not hold is cancelled as cancel-only: the validator binds it to the same target, selector, amount
 and maker, and it retires nothing in the ledger. Because one Midnight group can cap several offers,
 one cancellation invalidates every offer in that group. With an optional 0x-prefixed bytes32
@@ -427,7 +441,7 @@ Configuration can come from environment variables, a YAML file, or both. YAML fi
 
 Scalar fields override independently. `MARKET_IDS` and `V0_OFFER_GROUP_IDS` each replace their
 complete YAML list. `BOOTSTRAP_MARKETS` and `LADDER_MARKETS` replace the complete YAML `bootstrap` and
-`ladder` lists respectively; arrays are never partially or positionally merged. YAML syntax and
+`ladder` respectively; neither is ever partially or positionally merged. YAML syntax and
 source-safety checks run before overlay,
 then only the effective merged configuration is semantically validated, so replaced invalid values do
 not block startup while parser hazards in replaced sections still do.
@@ -497,7 +511,7 @@ unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from a
 | `REQUEST_TIMEOUT_MS`                | `setup.requestTimeoutMs`              | Optional provider-operation and aggregate pagination timeout in milliseconds. Defaults to `10000`; accepted range is `1` through `120000`.                                                                                                                                                                                                                                                                                                             |
 | `TRANSACTION_RECEIPT_TIMEOUT_MS`    | `setup.transactionReceiptTimeoutMs`   | Optional timeout for confirming an already-submitted transaction, in milliseconds. Defaults to `180000`; accepted range is `1` through `900000`.                                                                                                                                                                                                                                                                                                       |
 | `BOOTSTRAP_MARKETS`                 | `bootstrap`                           | Optional exact JSON array of position-bootstrap entries documented below; defaults to `[]` and replaces the complete YAML `bootstrap` list when supplied.                                                                                                                                                                                                                                                                                              |
-| `LADDER_MARKETS`                    | `ladder`                              | Optional exact JSON array of ladder entries documented below; defaults to `[]` and replaces the complete YAML `ladder` list when supplied.                                                                                                                                                                                                                                                                                                             |
+| `LADDER_MARKETS`                    | `ladder`                              | Optional exact JSON ladder (a list, or shared fields with `markets`) documented below; defaults to `[]` and replaces the complete YAML `ladder` when supplied.                                                                                                                                                                                                                                                                                         |
 | `ACCEPTED_LOSS_FACTOR`              | `markets.acceptedLossFactor`          | Optional JSON object (YAML mapping) from allowlisted market id to its accepted loss factor as a canonical unsigned decimal string, below `type(uint128).max`. An omitted market accepts `0`; lending on a market halts whenever its loss factor differs. Replaces the complete YAML mapping when non-empty; an empty value (as Compose forwards an unset one) is ignored. See [Loss-factor guard](#loss-factor-guard).                                 |
 | `BETTERSTACK_SOURCE_TOKEN`          | —                                     | Optional Better Stack source token. Must be set together with `BETTERSTACK_INGESTING_HOST`; partial configuration emits `logship.misconfigured` and ships nothing.                                                                                                                                                                                                                                                                                     |
 | `BETTERSTACK_INGESTING_HOST`        | —                                     | Optional Better Stack ingest host, with or without an `https://` prefix. Must be set together with `BETTERSTACK_SOURCE_TOKEN`.                                                                                                                                                                                                                                                                                                                         |
@@ -552,8 +566,9 @@ Useful Better Stack source queries/filters include:
 - monitor cycles: `bot:quoter-bot AND event:cycle.completed` plus `workflow`, `action`, or `status`;
 - failures: `bot:quoter-bot AND level:error`, optionally grouped by `event` and `errorName`.
 
-Create the log source, saved queries, and any dashboard/alerting in Better Stack externally;
-this repository does not provision or claim a deployed dashboard URL.
+Create the log source and its label rules in Better Stack yourself. Morpho's own deployment keeps
+its quoter dashboard and alerts as code in its private deploy configuration
+(`deploy/quoter/betterstack/`), which the published package does not include.
 
 Every shipped record carries a named top-level `event` and a flat scalar payload, so Better Stack
 metric expressions can group on it; the `bot.action` fallback is unreachable for this bot.
@@ -587,6 +602,7 @@ no field is human-scaled — resolve decimals downstream from the `loanAsset` ad
 | `offer.consumed`                 | A group's monotonic `consumed` grew since the previous cycle                                              | `marketId`, `side`, `consumedDeltaUnits`, `groupRateBps`, `remainingUnits`, `groupId` _(trace only)_                                                                                                                                                                   |
 | `transaction.settled`            | A submitted transaction confirmed; `marketId` is absent for strategy-wide halt/invalidation cancellations | `workflow`, `marketId?`, `operation`, `txHash` _(trace only)_                                                                                                                                                                                                          |
 | `position.redeemed`              | A redemption withdrew the maker's credit at par and confirmed                                             | `workflow`, `marketId`, `redeemedUnits`, `txHash` _(trace only)_                                                                                                                                                                                                       |
+| `book.held`                      | Other markets' plans held the book from a market for a poll interval; once per such wait                  | `workflow`, `marketId`, `deskId?`, `intentId` _(trace only; the last plan that executed while holding the book, which may have ended since)_, `heldMs` _(since the book was first held from the market, not how long that plan held it)_                               |
 | `setup.check-failed`             | One named setup check failed, blocking readiness                                                          | `check`, `status`                                                                                                                                                                                                                                                      |
 | `setup.check-warning`            | One named setup check warned without blocking readiness                                                   | `check`, `status`                                                                                                                                                                                                                                                      |
 | `signer.policy_violation`        | The signer's policy refused a transaction the kernel asked it to sign                                     | `check`, `reason`, `to`, `nonce`                                                                                                                                                                                                                                       |
@@ -595,6 +611,22 @@ no field is human-scaled — resolve decimals downstream from the `loanAsset` ad
 | `kernel.retired-indexed`         | At most once a minute, while the Morpho API index lists groups the kernel holds retired                   | `count` (most in one read), `maxBlocksSinceRetired`, `maxSecondsSinceRetired` (oldest retirement)                                                                                                                                                                      |
 
 Borrowing markets also report `debtAssets?` and `debtCeilingAssets?` on `position.observed`.
+
+A shared desk's `cycle.completed` also carries `deskId`, `marketIds`, and, once it sizes buys,
+`bindingMarketId` and `bindingCapacityAssets`; its `marketId` is its first member. Each member still
+ships the per-market records an ordinary ladder ships, under its own `marketId`, with `deskId`
+added. A shared buy group's consumption is one count across its members, so its fill ships once,
+as `offer.consumed` under the first member that reports it. A desk-wide record such as
+`guardrail.halted` names the desk and its first member, and a failure caused by one member names
+that member as `failedMarketId`. A ladder whose group is being withdrawn
+outside an operation reports `action: "withdrawing"`.
+Review these dashboards and queries before running a shared lend budget:
+
+- liveness alerts and per-market `cycle.completed` panels, which see a shared desk only under its
+  first member;
+- the failure budget panels, which count a shared desk's failures under that same first member;
+- panels grouped by `action`, which gain `withdrawing`;
+- position, book, and fill panels, which may group or filter by `deskId`.
 
 `txHash` and `groupId` are unbounded trace-only correlation fields: use them to join records, never
 as grouping dimensions. The safe dimensions are `workflow`, `marketId`, `side`, `status`, `stage`,
@@ -724,8 +756,8 @@ headers may embed credentials and are never logged.
 For a local stack, `docker compose --profile otel up` starts a bundled
 collector/Tempo/Prometheus/Loki/Grafana ([`grafana/otel-lgtm`](https://github.com/grafana/docker-otel-lgtm));
 point the bot at `http://otel-lgtm:4318` (from inside compose) or `http://127.0.0.1:4318` (from a
-local `start`) and open Grafana on `http://localhost:3000`. As with Better Stack, this repository
-does not provision or claim a deployed collector or dashboard.
+local `start`) and open Grafana on `http://localhost:3000`. This repository does not provision or
+claim a deployed OpenTelemetry collector or dashboard.
 
 ### YAML schema
 
@@ -745,7 +777,8 @@ The root accepts exactly `chain`, `identity`, `contracts`, `apis`, `markets`, `s
   `maxBatchCancellationGas`, `maxBatchCancellationDataBytes`, `maxRatificationGas`,
   `requestTimeoutMs`, `transactionReceiptTimeoutMs`.
 - `bootstrap`: an ordered list of the exact per-market objects documented below.
-- `ladder`: an ordered list of the exact per-market objects documented below.
+- `ladder`: shared fields with a `markets` list, or an ordered list of complete per-market
+  entries; see [Shared ladder](#shared-ladder).
 
 `setup.maximumLendExposureAssets` was removed. Delete it from existing configuration files:
 unknown keys are rejected and the sanitized error does not name the offending key, so a stale entry
@@ -760,8 +793,8 @@ strings or bare YAML decimal integers without precision loss. Floats, exponent n
 plus signs, surrounding whitespace inside quoted integers, negative unsigned amounts, wrong
 scalar/list/object types, duplicate keys or IDs, aliases, custom tags, prototype keys, unsupported
 keys, and malformed YAML are rejected. Rates and premiums are integer basis points (`100` = one
-percentage point); floats are never coerced. Each YAML `autoRefill` value must be the unquoted
-lowercase plain scalar `true` or `false`. Environment integer values follow the same decimal syntax
+percentage point); floats are never coerced. Each YAML `autoRefill` and `sharedLendBudget` value
+must be the unquoted lowercase plain scalar `true` or `false`. Environment integer values follow the same decimal syntax
 after outer environment whitespace is trimmed.
 
 ### Setup checks
@@ -775,7 +808,9 @@ Setup verifies all of the following from the typed configuration:
   allowance is below one full deployment of the configured buy exposure. Each ladder market
   contributes `min(higherRateBudgetAssets, targetMarketExposureAssets)` — only the higher-rate side
   lends, lower-rate rungs sell existing credit — and each bootstrap market contributes
-  `min(offerSize, creditTarget, maximumMarketExposure)`. Contributions sharing one `marketId` are
+  `min(offerSize, creditTarget, maximumMarketExposure)`. `sharedLendBudget` members contribute their
+  one budget once, capped by their largest `targetMarketExposureAssets`, since members that stop posting
+  leave that one able to bind; a bootstrap on a member market is counted beside it. Contributions sharing one `marketId` are
   summed once and capped by that market's loosest market-exposure bound, so a market configured in
   both workflows is not double counted; the combined sum is then capped by the largest configured
   total-exposure bound across all markets (`maximumTotalExposureAssets` for ladder,
@@ -954,8 +989,52 @@ required.
 The rung limit bounds local allocation to 1,024 offers for a two-sided ladder, a height-10 tree
 below the Midnight SDK's height-20 protocol limit.
 
+#### Shared ladder
+
+`ladder` may be a mapping: every field above except `marketId`, `inventorySkew` and `debt`, plus an
+optional `collateralSpreadBps`, shared by each entry of its `markets` list. An entry names its
+`marketId` and may replace any shared field whole, but not remove one, so `inventorySkew` and `debt`
+are set per entry only. After inheriting, each entry is validated exactly as a
+list entry. A list of complete entries is the same form with nothing shared.
+
+```yaml
+ladder:
+  targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' }
+  quotePremiumBps: '0'
+  maturityPremium: { shape: 'linear', premiumPerYearBps: '50', maximumPremiumBps: '100' }
+  collateralSpreadBps: { default: '30', '0x4200000000000000000000000000000000000006': '0' }
+  spreadBps: '20'
+  # …every other field…
+  markets:
+    - marketId: '0x…'
+    - marketId: '0x…'
+      centerRateBps: '480'
+    - marketId: '0x…'
+      targetMarketExposureAssets: '1'
+```
+
+- `collateralSpreadBps` maps collateral token addresses to signed BPS, with an optional `default`. A
+  market's spread is the highest among its collaterals, excluding its own loan token, which a
+  loan-as-collateral market also lists. A collateral with no spread and no `default`, or a listed token
+  that is no collateral of any market the table prices, refuses the configuration. The spread is added to `quotePremiumBps`. Collateral is read once at startup from
+  the market, through an id-checked read that requires `MIDNIGHT_ADDRESS` to be the chain's
+  canonical Midnight.
+- `centerRateBps` (entry only) fixes the market's whole center: it replaces `targetRate`,
+  `quotePremiumBps`, `maturityPremium` and `collateralSpreadBps`, and may not be set beside them.
+- `sharedLendBudget: true`, shared or per entry, makes the markets one lend budget's members. An
+  entry may set `false` to stay an ordinary ladder. There must be at least two members. Members must
+  agree on `rungCount`, `sizeSkewBps`, `higherRateBudgetAssets`, `minimumOfferAssets` and
+  `maximumTotalExposureAssets`, must use `groupMode: shared-rung`, and must not set `debt`. Rates,
+  bounds, spread, step, `lowerRateBudgetAssets`, `targetMarketExposureAssets`, `inventorySkew` and
+  cadence stay per market. A list entry may not set it.
+
+An ordinary market publishes its own offers, and `maximumTotalExposureAssets` caps the total
+across markets as it does for a list. The members of a shared lend budget publish together; see
+[Shared lend budget](#shared-lend-budget).
+
 For reference `R`, effective center `C = R + quotePremiumBps + maturity premium` (the maturity term
-is zero without a `maturityPremium`). With zero-based rung `k`:
+is zero without a `maturityPremium`; `quotePremiumBps` includes any collateral spread). With
+zero-based rung `k`:
 
 ```text
 lower rate = C - spreadBps / 2 - k * stepBps
@@ -1092,6 +1171,133 @@ Monitoring is interval-based rather than fill-event-driven. With `loopIntervalSe
 consumption is normally reconciled by the next cycle after the current cycle and interval finish;
 provider reads and receipt confirmation add to that wall-clock time. A direct one-shot `ladder`
 command performs the same reconciliation once.
+
+#### Shared lend budget
+
+The members of a `sharedLendBudget` quote one lend budget together, under one controller key,
+`ladder:<keccak256 of the sorted member ids>`. Rung `k`'s buys in every member form one Midnight
+group with one cap, so a taker can sweep the whole budget from any member, and a fill in one member
+reduces what every member shows. Sells stay per member: reduce-only, sized from that member's
+credit and `lowerRateBudgetAssets`, one group per rung in that market.
+
+The budget is sized from the member with the least room:
+
+- A member's room is the least of its cash capacity, its market and total capacities, and its
+  `targetMarketExposureAssets` and `maximumTotalExposureAssets`.
+- `C` is the least room of any posting member, and `B = min(higherRateBudgetAssets, C)`.
+- `B` is spread over the rungs with the shared sizing fields, at the largest member's offer floor.
+- Rung `k` is published only if every posting member can quote it inside its bounds at a tick
+  distinct from its last published rung. Otherwise rung `k` is left out for every member, and its
+  slice is not moved to another rung.
+
+Each member prices its rungs from its own reference, center, spread, step and inventory skew.
+
+A member leaves the buys while it is matured or its loss-factor guard halts lending; a matured
+member's sells are withdrawn. A failed read of any member withdraws the buys, and that member's
+sells when its market or its live book cannot be read; the failure is reported under the desk and
+counts toward its failure budget. A member whose reference is not yet read makes the desk wait,
+and a failed or stale reference halts the bot. A desk never replaces for a crossed book, though
+every publication still clears the book.
+
+An operation parked between its stages sends no successor while its preparation is pending or
+fails, or while a member or reference read cannot be used. It then ends at its stage deadline and
+compensates what it exposed, and the desk prepares afresh. An ordinary ladder behaves the same
+way.
+
+#### Components and replacement
+
+A desk's offers are split into components. An ordinary ladder is one component, `ladder`, so any
+change replaces the whole ladder, as before. A shared desk has `buys`, the shared buys, and
+`sells:<marketId>` for each member.
+
+A component rests while it still desires what it last settled, every group it funded is live and
+untaken, and it holds no other group. Otherwise it changes, and one operation replaces every
+changed component: it cancels their groups, then publishes their new groups in one tree. Resting
+components stay on the book under the publication that created them.
+
+| Event                           | Components replaced               |
+| ------------------------------- | --------------------------------- |
+| A sell fills in one member      | That member's sells               |
+| A buy fills                     | The buys, and that member's sells |
+| One member recenters            | The buys, and that member's sells |
+| A member's inventory skew moves | The buys                          |
+| A fully filled rung retires     | The component that funded it      |
+
+Other rules:
+
+- A result with nothing left to publish is accepted once any cancellation it needed lands, and is
+  not prepared again until its desire changes.
+- While an operation runs and its target no longer equals the desire, its successor carries every
+  component the running tree publishes beside every changed one. Superseding compensates
+  everything the running plan exposed, so the successor republishes or retires each of them. A
+  successor with nothing to publish is a cancellation that carries the target.
+- A withdrawal while an operation runs, such as for a failed member read, also retires every
+  component the running tree publishes, since superseding the operation compensates all of it.
+  The next operation republishes the components still wanted.
+- A group being withdrawn outside an operation, by the dead-man switch or a compensation, stays
+  reserved and blocks any new replacement until it resolves.
+- A replacement that is only proposed keeps every live group affirmed; only an admitted
+  operation's cancellations leave the affirmed set.
+- Every component that prices a member uses that member's one center, so a recentered member's
+  components are replaced together.
+- Preparation refuses a tree when one transaction could not cancel everything the desk would hold
+  after it publishes (`oversized-cancellation`).
+- What each component last settled lives in process memory. Startup withdraws every group an
+  earlier run left, so nothing needs it after a restart.
+
+#### Binding member
+
+The member whose room sets `C` binds every member. A desk's `cycle.completed` names it as
+`bindingMarketId`, with that room as `bindingCapacityAssets`. Credit that lend-side fills pile into
+one member shrinks the shared depth everywhere until you relieve that member:
+
+- let its sells fill, selling the credit back;
+- let it mature, which takes it out of the buys;
+- raise its `targetMarketExposureAssets`; or
+- park it with `sharedLendBudget: false` on its entry, which makes it an ordinary ladder.
+
+When the binding room is the cash or the total, raising one member's cap does not help.
+
+#### Cost of a replacement
+
+The table measures five rungs per side with the Midnight SDK. Publish is intrinsic calldata gas,
+including the 21k base. Cancel is computed as groups × 22.1k cold storage writes. Neither figure is
+a full `estimateGas`, and neither is the bound the bot checks before it publishes (see
+[Cancellation bound](#cancellation-bound)).
+
+| Event                                                  | Members | Cancel (computed) | Publish (intrinsic) | Whole-desk bound checked   |
+| ------------------------------------------------------ | ------- | ----------------- | ------------------- | -------------------------- |
+| Buy fill or recenter (buys and one market's sells)     | 2       | 221k              | 53k                 | 630k                       |
+| Buy fill or recenter                                   | 5       | 221k              | 76k                 | 1.23M                      |
+| Buy fill or recenter                                   | 10      | 221k              | 116k                | 2.23M                      |
+| Sell fill in one market, shared budget unchanged       | any     | 111k              | 35k                 | 30k + 200k × (members + 1) |
+| Republish everything (startup, every member recenters) | 10      | 1.2M              | 210k                | 2.23M                      |
+
+The last column is the bound preparation checks before publishing: `30,000 + 40,000 ×` every group the desk holds afterwards, not just the groups the event replaces. At five rungs per side that is `5 × (members + 1)` groups, so a 10-member desk needs 2.23M even to replace one market's sells.
+
+#### Cancellation bound
+
+Before it publishes, preparation checks that one transaction could cancel every group the desk
+would hold afterwards: the groups it keeps plus the new ones. The fail-closed path may have to
+cancel all of them at once, so a desk whose groups could not be cancelled in one transaction is
+never published. The check fails with `adapterOperation: "oversized-cancellation"`, and the next
+poll prepares again.
+
+The check is a conservative estimate, not an `estimateGas`:
+
+- gas: `30,000 + 40,000 × groups` must fit the signing limit for the cancellation, which is
+  `MAX_BATCH_CANCELLATION_GAS` for two or more groups and `MAX_CANCELLATION_GAS` for one;
+- data: the encoded multicall must fit `MAX_BATCH_CANCELLATION_DATA_BYTES`.
+
+It applies to ordinary ladders too. A `shared-rung` ladder holds up to one group per funded rung on
+each side, and a `per-book` ladder holds two. The largest desk a gas limit `L` admits holds
+`floor((L − 30,000) / 40,000)` groups: at `MAX_BATCH_CANCELLATION_GAS=1000000`, that is 24 groups,
+so a `shared-rung` ladder of up to 12 rungs per side. A shared desk holds one group per buy rung
+plus one per sell rung in each member.
+
+Set `MAX_BATCH_CANCELLATION_GAS` to at least `30,000 + 40,000 ×` the most groups any desk can hold,
+and to at least a fork `estimateGas` of that cancellation. Set `MAX_PUBLICATION_*` from a fork
+`estimateGas` of the largest tree a desk publishes.
 
 #### Shared-rung consumption and inventory movement
 
@@ -1301,6 +1507,20 @@ chain's liveness alerts for it. To upgrade one chain:
 
 Before the deploy, update the dashboards and alerts for the log changes below.
 
+### Rolling back past `midnight-offers@4`
+
+This version records the groups it publishes under validator `midnight-offers@4`, which accepts
+ledgers from `@2` and `@3`. An earlier release registers `midnight-offers@3` and accepts only `@2`,
+and the kernel refuses at startup a ledger holding a version no validator accepts
+([kernel SPEC §9.1](../../framework/kernel/SPEC.md#91-contract), "Versioning"). Once this version
+has written an entry, an earlier release cannot start on its ledger. To roll back one chain:
+
+1. Stop the running bot. Its shutdown cancels every offer group it owns.
+2. Run `invalidate --readonly` and confirm that no offer group remains; cancel any survivor with
+   `invalidate`, or `invalidate <group>` for a group the API has not indexed yet.
+3. Move the ledger, `kernel-<chain>-<signer>.json`, out of `$XDG_STATE_HOME/morpho-quoter-bot`.
+4. Start the earlier version with `KERNEL_ENROLLMENT=enrolling`, then set it back to `enrolled`.
+
 ### Log changes from 0.x
 
 `schemaVersion` is now `5`.
@@ -1367,6 +1587,12 @@ reserved or sent, and is treated as no capacity: any resting bootstrap offer is 
 cycle reports `action: "publication-withheld"`, `reason: "below-minimum-offer"` and the Router's
 `minimumAssets`, without counting toward the failure budget. The same rejection under any other
 binding cap, and every other rejection, still halts the bot at the `decision` stage.
+
+A shared buy group reserves once at its cap in the total, and in full against every member market
+it spans. While the index omits its offer in any of those markets, it reserves cash at face. For a
+shared desk the guarantee holds for every posting member: that member's credit, every reservation
+in its market, and the new shared buys fit its market cap, and all of them fit the cash and the
+total.
 
 The guarantee assumes one writer per maker key, a complete initial maker inventory (every maker group
 is indexed or held by the kernel), and that the first receipt is final. It makes no claim
@@ -1534,6 +1760,8 @@ rates, validates them with the same browser-safe pure parsers used by runtime co
 imports secret, provider, logging, or observability modules. It does not read current offers, balances,
 positions, or a live market book; use storage, cookies, a backend, or network requests; or model runtime
 capacity.
+Ladders are edited as a list of complete entries; the [shared ladder](#shared-ladder) form and its
+collateral spreads are not modelled.
 
 The URL fragment is a strict, bounded, versioned JSON payload containing only `version`, `bootstrap`,
 and `ladder`. Valid edits synchronize with `history.replaceState`; invalid edits leave the last valid

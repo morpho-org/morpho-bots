@@ -29,7 +29,7 @@ liquidation. Around them:
 
 ## Prerequisites
 
-- **Bun** `1.4.4` (package manager) and **Node** `24.22.3` (`.nvmrc`).
+- **Bun** `1.4.5` (package manager) and **Node** `24.22.3` (`.nvmrc`).
 - A chain RPC that both reads and _relays_ transactions — **not** `rpc.morpho.dev/realtime`, which
   acknowledges sends but never broadcasts them.
 - A **funded EOA** (native gas) — the liquidator and the recipient of the end-of-exec token sweeps.
@@ -64,7 +64,7 @@ Env vars (fail-loud on a missing required var, an unknown chain, or a malformed 
 | `ENABLE_LIFI`                                                       | no       | `false`         | Enable LiFi without a key                                                                                                                                                                                                                                                                                                                        |
 | `ALLOW_DETECTION_ONLY`                                              | no       | `false`         | Opt-in: boot with zero venues (discover + log only, skip every liquidation). Without it, zero venues is a startup error                                                                                                                                                                                                                          |
 | `EXCLUDE_COLLATERALS`                                               | no       | —               | Comma-separated collateral deny-list (skipped with `config.no_swap_path`)                                                                                                                                                                                                                                                                        |
-| `ZEROX_BASE_URL` / `ONEINCH_BASE_URL` / `LIFI_BASE_URL`             | no       | —               | Optional per-venue API host overrides                                                                                                                                                                                                                                                                                                            |
+| `ZEROX_BASE_URL` / `ONEINCH_BASE_URL` / `LIFI_BASE_URL`             | no       | —               | Optional venue API host overrides. The 1inch default is `https://api.1inch.com`.                                                                                                                                                                                                                                                                 |
 | `PROBE_STALE_MS` / `PROBE_HTTP_RPS` / `PROBE_LADDER`                | no       | see `config.ts` | Venue-probe cache staleness, isolated probe rate, and ladder sizes (whole collateral tokens — this bot wires no USD price source)                                                                                                                                                                                                                |
 | `MAX_FEE_GWEI`                                                      | yes      | —               | Hard ceiling for fee bumps; at it the bot waits, live, for fees to fall                                                                                                                                                                                                                                                                          |
 | `MAX_ROUTE_IMPACT_BPS`                                              | no       | `500`           | Reject aggregator routes this far below the oracle ref                                                                                                                                                                                                                                                                                           |
@@ -147,9 +147,10 @@ in morpho-infra:
 
 - `dev-8453` follows `bots` main and takes its `env` and `replicas` from the deployment config's
   `values-dev-<chain>.yaml`.
-- `prd-8453` and `prd-4663` take values files from the deployment config and render the chart from
-  the public `morpho-bots` snapshot. The platform team owns their `replicas`, the production kill
-  switch, in morpho-infra; a `replicas` value in the deployment config has no effect.
+- `prd-8453` and `prd-4663` read the chart and values from `bots` main too, so a chart change
+  reaches production on merge. The platform team
+  owns their `replicas`, the production kill switch, in morpho-infra; a `replicas` value in the
+  deployment config has no effect.
 
 Every push to main publishes `bots/blue-liquidation:<commit>` to ECR, built with
 `BUILD_REVISION=<commit>`. A `Releases blue-liq` release's `Image` job adds the tag
@@ -267,8 +268,9 @@ minutes after the account's last transaction on Robinhood, with no operator step
 `kernel.running`. A chain that serves no `safe` tag refuses a fresh enrollment.
 
 Finality must lag the head by less than the kernel's 10-minute reorg window, at least 128 blocks
-(3,000 on Base, 6,000 on Robinhood, 128 on mainnet). A depth at or past it fails at construction, and a tag that lags past it at
-startup stops the kernel as refused, both naming the window. Robinhood's `safe` lags about 14
+(3,000 on Base, 6,000 on Robinhood, 128 on mainnet). A depth at or past it fails startup with
+`startup.error` code `invalid_config`, so check it against those bounds. A tag that lags past it at
+startup stops the kernel as refused, naming the window. Robinhood's `safe` lags about 14
 minutes, so it runs on `FINALITY_4663=50`, about 5 seconds. If finality falls behind the window
 while running, the kernel holds it where it was and raises one `kernel.alarm`; nothing settles until
 finality is back inside.
@@ -526,11 +528,14 @@ For queries and dashboards written against the bot before it ran on the kernel:
   bytes, which is worse than stating nothing. Populate `batch.gas` from the wide event's `fixed_gas`,
   `item_gas_avg` and `item_gas_stddev` once real traffic has been observed; do not guess.
 - **Discovery health**: at boot the bot logs `discovery.startup` with this chain's candidate count
-  and a parsed `MarketParams` sample (or `discovery.startup_error` with the API message; a redirect
-  or a 4xx other than 429, from a bad `MORPHO_API_KEY` or URL, is a fatal `startup.error` instead).
-  Grep those first, then per reading: `discover.error` (an API failure — the read fails and no
-  position changes; transient unless it says the API rejected the key, refused the request or
-  redirected it, which an operator fixes in the runtime secret), `discover.dropped` (malformed rows
+  and a parsed `MarketParams` sample (or `discovery.startup_error`; a redirect or a 4xx other than
+  429, from a bad `MORPHO_API_KEY` or URL, is a fatal `startup.error` with code
+  `candidates_api_refused` instead).
+  Grep those first, then per reading: `discover.error` (the read fails and no position changes; its
+  `code` says where to look: `api_unavailable` is an API outage that clears on its own, `api_refused`
+  means the API rejected the key, refused the request or redirected it, which an operator fixes in
+  the runtime secret, `api_response_invalid` means the API answered with a body the bot can't read, from a
+  changed schema or a misconfigured endpoint, and `market_params_unread` means the RPC failed to read a market's params), `discover.dropped` (malformed rows
   or ids that don't resolve on this chain's singleton — API schema drift or a wrong-deployment
   mismatch), and `discover.max_pages` (pagination backstop hit — under-inclusion, investigate
   immediately). There is no indexer-lag signal anymore: API indexing latency is a coverage concern

@@ -139,11 +139,8 @@ function parseCliArgs(): Args {
   if (!market || !/^0x[0-9a-fA-F]{64}$/.test(market)) {
     throw new Error('--market is required and must be a 32-byte hex market id')
   }
-  // Required rather than defaulted: this is the target bot's MARKETS_API_URL value — the full
-  // endpoint, e.g. https://api.morpho.org/v0/midnight/markets (an origin also works because the
-  // filter falls back to it). The whitelist endpoint decides WHICH deployment's bot will act on the
-  // position, and the bot itself takes it from an operator-set variable rather than the repo.
-  // Defaulting it would pick an environment on the operator's behalf for a run that spends real funds.
+  // Require the target bot's `MARKETS_API_URL` (endpoint or origin): its whitelist decides
+  // which deployment can act on this position. A default would choose where to spend for the operator.
   const marketsApi = values['markets-api']?.trim().replace(/\/$/, '')
   if (!marketsApi) {
     throw new Error(
@@ -432,7 +429,7 @@ async function main() {
 
   const executor = getAddress(Executor.with().address)
   const pairs = [{ id: args.market, borrower: borrower.address, caller: executor }]
-  const before = (await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, pairs)).get(
+  const before = (await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, { pairs })).get(
     lensKey(args.market, borrower.address)
   )
   if (before && (before.hasDebt || before.collaterals.length > 0)) {
@@ -549,7 +546,7 @@ async function main() {
   let out: LensOut | undefined
   for (let attempt = 0; attempt < SIMULATE_RETRIES; attempt++) {
     if (attempt > 0) await sleep(RETRY_DELAY_MS)
-    out = (await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, pairs)).get(
+    out = (await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, { pairs })).get(
       lensKey(args.market, borrower.address)
     )
     if (out?.hasDebt) break

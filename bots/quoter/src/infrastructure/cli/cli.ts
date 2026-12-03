@@ -86,11 +86,8 @@ export class Cli {
    * Configures version, address-only mode, individual workflows, combined monitoring, and invalidation.
    * @param version - Application version provider.
    * @param setup - Lazy readiness-service factory, invoked only for `setup-check`.
-   * @param bootstrap - Lazy bootstrap-run factory, invoked only for `bootstrap`.
-   * @param ladder - Lazy ladder-run factory, invoked only for `ladder`.
-   * @param invalidation - Optional lazy all-groups or one-group invalidation factory.
-   * @param quoterBot - Optional lazy combined setup, bootstrap, and ladder run factory.
-   * @remarks Construction performs no provider calls and does not start writer workflows. The
+   * @remarks Each workflow factory runs only for its own command. Construction performs no
+   * provider calls and does not start writer workflows. The
    * `--readonly` option is a positive Boolean flag and defaults to write-enabled configuration.
    */
   constructor(
@@ -98,16 +95,23 @@ export class Cli {
     setup: (
       options: CliConfigurationOptions
     ) => SetupReadinessService | Promise<SetupReadinessService>,
-    bootstrap: (options: CliConfigurationOptions) => QuoterRunService | Promise<QuoterRunService>,
-    ladder: (options: CliConfigurationOptions) => QuoterRunService | Promise<QuoterRunService>,
-    invalidation?: (
-      options: CliConfigurationOptions
-    ) => OfferInvalidationService | Promise<OfferInvalidationService>,
-    quoterBot?: (
-      options: CliConfigurationOptions
-    ) =>
-      | Pick<QuoterRunService, 'runContinuously'>
-      | Promise<Pick<QuoterRunService, 'runContinuously'>>
+    {
+      bootstrap,
+      ladder,
+      invalidation,
+      quoterBot
+    }: {
+      bootstrap: (options: CliConfigurationOptions) => QuoterRunService | Promise<QuoterRunService>
+      ladder: (options: CliConfigurationOptions) => QuoterRunService | Promise<QuoterRunService>
+      invalidation?: (
+        options: CliConfigurationOptions
+      ) => OfferInvalidationService | Promise<OfferInvalidationService>
+      quoterBot?: (
+        options: CliConfigurationOptions
+      ) =>
+        | Pick<QuoterRunService, 'runContinuously'>
+        | Promise<Pick<QuoterRunService, 'runContinuously'>>
+    }
   ) {
     this.program = new Command()
       .name('morpho-quoter')

@@ -293,30 +293,40 @@ describe('signer key storage configuration', () => {
   test.each([
     [
       'private-key',
-      `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: private-key\n  makerPrivateKey: ${privateKey}`,
-      { KEY_STORAGE_METHOD: ' \t ', MAKER_PRIVATE_KEY: '' },
-      { method: 'private-key', privateKey }
+      {
+        identity: `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: private-key\n  makerPrivateKey: ${privateKey}`,
+        signerEnvironment: { KEY_STORAGE_METHOD: ' \t ', MAKER_PRIVATE_KEY: '' },
+        expectedIdentity: { method: 'private-key', privateKey }
+      }
     ],
     [
       'keystore',
-      `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: keystore\n  keystorePath: /yaml/maker.json\n  keystorePassword: yaml-password`,
       {
-        KEY_STORAGE_METHOD: '',
-        KEYSTORE_PATH: ' \t ',
-        KEYSTORE_PASSWORD: '',
-        KEYSTORE_INTERACTIVE: '   '
-      },
-      { method: 'keystore', path: '/yaml/maker.json', password: 'yaml-password' }
+        identity: `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: keystore\n  keystorePath: /yaml/maker.json\n  keystorePassword: yaml-password`,
+        signerEnvironment: {
+          KEY_STORAGE_METHOD: '',
+          KEYSTORE_PATH: ' \t ',
+          KEYSTORE_PASSWORD: '',
+          KEYSTORE_INTERACTIVE: '   '
+        },
+        expectedIdentity: {
+          method: 'keystore',
+          path: '/yaml/maker.json',
+          password: 'yaml-password'
+        }
+      }
     ],
     [
       'aws',
-      `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: aws\n  awsKmsKeyId: alias/yaml-maker\n  awsRegion: eu-west-1`,
-      { KEY_STORAGE_METHOD: '\n', AWS_KMS_KEY_ID: ' \t', AWS_REGION: '  ' },
-      { method: 'aws', keyId: 'alias/yaml-maker', region: 'eu-west-1' }
+      {
+        identity: `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: aws\n  awsKmsKeyId: alias/yaml-maker\n  awsRegion: eu-west-1`,
+        signerEnvironment: { KEY_STORAGE_METHOD: '\n', AWS_KMS_KEY_ID: ' \t', AWS_REGION: '  ' },
+        expectedIdentity: { method: 'aws', keyId: 'alias/yaml-maker', region: 'eu-west-1' }
+      }
     ]
   ])(
     'blank environment signer selectors do not override valid YAML %s configuration',
-    async (_method, identity, signerEnvironment, expectedIdentity) => {
+    async (_method, { identity, signerEnvironment, expectedIdentity }) => {
       const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-key-storage-blank-env-'))
       directories.push(directory)
       const path = join(directory, 'operator.yaml')
@@ -383,25 +393,31 @@ describe('signer key storage configuration', () => {
   test.each([
     [
       'KEY_STORAGE_METHOD',
-      { KEY_STORAGE_METHOD: 'unsupported' },
-      'unsupported',
-      `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: private-key\n  makerPrivateKey: ${privateKey}`
+      {
+        signerEnvironment: { KEY_STORAGE_METHOD: 'unsupported' },
+        reason: 'unsupported',
+        identity: `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: private-key\n  makerPrivateKey: ${privateKey}`
+      }
     ],
     [
       'MAKER_PRIVATE_KEY',
-      { MAKER_PRIVATE_KEY: 'not-a-private-key' },
-      'invalid-bytes32',
-      `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: private-key\n  makerPrivateKey: ${privateKey}`
+      {
+        signerEnvironment: { MAKER_PRIVATE_KEY: 'not-a-private-key' },
+        reason: 'invalid-bytes32',
+        identity: `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: private-key\n  makerPrivateKey: ${privateKey}`
+      }
     ],
     [
       'KEYSTORE_INTERACTIVE',
-      { KEYSTORE_INTERACTIVE: 'yes' },
-      'invalid-boolean',
-      `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: keystore\n  keystorePath: /yaml/maker.json\n  keystorePassword: yaml-password`
+      {
+        signerEnvironment: { KEYSTORE_INTERACTIVE: 'yes' },
+        reason: 'invalid-boolean',
+        identity: `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: keystore\n  keystorePath: /yaml/maker.json\n  keystorePassword: yaml-password`
+      }
     ]
   ])(
     'non-blank malformed %s still reaches final validation',
-    async (_field, signerEnvironment, reason, identity) => {
+    async (_field, { signerEnvironment, reason, identity }) => {
       const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-key-storage-invalid-env-'))
       directories.push(directory)
       const path = join(directory, 'operator.yaml')

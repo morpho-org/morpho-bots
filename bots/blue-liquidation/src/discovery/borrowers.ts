@@ -8,7 +8,11 @@ import { getAddress, isAddress } from 'viem'
 import type { MarketParams } from '../market'
 import type { MarketParamsResolver } from '../state/market-params'
 
-import { CandidatesApiRefusedError, CandidatesApiResponseError } from '../errors'
+import {
+  CandidatesApiRefusedError,
+  CandidatesApiResponseError,
+  CandidatesApiUnavailableError
+} from '../errors'
 
 /** A discovered (market id, borrower) pair from the candidates API, before params are resolved. */
 type BorrowerId = { marketId: Hex; borrower: Address }
@@ -52,10 +56,8 @@ const MAX_CANDIDATES = PAGE_LIMIT * MAX_DISCOVERY_PAGES
 // Blue Market ids are always bytes32, so require the full 64 hex chars (stricter than bare isHex).
 const MARKET_ID_RE = /^0x[0-9a-fA-F]{64}$/
 
-// Validates and normalizes one raw response row into an id pair, or `null` if malformed. Only
-// `market_id` + `borrower` are read — params come from `idToMarketParams(id)` and the lens re-reads
-// all position state fresh onchain. The id is lowercased to match `marketId()` (keccak256 output) so
-// map keys and log fields agree everywhere.
+// Discovery consumes only market IDs and borrowers. Params and position state come from
+// onchain reads; lowercase IDs match the keys derived by `marketId()`.
 function parseCandidate(row: unknown): BorrowerId | null {
   if (typeof row !== 'object' || row === null) return null
   const { market_id: marketId, borrower } = row as { market_id?: unknown; borrower?: unknown }
@@ -223,14 +225,17 @@ export function createApiCandidateSource(deps: {
           const parsed = await tryCatch(response.json())
           return { data: parsed.error ? undefined : (parsed.data ?? undefined), response }
         },
-        { label, sleep }
+        { label, sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
       )
     )
     if (body.error) {
+      if (status !== undefined && status >= 200 && status < 300) {
+        throw new CandidatesApiResponseError('unparseable body')
+      }
       if (status !== undefined && status >= 300 && status < 500 && status !== 429) {
         throw new CandidatesApiRefusedError(status)
       }
-      throw body.error
+      throw new CandidatesApiUnavailableError({ cause: body.error })
     }
     return parsePage(body.data)
   }

@@ -26,9 +26,10 @@ const positions = () => {
   const g = createGraph('keyed')
   const writes = g.occurrences<KeyedWrite<{ debt: number }>>('positions.writes')
   const level = keyedLevel(g, 'positions', writes)
-  const liquidatable = keyedMap(g, 'liquidatable', level, ({ debt }) =>
-    debt > 0 ? { open: true } : undefined
-  )
+  const liquidatable = keyedMap(g, 'liquidatable', {
+    over: level,
+    project: ({ value: { debt } }) => (debt > 0 ? { open: true } : undefined)
+  })
   const runner = createRunner(g.build())
   return { runner, writes, level, liquidatable }
 }
@@ -319,16 +320,17 @@ const valued = (edge: (node: Node<Price>) => Latest<Price>) => {
   const level = keyedLevel(g, 'positions', writes)
   const prices = g.level<Price>('prices')
   const projected: number[] = []
-  const map = keyedMap(
-    g,
-    'valued',
-    level,
-    ({ debt }, _key, { prices: { price } }) => {
-      projected.push(price)
-      return debt > 0 ? { value: debt * price } : undefined
+  const map = keyedMap(g, 'valued', {
+    over: level,
+    project: ({ value: { debt }, inputs: { prices } }) => {
+      projected.push(prices.price)
+      return debt > 0 ? { value: debt * prices.price } : undefined
     },
-    { with: { prices: edge(prices) }, expiry: (_value, _key, { prices: { until } }) => until }
-  )
+    options: {
+      with: { prices: edge(prices) },
+      expiry: ({ inputs: { prices } }) => prices.until
+    }
+  })
   const statuses: string[] = []
   g.fold('valued.statuses', {
     reads: { map: watch(map) },
@@ -349,7 +351,7 @@ const expiring = () => {
   const writes = g.occurrences<KeyedWrite<{ debt: number }>>('positions.writes')
   const unrelated = g.occurrences<number>('unrelated')
   const level = keyedLevel(g, 'positions', writes)
-  const facts = keyedMap(g, 'facts', level, ({ debt }) => ({ debt }))
+  const facts = keyedMap(g, 'facts', { over: level, project: ({ value: { debt } }) => ({ debt }) })
   const unreadFacts: Keyed<{ debt: number }> = UNREAD
   const seen = g.fold('seen', {
     reads: { facts: watch(facts) },
@@ -572,11 +574,11 @@ describe('a keyed map that reads whole nodes', () => {
   })
 
   it.each([
-    ['shortens its input expiry', 100, 40, 40],
-    ['never extends its input expiry', 100, 400, 100],
-    ['sets an expiry its input lacks', undefined, 40, 40],
-    ['keeps its input expiry when it names none', 100, undefined, 100]
-  ] as const)('an expiry option %s', async (_name, read, until, expiry) => {
+    ['shortens its input expiry', { read: 100, until: 40, expiry: 40 }],
+    ['never extends its input expiry', { read: 100, until: 400, expiry: 100 }],
+    ['sets an expiry its input lacks', { read: undefined, until: 40, expiry: 40 }],
+    ['keeps its input expiry when it names none', { read: 100, until: undefined, expiry: 100 }]
+  ] as const)('an expiry option %s', async (_name, { read, until, expiry }) => {
     const { g, writes, prices, map } = valued(latest)
     const runner = createRunner(g.build())
     runner.push(prices, {
@@ -613,10 +615,13 @@ describe('a keyed map that reads whole nodes', () => {
     const writes = g.occurrences<KeyedWrite<{ debt: number }, ReadAt>>('writes')
     const level = keyedLevel(g, 'level', writes)
     const reads: unknown[] = []
-    const aged = keyedMap(g, 'aged', level, ({ debt }, key, _, read) => {
-      expectTypeOf(read.basis).toEqualTypeOf<ReadAt>()
-      reads.push({ key, ...read })
-      return { debt, readAt: read.basis.readAt }
+    const aged = keyedMap(g, 'aged', {
+      over: level,
+      project: ({ value: { debt }, key, read }) => {
+        expectTypeOf(read.basis).toEqualTypeOf<ReadAt>()
+        reads.push({ key, ...read })
+        return { debt, readAt: read.basis.readAt }
+      }
     })
     const runner = createRunner(g.build())
     const basis = { block: 7, readAt: 70 }
@@ -734,7 +739,11 @@ describe('a keyed map that reads whole nodes', () => {
     const g = createGraph('bad-expiry')
     const writes = g.occurrences<KeyedWrite<number>>('writes')
     const level = keyedLevel(g, 'positions', writes)
-    const map = keyedMap(g, 'projected', level, value => value, { expiry: () => bad })
+    const map = keyedMap(g, 'projected', {
+      over: level,
+      project: ({ value }) => value,
+      options: { expiry: () => bad }
+    })
     const runner = createRunner(g.build())
     runner.push(writes, { coverage: 'complete', entries: { a: 1 }, basis: 1, expiry: 100 })
     await expect(runner.stopped).rejects.toBeInstanceOf(WriteRefusedError)
@@ -747,7 +756,11 @@ describe('a keyed map that reads whole nodes', () => {
     const level = keyedLevel(g, 'positions', g.occurrences<KeyedWrite<number>>('writes'))
     const other = g.level<number>('other')
     expect(() =>
-      keyedMap(g, 'clash', level, value => value, { with: { over: latest(other) } })
+      keyedMap(g, 'clash', {
+        over: level,
+        project: ({ value }) => value,
+        options: { with: { over: latest(other) } }
+      })
     ).toThrow(GraphDefinitionError)
   })
 })

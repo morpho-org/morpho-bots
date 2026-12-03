@@ -67,7 +67,7 @@ encodes and simulates one liquidation. Around them:
 ## Prerequisites
 
 - Node.js `24.22.3` (`nvm use` from the repo root).
-- Bun `1.4.4` (package manager), Node `24.22.3`.
+- Bun `1.4.5` (package manager), Node `24.22.3`.
 - A Base RPC URL.
 - A funded liquidator EOA private key.
 - A deployed permissionless Executor contract. If `EXECUTOOOR_ADDRESS` is unset, the bot uses the
@@ -105,7 +105,7 @@ Environment variables:
 | `ENABLE_LIFI`                                             | no       | `false`                               | Enables the keyless `lifi` venue. Also implicitly enabled when `LIFI_API_KEY` is set.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `LIFI_API_KEY`                                            | no       | —                                     | Optional; LiFi routes keyless, a key only raises its rate limits (and enables the venue). Read at point of use; never logged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `ALLOW_BAD_DEBT_ONLY`                                     | no       | `false`                               | When no venue is enabled, the bot refuses to start unless this is `true` (it then discovers positions, realizes bad debt, and liquidates loan-as-collateral slots, which need no route; it never swap-liquidates, and an unwrap chain counts as a swap here).                                                                                                                                                                                                                                                                                                                                                                  |
-| `ZEROX_BASE_URL` / `ONEINCH_BASE_URL` / `LIFI_BASE_URL`   | no       | public                                | Optional venue API host overrides.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `ZEROX_BASE_URL` / `ONEINCH_BASE_URL` / `LIFI_BASE_URL`   | no       | public                                | Optional venue API host overrides. The 1inch default is `https://api.1inch.com`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXCLUDE_COLLATERALS`                                     | no       | —                                     | Comma-separated collateral addresses the bot must never seize/hold — skipped (no quote) even in a listed market.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `MAX_FEE_GWEI`                                            | yes      | —                                     | Ceiling on the price of one gas unit. The first tip derives from it, about a fifth of it and at most 1 gwei, and re-bids escalate under it; at it the bot waits, live, for fees to fall. Set per chain in the release values. `PRIORITY_FEE_GWEI` is no longer supported, and the bot refuses to start while it is set.                                                                                                                                                                                                                                                                                                        |
 | `MAX_GAS_LIMIT`                                           | yes      | —                                     | Ceiling on a signed transaction's gas limit, enforced by the signing policy. Caps the units, not the cost. Must be at least `21000`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -196,7 +196,7 @@ fee ([test/config.test.ts](./test/config.test.ts) pins both at those caps). When
 fee history within 2 s, kit logs `fees.no_market_tip` once and tips the cap's quarter. `MAX_SPEND_ETH` is what bounds cost: it
 caps `gas x maxFeePerGas` for one transaction, enforced by the signing policy against the gas the
 node estimated, and the kernel reserves it per unresolved nonce. `MAX_GAS_LIMIT` caps the units;
-mainnet keeps 3M.
+mainnet uses 8M.
 
 #### Fee bounds
 
@@ -403,7 +403,7 @@ export LIQUIDATOR_PRIVATE_KEY=0x...
 export ZEROX_API_KEY_8453=...   # and/or ONEINCH_API_KEY_8453 / LIFI_API_KEY_8453
 export MAX_SPEND_ETH=0.5
 export FINALITY_8453=safe MAX_FEE_GWEI_8453=0.5 MAX_GAS_LIMIT_8453=15000000
-export FINALITY_1=safe MAX_FEE_GWEI_1=50 MAX_GAS_LIMIT_1=3000000
+export FINALITY_1=safe MAX_FEE_GWEI_1=50 MAX_GAS_LIMIT_1=8000000
 export KERNEL_ENROLLMENT_8453=enrolling KERNEL_ENROLLMENT_1=enrolling  # see Kernel state
 BUILD_REVISION=$(git rev-parse HEAD) docker compose up --build
 ```
@@ -428,9 +428,10 @@ applications live in morpho-infra:
 
 - `dev-8453` follows `bots` main and is the staging deployment. Its `env` and `replicas` move to
   the deployment config's `values-dev-8453.yaml` before this bot's kernel release lands there.
-- `prd-1` and `prd-8453` take values files from the deployment config and render the chart from the
-  public `morpho-bots` snapshot. Both read one image pin, `image.yaml`, so they move together. The
-  platform team owns their `replicas`, the production kill switch, in morpho-infra.
+- `prd-1` and `prd-8453` read the chart and values from `bots` main too, so a chart change reaches
+  production on merge. Both read one production
+  pin, so they move together. The platform team owns their `replicas`, the production kill switch,
+  in morpho-infra.
 
 Every push to main publishes `bots/midnight-liquidation:<commit>` to ECR, built with
 `BUILD_REVISION=<commit>`. A `Releases midnight-liq` release's `Image` job adds the tag
@@ -450,10 +451,10 @@ refuses to start without any one of them:
 | `FINALITY_<CHAIN_ID>` | `FINALITY_8453=safe`                     | `FINALITY_1=safe`            |
 | `MAX_FEE_GWEI`        | `0.5`                                    | `50`                         |
 | `MAX_SPEND_ETH`       | `0.5`                                    | `0.5`                        |
-| `MAX_GAS_LIMIT`       | `15000000`                               | `3000000`                    |
+| `MAX_GAS_LIMIT`       | `15000000`                               | `8000000`                    |
 | `KERNEL_ENROLLMENT`   | `enrolling`, then `enrolled` (see below) | `enrolling`, then `enrolled` |
 
-At these values one transaction costs at most 0.0075 ETH on Base and 0.15 ETH on mainnet. The old
+At these values one transaction costs at most 0.0075 ETH on Base and 0.4 ETH on mainnet. The old
 bot also reads `MAX_FEE_GWEI`, so set these values in the same change that pins the kernel image:
 set ahead of it, they retune the old bot. Other non-secret settings from
 [Configuration](#configuration), such as `LOG_LEVEL` or `ALLOW_BAD_DEBT_ONLY`, also go in `env`.
@@ -905,6 +906,10 @@ don't group it by one:
   `runner.failed`
 - **process / config** — `startup`, `shutdown`, `quoting.*`, `markets.*`, `prices.*`, `discovery.*`,
   `signer.*`, `heartbeat.*`, `pendle.*`
+
+The `live.*` lines are the live log (`declareLiveLog` in `@repo/kit`), read back by the live view.
+They name nodes, keys and statuses, and show only the values of `liquidations.phase` and
+`kernel.health`. They are a versioned protocol between kit and the live view, not an operator log.
 
 #### Changes from the pre-kernel bot
 

@@ -8,16 +8,16 @@ import { tryCatch } from '@repo/utils'
 import { defineChain, getAddress, isAddress, isHex } from 'viem'
 import { base } from 'viem/chains'
 
+import { InvalidConfigError } from './errors'
+
 // Enabled venues are inferred from which venue API keys are present in env. The 0x/1inch/LiFi quoting
 // adapters + the venue selector live in `@repo/swaps`.
 const ZEROX_API_KEY_ENV = 'ZEROX_API_KEY'
 const ONEINCH_API_KEY_ENV = 'ONEINCH_API_KEY'
 const LIFI_API_KEY_ENV = 'LIFI_API_KEY'
 
-// Robinhood (chainId 4663, an Arbitrum Orbit chain) is not in `viem/chains`, so define it here. The
-// bot always reads its RPC from `RPC_URL` (config.rpcUrl), so `rpcUrls.default` is a cosmetic
-// fallback only; it points at the canonical public mainnet RPC per Robinhood's docs. Its Morpho Blue
-// singleton lives at a DIFFERENT address than Base's canonical one — hence the per-chain `morpho`.
+// Robinhood isn't in `viem/chains`. Its default RPC is the public endpoint for chain metadata;
+// bot reads always use the operator's `RPC_URL`.
 const robinhood = defineChain({
   id: 4663,
   name: 'Robinhood',
@@ -37,14 +37,8 @@ export type ChainConfig = {
 /** Twice the longest gap between landed world reads on Base or Robinhood in a day of production. */
 const WORLD_VALID_MS = 30_000
 
-// Chains this bot supports, with the Morpho Blue singleton address per chain. The chain map is the
-// one place a new chain is wired (add its `chain` + `morpho` here). Unlike Midnight, the Blue
-// singleton is NOT at the same address on every chain (Base uses the canonical 0xBBBB…; Robinhood
-// uses 0x9D53…), so `morpho` is genuinely per-chain. The deployless lens needs no per-chain deployer
-// — soltag bakes the CREATE2 factory + factoryData into its compiled output (see the lens fetcher),
-// but that factory must exist onchain (canonical 0x4e59… is present on both Base and Robinhood).
-// Onchain validation of the Morpho + Executor addresses (getCode) lands at startup. loadConfig
-// fails loud for any CHAIN_ID not present here.
+// The Morpho Blue singleton differs by chain. The soltag lens also needs its baked-in
+// CREATE2 factory deployed there. Startup verifies the Morpho and Executor addresses.
 const CHAIN_MAP: Record<number, ChainConfig> = {
   [base.id]: {
     chain: base,
@@ -81,21 +75,9 @@ const DEFAULT_PENDLE_SLIPPAGE_BPS = 50
 const DEFAULT_BACKOFF_BASE_BLOCKS = 2n
 const DEFAULT_BACKOFF_MAX_BLOCKS = 64n
 
-// Venue-probing defaults. The probe uses an ISOLATED rps budget (see index.ts) so its bursts never
-// queue ahead of a time-sensitive firm quote. `PROBE_STALE_MS` caps probe cadence per pair; a pair is
-// re-probed only when a liquidatable position touches it after the cache goes stale.
-//
-// This bot wires no USD price source, so the ladder keeps its whole-collateral-token reading, and the
-// TTL stays long — ten minutes against midnight's 45 seconds — because what this bot consumes from the
-// curve is venue ORDERING, which is drift-immune at any cache age: every venue at a rung shares one
-// refresh, so their rates drift together (see `createVenueSelector`).
-//
-// The absolute cost LEVEL does decay with age, and the quoting layer does read it — it sets the
-// first-pass min-out denominator. That consumer carries its OWN age bound (`@repo/swaps`'
-// prediction-age ceiling), so a curve older than it falls back to the two-pass derivation for one extra
-// HTTP call rather than encoding a ten-minute-old denominator. Bounding the consumer rather than
-// shortening this TTL is deliberate: it protects both bots against a stale cache, including midnight's,
-// and it does not multiply blue's probe traffic across a much larger discovered pair set.
+// Probe on a separate rate budget and refresh stale pairs only when touched by a liquidation.
+// This TTL serves venue ranking, not absolute prices: the swap package bounds prediction
+// age independently and falls back to two quotes. See the README's venue probing section.
 const DEFAULT_PROBE_STALE_MS = 600_000
 const DEFAULT_PROBE_HTTP_RPS = 1
 const DEFAULT_PROBE_LADDER = ['0.01', '0.1', '1', '10', '100']
@@ -184,7 +166,7 @@ export type Config = {
 function required(env: Env, name: string): string {
   const value = env[name]
   if (value === undefined || value.trim() === '') {
-    throw new Error(`Missing required env var: ${name}`)
+    throw new InvalidConfigError(`Missing required env var: ${name}`)
   }
   return value
 }
@@ -193,20 +175,19 @@ function required(env: Env, name: string): string {
 function intEnv(
   env: Env,
   name: string,
-  def: number,
-  bounds: { min?: number; max?: number } = {}
+  { def, bounds = {} }: { def: number; bounds?: { min?: number; max?: number } }
 ): number {
   const raw = env[name]?.trim()
   if (!raw) return def
   if (!/^\d+$/.test(raw)) {
-    throw new Error(`${name} must be a non-negative integer, got: ${env[name]}`)
+    throw new InvalidConfigError(`${name} must be a non-negative integer, got: ${env[name]}`)
   }
   const value = Number(raw)
   if (bounds.min !== undefined && value < bounds.min) {
-    throw new Error(`${name} must be >= ${bounds.min}, got: ${env[name]}`)
+    throw new InvalidConfigError(`${name} must be >= ${bounds.min}, got: ${env[name]}`)
   }
   if (bounds.max !== undefined && value > bounds.max) {
-    throw new Error(`${name} must be <= ${bounds.max}, got: ${env[name]}`)
+    throw new InvalidConfigError(`${name} must be <= ${bounds.max}, got: ${env[name]}`)
   }
   return value
 }
@@ -216,22 +197,26 @@ function bigintEnv(env: Env, name: string, def: bigint): bigint {
   const raw = env[name]?.trim()
   if (!raw) return def
   if (!/^\d+$/.test(raw)) {
-    throw new Error(`${name} must be a non-negative integer, got: ${env[name]}`)
+    throw new InvalidConfigError(`${name} must be a non-negative integer, got: ${env[name]}`)
   }
   return BigInt(raw)
 }
 
 // Parses an optional positive decimal env var, with a default and optional min bound. Decimal form
 // only — rejects hex/exponent so it agrees with the other validators.
-function numberEnv(env: Env, name: string, def: number, bounds: { min?: number } = {}): number {
+function numberEnv(
+  env: Env,
+  name: string,
+  { def, bounds = {} }: { def: number; bounds?: { min?: number } }
+): number {
   const raw = env[name]?.trim()
   if (!raw) return def
   if (!/^\d+(\.\d+)?$/.test(raw) || Number(raw) <= 0) {
-    throw new Error(`${name} must be a positive number, got: ${env[name]}`)
+    throw new InvalidConfigError(`${name} must be a positive number, got: ${env[name]}`)
   }
   const value = Number(raw)
   if (bounds.min !== undefined && value < bounds.min) {
-    throw new Error(`${name} must be >= ${bounds.min}, got: ${env[name]}`)
+    throw new InvalidConfigError(`${name} must be >= ${bounds.min}, got: ${env[name]}`)
   }
   return value
 }
@@ -246,22 +231,22 @@ function boolEnv(env: Env, name: string, def: boolean): boolean {
   const raw = env[name]?.trim().toLowerCase()
   if (!raw) return def
   if (raw !== 'true' && raw !== 'false') {
-    throw new Error(`${name} must be "true" or "false", got: ${env[name]}`)
+    throw new InvalidConfigError(`${name} must be "true" or "false", got: ${env[name]}`)
   }
   return raw === 'true'
 }
 
-// Parses an optional comma-separated list of positive decimals (whole-token probe sizes) into raw
-// string tokens, with a default. Fails loud on any empty/non-positive/malformed element rather than
-// silently dropping it (a missing ladder point would skew the size buckets). Strings are kept raw so
-// the selector converts them with `safeParseUnits` per-collateral (no lossy Number round-trip).
+// Reject invalid ladder elements rather than dropping a rung. Keep decimals as strings so
+// `safeParseUnits` converts them to collateral base units without a Number round-trip.
 function ladderEnv(env: Env, name: string, def: string[]): string[] {
   const raw = env[name]?.trim()
   if (!raw) return def
   const sizes = raw.split(',').map(part => part.trim())
   for (const size of sizes) {
     if (!/^\d+(\.\d+)?$/.test(size) || Number(size) <= 0) {
-      throw new Error(`${name} must be comma-separated positive numbers, got: ${env[name]}`)
+      throw new InvalidConfigError(
+        `${name} must be comma-separated positive numbers, got: ${env[name]}`
+      )
     }
   }
   return sizes
@@ -278,7 +263,7 @@ function addressListEnv(env: Env, name: string): Address[] {
     .filter(part => part.length > 0)
     .map(part => {
       if (!isAddress(part, { strict: false })) {
-        throw new Error(`${name} contains an invalid address: ${part}`)
+        throw new InvalidConfigError(`${name} contains an invalid address: ${part}`)
       }
       return getAddress(part)
     })
@@ -295,7 +280,7 @@ const parseHttpUrl = (raw: string) => {
 function urlEnv(env: Env, name: string): string | undefined {
   const raw = env[name]?.trim()
   if (!raw) return undefined
-  if (!parseHttpUrl(raw)) throw new Error(`${name} is not a valid http(s) URL`)
+  if (!parseHttpUrl(raw)) throw new InvalidConfigError(`${name} is not a valid http(s) URL`)
   return raw
 }
 
@@ -315,13 +300,15 @@ export function loadConfig(
   const chainIdRaw = required(env, 'CHAIN_ID')
   if (!/^\d+$/.test(chainIdRaw)) {
     // Plain decimal only — reject hex (Number('0x1')) and exponent (Number('1e3')) forms.
-    throw new Error(`CHAIN_ID must be a positive integer, got: ${chainIdRaw}`)
+    throw new InvalidConfigError(`CHAIN_ID must be a positive integer, got: ${chainIdRaw}`)
   }
   const chainId = Number(chainIdRaw)
   const chainConfig = chainMap[chainId]
   if (!chainConfig) {
     const supported = Object.keys(chainMap).join(', ') || '(none configured)'
-    throw new Error(`Unsupported CHAIN_ID ${chainId}; supported chain ids: ${supported}`)
+    throw new InvalidConfigError(
+      `Unsupported CHAIN_ID ${chainId}; supported chain ids: ${supported}`
+    )
   }
   const rpcUrl = required(env, 'RPC_URL')
 
@@ -330,16 +317,14 @@ export function loadConfig(
     !isHex(liquidatorPrivateKey, { strict: true }) ||
     liquidatorPrivateKey.length !== PRIVATE_KEY_HEX_LENGTH
   ) {
-    throw new Error('LIQUIDATOR_PRIVATE_KEY must be a 0x-prefixed 32-byte hex string')
+    throw new InvalidConfigError('LIQUIDATOR_PRIVATE_KEY must be a 0x-prefixed 32-byte hex string')
   }
 
-  // The Executor singleton has a deterministic CREATE2 address (soltag bakes the canonical factory +
-  // salt into `Executor.with()`), so EXECUTOOOR_ADDRESS is optional — we default to that derived
-  // address, which the deploy script and the deployless lens also use (one source of truth). Set the
-  // env only to override (e.g. a non-standard deployment).
+  // The lens and deploy script share soltag's derived CREATE2 address. Supply
+  // `EXECUTOOOR_ADDRESS` only to use a different deployment.
   const executooorOverride = env.EXECUTOOOR_ADDRESS?.trim()
   if (executooorOverride && !isAddress(executooorOverride, { strict: false })) {
-    throw new Error(`EXECUTOOOR_ADDRESS is not a valid address: ${executooorOverride}`)
+    throw new InvalidConfigError(`EXECUTOOOR_ADDRESS is not a valid address: ${executooorOverride}`)
   }
   const executooorAddress = executooorOverride
     ? getAddress(executooorOverride)
@@ -347,26 +332,23 @@ export function loadConfig(
 
   const logLevel = env.LOG_LEVEL?.trim() || 'info'
   if (!isLogLevel(logLevel)) {
-    throw new Error(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}, got: ${env.LOG_LEVEL}`)
+    throw new InvalidConfigError(
+      `LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}, got: ${env.LOG_LEVEL}`
+    )
   }
 
-  // Enabled venues are inferred from which venue API keys are present — there is no per-collateral
-  // routing file anymore. Blue has no swap-free liquidation path, so with no venue the bot can only
-  // DETECT liquidatable positions, never act on them — that degraded posture must be opted into
-  // explicitly (`ALLOW_DETECTION_ONLY=true`); otherwise fail loud rather than silently run unarmed
-  // (a rotated/forgotten key must not quietly disable liquidations).
+  // Blue cannot liquidate without a swap venue. Require `ALLOW_DETECTION_ONLY=true` to
+  // accept that posture, so a missing or rotated key can't silently disable liquidations.
   const allowDetectionOnly = boolEnv(env, 'ALLOW_DETECTION_ONLY', false)
   const enabledVenues: Venue[] = []
-  // LiFi first: broadest aggregator coverage, so it is the default cold-cache order before the probe
-  // selector ranks by actual output. 0x and 1inch follow. LiFi works keyless, so it is enabled by
-  // either a present LIFI_API_KEY (which also raises rate limits) or an explicit ENABLE_LIFI opt-in;
-  // 0x/1inch have no keyless mode and are gated purely on their key.
+  // LiFi leads the cold-cache order for coverage and can run keyless by opt-in.
+  // 0x and 1inch require their own keys.
   const enableLifi = boolEnv(env, 'ENABLE_LIFI', false) || Boolean(env[LIFI_API_KEY_ENV]?.trim())
   if (enableLifi) enabledVenues.push('lifi')
   if (env[ZEROX_API_KEY_ENV]?.trim()) enabledVenues.push('0x')
   if (env[ONEINCH_API_KEY_ENV]?.trim()) enabledVenues.push('1inch')
   if (enabledVenues.length === 0 && !allowDetectionOnly) {
-    throw new Error(
+    throw new InvalidConfigError(
       `No venues enabled (set ENABLE_LIFI=true or ${LIFI_API_KEY_ENV} / ${ZEROX_API_KEY_ENV} / ${ONEINCH_API_KEY_ENV}). Set at least one, or set ALLOW_DETECTION_ONLY=true to run detection-only.`
     )
   }
@@ -379,23 +361,35 @@ export function loadConfig(
   }
 
   const probe: ProbeConfig = {
-    staleMs: intEnv(env, 'PROBE_STALE_MS', DEFAULT_PROBE_STALE_MS, { min: 1 }),
-    httpRps: intEnv(env, 'PROBE_HTTP_RPS', DEFAULT_PROBE_HTTP_RPS, { min: 1 }),
+    staleMs: intEnv(env, 'PROBE_STALE_MS', { def: DEFAULT_PROBE_STALE_MS, bounds: { min: 1 } }),
+    httpRps: intEnv(env, 'PROBE_HTTP_RPS', { def: DEFAULT_PROBE_HTTP_RPS, bounds: { min: 1 } }),
     ladderSizes: ladderEnv(env, 'PROBE_LADDER', DEFAULT_PROBE_LADDER)
   }
 
   const quoting: QuotingConfig = {
-    quoteTimeoutMs: intEnv(env, 'QUOTE_TIMEOUT_MS', DEFAULT_QUOTE_TIMEOUT_MS, { min: 1 }),
-    httpRps: intEnv(env, 'HTTP_RPS', DEFAULT_HTTP_RPS, { min: 1 }),
-    httpBurst: intEnv(env, 'HTTP_BURST', DEFAULT_HTTP_BURST, { min: 1 }),
-    httpMaxRetries: intEnv(env, 'HTTP_MAX_RETRIES', DEFAULT_HTTP_MAX_RETRIES, { min: 0 }),
-    maxRouteImpactBps: intEnv(env, 'MAX_ROUTE_IMPACT_BPS', DEFAULT_MAX_ROUTE_IMPACT_BPS, {
-      min: 0,
-      max: 10_000
+    quoteTimeoutMs: intEnv(env, 'QUOTE_TIMEOUT_MS', {
+      def: DEFAULT_QUOTE_TIMEOUT_MS,
+      bounds: { min: 1 }
     }),
-    pendleSlippageBps: intEnv(env, 'PENDLE_SLIPPAGE_BPS', DEFAULT_PENDLE_SLIPPAGE_BPS, {
-      min: 0,
-      max: 10_000
+    httpRps: intEnv(env, 'HTTP_RPS', { def: DEFAULT_HTTP_RPS, bounds: { min: 1 } }),
+    httpBurst: intEnv(env, 'HTTP_BURST', { def: DEFAULT_HTTP_BURST, bounds: { min: 1 } }),
+    httpMaxRetries: intEnv(env, 'HTTP_MAX_RETRIES', {
+      def: DEFAULT_HTTP_MAX_RETRIES,
+      bounds: { min: 0 }
+    }),
+    maxRouteImpactBps: intEnv(env, 'MAX_ROUTE_IMPACT_BPS', {
+      def: DEFAULT_MAX_ROUTE_IMPACT_BPS,
+      bounds: {
+        min: 0,
+        max: 10_000
+      }
+    }),
+    pendleSlippageBps: intEnv(env, 'PENDLE_SLIPPAGE_BPS', {
+      def: DEFAULT_PENDLE_SLIPPAGE_BPS,
+      bounds: {
+        min: 0,
+        max: 10_000
+      }
     }),
     backoffBaseBlocks: bigintEnv(env, 'BACKOFF_BASE_BLOCKS', DEFAULT_BACKOFF_BASE_BLOCKS),
     backoffMaxBlocks: bigintEnv(env, 'BACKOFF_MAX_BLOCKS', DEFAULT_BACKOFF_MAX_BLOCKS)
@@ -404,16 +398,19 @@ export function loadConfig(
   const apiUrl = urlEnv(env, 'LIQUIDATION_CANDIDATES_API_URL') ?? DEFAULT_CANDIDATES_API_URL
   // The request carries MORPHO_API_KEY, which must not cross the wire in plaintext.
   if (new URL(apiUrl).protocol !== 'https:') {
-    throw new Error('LIQUIDATION_CANDIDATES_API_URL must use https')
+    throw new InvalidConfigError('LIQUIDATION_CANDIDATES_API_URL must use https')
   }
   const discovery: DiscoveryConfig = {
     apiUrl,
     apiKey: required(env, 'MORPHO_API_KEY').trim(),
-    healthFactorLte: numberEnv(env, 'HEALTH_FACTOR_LTE', DEFAULT_HEALTH_FACTOR_LTE, { min: 1 })
+    healthFactorLte: numberEnv(env, 'HEALTH_FACTOR_LTE', {
+      def: DEFAULT_HEALTH_FACTOR_LTE,
+      bounds: { min: 1 }
+    })
   }
 
   if (env.POSITION_LIQUIDATION_COOLDOWN_MS?.trim()) {
-    throw new Error(
+    throw new InvalidConfigError(
       'POSITION_LIQUIDATION_COOLDOWN_MS is no longer supported; failed positions back off by block'
     )
   }

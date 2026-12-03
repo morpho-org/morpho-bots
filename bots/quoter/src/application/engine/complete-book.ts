@@ -16,6 +16,7 @@ import {
   durableBootstrapGroupIds,
   markOwnBootstrapBuys
 } from '../../infrastructure/ladder/ladder-cross-book.utils'
+import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils'
 
 const offerKey = (offer: OwnedOverlapBookOffer) =>
   `${offer.groupId ?? ''}:${offer.buy ? 'buy' : 'sell'}:${offer.tick}`
@@ -25,14 +26,8 @@ const ownCaps = (groups: readonly MakerOfferGroup[], ownership: WorldOwnership) 
   const caps = new Map<Hex, OfferCap>()
   for (const offer of ownership.bootstrapOffers)
     caps.set(offer.groupId, { kind: 'units', maximum: offer.assets })
-  for (const publication of ownership.ladderPublications)
-    for (const group of publication.groups) {
-      const rungs = new Set(group.rungIndexes)
-      const maximum = publication.quote[group.side]
-        .filter(rung => rungs.has(rung.index))
-        .reduce((sum, rung) => sum + rung.assets, 0n)
-      caps.set(group.groupId, { kind: 'units', maximum })
-    }
+  for (const group of durableLadderGroups(ownership.ladderPublications))
+    caps.set(group.groupId, { kind: 'units', maximum: group.cap })
   for (const group of groups) caps.set(group.id, group.cap)
   return caps
 }

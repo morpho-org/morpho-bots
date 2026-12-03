@@ -143,9 +143,10 @@ const cancelOnlyOf = (witness: unknown): ReadonlySet<string> | string => {
 /**
  * The production Midnight offers validator: it decodes every quoter action with the Midnight SDK
  * and ABIs and refuses anything it cannot fully decode. Commitments are consumption groups; a buy
- * reserves its loan token up to the group's cap; an opted-in borrowing sell reserves face debt in
- * its market up to its units cap, and a reduce-only sell reserves nothing. A redemption, a direct
- * `withdraw` of the maker's credit in an allowlisted market paid to the maker, commits nothing.
+ * group may span allowlisted markets and reserves its loan token once, up to the group's cap; a sell
+ * group stays in one market, where an opted-in borrowing sell reserves face debt up to its units cap
+ * and a reduce-only sell reserves nothing. A redemption, a direct `withdraw` of the maker's credit in
+ * an allowlisted market paid to the maker, commits nothing.
  */
 export const midnightOffersValidator = (options: Options): Validator => {
   const { chainId, maker } = options
@@ -230,7 +231,7 @@ export const midnightOffersValidator = (options: Options): Validator => {
           o.maxUnits,
           o.maxAssets,
           paramsOf(o.market).loanToken.toLowerCase(),
-          MarketUtils.toId(o.market)
+          o.buy ? undefined : MarketUtils.toId(o.market)
         ].join()
       if (members.some(o => shape(o) !== shape(first)))
         return 'offer group mixes sides, reduce-only flags, caps, tokens, or markets'
@@ -496,8 +497,8 @@ export const midnightOffersValidator = (options: Options): Validator => {
 
   return {
     id: 'midnight-offers',
-    version: 3,
-    accepts: [2],
+    version: 4,
+    accepts: [2, 3],
     claims: payload =>
       payload.kind === 'typed'
         ? same(payload.domain.verifyingContract ?? '', ecrecover)

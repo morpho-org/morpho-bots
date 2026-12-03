@@ -2,6 +2,7 @@ import type { KernelState } from '@repo/kernel'
 
 import { parseIntentId } from '@repo/controller'
 import { replay } from '@repo/engine/replay'
+import { until } from '@repo/engine/testing'
 import { factId } from '@repo/kernel'
 import { createJournalFileSink, readJournalFile } from '@repo/kit'
 import { MAX_COST_LEVEL_AGE_MS, venuePairKey } from '@repo/swaps'
@@ -27,8 +28,7 @@ import {
   startBot,
   STUCK_BLOCKS,
   testSettings,
-  unhealthy,
-  until
+  unhealthy
 } from './bot'
 
 type Bot = Awaited<ReturnType<typeof startBot>>

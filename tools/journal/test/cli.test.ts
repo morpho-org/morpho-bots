@@ -34,13 +34,11 @@ const declare = () => {
   const halts = g.occurrences<string>('halts')
   const floor = g.level<number>('floor')
   const positions = keyedLevel(g, 'positions', reads)
-  keyedMap(
-    g,
-    'risky',
-    positions,
-    ({ debt }, _key, inputs) => (debt > inputs.floor ? debt : undefined),
-    { with: { floor: latest(floor) } }
-  )
+  keyedMap(g, 'risky', {
+    over: positions,
+    project: ({ value: { debt }, inputs }) => (debt > inputs.floor ? debt : undefined),
+    options: { with: { floor: latest(floor) } }
+  })
   g.fold('tally', {
     reads: { read: every(reads) },
     initial: 0,

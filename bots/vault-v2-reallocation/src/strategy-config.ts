@@ -7,12 +7,8 @@ type ApyRangePercent = { min: number; max: number }
 /** Global default borrow-APY range (percent) when no vault or market override matches. */
 export const DEFAULT_APY_RANGE: ApyRangePercent = { min: 3, max: 8 }
 
-// Curator policy tables, reviewed via PR. Keyed by chainId, then by CHECKSUMMED vault address
-// (viem `getAddress` form) or lowercase market id — lookups are exact string matches.
-// Template — add entries like:
-//   export const vaultApyRanges: Record<number, Record<Address, ApyRangePercent>> = {
-//     [mainnet.id]: { [getAddress('0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB')]: { min: 4, max: 6 } }
-//   }
+// These policy tables match keys exactly: use chain ID, then a checksummed vault address
+// (viem `getAddress`) or a lowercase Market ID.
 
 export const vaultApyRanges: Record<number, Record<Address, ApyRangePercent>> = {}
 
@@ -57,8 +53,7 @@ export const resolveApyRange = (chainId: number, vault: Address, marketId: Hex):
 export const resolveMinApyDeltaBips = (
   chainId: number,
   vault: Address,
-  marketId: Hex,
-  fallback: number
+  { marketId, fallback }: { marketId: Hex; fallback: number }
 ): number =>
   marketMinApyDeltaBips[chainId]?.[marketId] ?? vaultMinApyDeltaBips[chainId]?.[vault] ?? fallback
 

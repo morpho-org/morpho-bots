@@ -2,12 +2,8 @@ import type { Hex } from 'viem'
 
 import { MathLib } from '@morpho-org/morpho-ts'
 
-// Midnight protocol constants shared by the sizing, lens, and execution modules. They are pinned
-// here at scaffold time and verified against their onchain derivations in test/constants.test.ts.
-// Operational tuning whose correct value
-// depends on the chain (block-poll cadence, stuck-tx thresholds, settle cooldown, fee floors) lives
-// in each chain's `TuningConfig` row in `config.ts`, because its meaning differs per chain; the
-// mechanisms it feeds live in `@repo/kit`, and swap-venue constants live in `@repo/swaps`.
+// The constants tests check these values against onchain derivations.
+// Chain-dependent tuning lives in the chain's config row.
 
 /** 1e18 fixed-point one ("WAD") — the base scalar for Midnight's rate and share math. */
 export const WAD = MathLib.WAD

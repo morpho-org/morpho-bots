@@ -3,14 +3,16 @@ import type { Logger } from '@repo/kit'
 import type { SwapPlan } from '@repo/swaps'
 
 import { digestOf, keyRecord } from '@repo/engine'
+import { poisoned, recordLogs, rpcReverted, SECRET } from '@repo/kit/testing'
 import { describe, expect, it } from 'vitest'
 
 import type { PositionReading } from '../src/liquidation'
 import type { PositionQuote, QuoteDeps, WorldDeps } from '../src/sources'
 import type { LensOut } from '../src/state/lens.sol'
 
+import { CandidatesApiRefusedError, CandidatesApiUnavailableError } from '../src/errors'
 import { sizePosition } from '../src/liquidation'
-import { covers, quotesDue, quotesGone, readQuote, readWorld } from '../src/sources'
+import { covers, quotesDue, quotesGone, readPositions, readQuote, readWorld } from '../src/sources'
 import { createTickStats } from '../src/stats'
 import { borrowerAt, market, MARKET_ID, positionKey } from './scenario/bot'
 
@@ -123,6 +125,69 @@ describe('a world read', () => {
     )
     expect(pinned).toStrictEqual(HEAD)
     expect(write).toStrictEqual({ coverage: 'failed', reason: 'lens' })
+  })
+
+  it.each<[string, { event: string; code: string; overrides: Partial<WorldDeps> }]>([
+    [
+      'discovery fails at the RPC',
+      {
+        event: 'discover.error',
+        code: 'rpc_failed',
+        overrides: { discover: () => Promise.reject(rpcReverted()) }
+      }
+    ],
+    [
+      'the candidates API refuses discovery',
+      {
+        event: 'discover.error',
+        code: 'api_refused',
+        overrides: { discover: () => Promise.reject(poisoned(new CandidatesApiRefusedError(401))) }
+      }
+    ],
+    [
+      'the candidates API is unavailable',
+      {
+        event: 'discover.error',
+        code: 'api_unavailable',
+        overrides: {
+          discover: () =>
+            Promise.reject(
+              poisoned(
+                new CandidatesApiUnavailableError({
+                  cause: poisoned(new Error(`refused ${SECRET}`))
+                })
+              )
+            )
+        }
+      }
+    ],
+    [
+      'the lens fails at the RPC',
+      {
+        event: 'tick.error',
+        code: 'rpc_failed',
+        overrides: { readLens: () => Promise.reject(rpcReverted()) }
+      }
+    ],
+    [
+      'the read itself throws',
+      {
+        event: 'tick.error',
+        code: 'rpc_failed',
+        overrides: {
+          onHead: () => {
+            throw rpcReverted()
+          }
+        }
+      }
+    ]
+  ])('logs a fixed code and no error text when %s', async (_, { event, code, overrides }) => {
+    const { lines, logger } = recordLogs()
+    await readPositions({ ...deps({ ...overrides, logger }), stats: createTickStats() })(HEAD)
+    expect(lines.some(line => line.event === event)).toBe(true)
+    expect(JSON.stringify(lines)).not.toContain(SECRET)
+    expect(JSON.stringify(lines)).not.toContain('rpc.example')
+    expect(lines.find(line => line.event === event)?.fields.code).toBe(code)
   })
 })
 
@@ -367,4 +432,17 @@ describe('reading a quote', () => {
       [41, 7 + 64]
     ])
   })
+  it.each([
+    ['throws', () => Promise.reject(poisoned(new Error('rejected'))), 'api_error'],
+    ['outlives its deadline', () => new Promise<never>(() => {}), 'timeout']
+  ] as const)(
+    'logs quote.error with a fixed code and no error text when the quote %s',
+    async (_, quoteFor, reason) => {
+      const logged: unknown[] = []
+      const logger: Logger = { ...silent, warn: (_event, fields) => logged.push(fields) }
+      await readQuote(request, { ...depsOf(quoteFor), logger })
+      expect(JSON.stringify(logged)).toContain(JSON.stringify(reason))
+      expect(JSON.stringify(logged)).not.toContain(SECRET)
+    }
+  )
 })

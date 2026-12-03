@@ -220,6 +220,8 @@ const OVER = 'over'
 /** The read a projected key came from: its basis and its expiry, both kept by the projection. */
 export type KeyRead<B extends Data = Data> = Readonly<{ basis: B; expiry?: number }>
 
+type KeyedInput<I, W extends WithInputs> = Readonly<{ value: I; key: string; inputs: MapInputs<W> }>
+
 export type KeyedMapOptions<I, W extends WithInputs> = Readonly<{
   /** Whole nodes `project` reads beside each key: `latest` by default, `sample` to not trigger. */
   with?: W
@@ -227,7 +229,13 @@ export type KeyedMapOptions<I, W extends WithInputs> = Readonly<{
    * A deadline for a projected key, which only ever shortens the one it was read under. A key
    * projected absent is not passed to it, and keeps the expiry of the read it came from.
    */
-  expiry?: (value: I, key: string, inputs: MapInputs<W>) => number | undefined
+  expiry?: (input: KeyedInput<I, W>) => number | undefined
+}>
+
+export type KeyedMapParameters<I, O, W extends WithInputs, B extends Data = Data> = Readonly<{
+  over: Node<Keyed<I, B>>
+  project: (input: KeyedInput<I, W> & Readonly<{ read: KeyRead<B> }>) => O | undefined
+  options?: KeyedMapOptions<I, W>
 }>
 
 /**
@@ -242,9 +250,7 @@ export type KeyedMapOptions<I, W extends WithInputs> = Readonly<{
 export const keyedMap = <I, O, W extends WithInputs = {}, B extends Data = Data>(
   g: GraphBuilder,
   id: string,
-  over: Node<Keyed<I, B>>,
-  project: (value: I, key: string, inputs: MapInputs<W>, read: KeyRead<B>) => O | undefined,
-  options: KeyedMapOptions<I, W> = {}
+  { over, project, options = {} }: KeyedMapParameters<I, O, W, B>
 ) => {
   const extra: WithInputs = options.with ?? {}
   if (OVER in extra) throw new GraphDefinitionError(`${id} reads a with input named ${OVER}`)
@@ -263,9 +269,9 @@ export const keyedMap = <I, O, W extends WithInputs = {}, B extends Data = Data>
                 basis: fact.basis,
                 ...(fact.expiry !== undefined && { expiry: fact.expiry })
               }
-              const value = project(fact.value, key, inputs, read)
+              const value = project({ value: fact.value, key, inputs, read })
               if (value === undefined) return [key, absent(fact.basis, fact.expiry)]
-              const shortened = options.expiry?.(fact.value, key, inputs)
+              const shortened = options.expiry?.({ value: fact.value, key, inputs })
               if (shortened !== undefined && !(Number.isSafeInteger(shortened) && shortened >= 0))
                 throw new WriteRefusedError(id, 'an expiry is not a non-negative safe integer')
               return [key, present(value, fact.basis, earlier(fact.expiry, shortened))]

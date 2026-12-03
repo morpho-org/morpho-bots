@@ -74,10 +74,8 @@ const hash = await walletClient.sendTransaction({ to: factory, data: factoryData
 const receipt = await publicClient.waitForTransactionReceipt({ hash })
 if (receipt.status !== 'success') throw new Error(`Deploy tx reverted (${hash})`)
 
-// The tx is confirmed successful, so the code IS deposited — but some RPCs (e.g. Alchemy on newer
-// Orbit chains) serve `getCode` with brief read-after-write lag right after the receipt, returning
-// `0x` for a moment. Poll a few times before declaring failure so a healthy deploy isn't reported
-// as a false negative.
+// A confirmed deployment can still read as empty during provider read-after-write lag.
+// Poll for code before reporting failure.
 let deployed = await publicClient.getCode({ address })
 for (let attempt = 0; (!deployed || deployed === '0x') && attempt < 5; attempt++) {
   await new Promise(resolve => setTimeout(resolve, 1000))

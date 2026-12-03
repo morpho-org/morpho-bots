@@ -101,11 +101,8 @@ export const createReconciler = (options: ReconcilerOptions): Strategy => {
 
       const utilization = getUtilization(marketData.state)
       const side = target.intent
-      // An empty-or-backwards move is no move. The clamp can pull the target to the near side of
-      // current utilization, and sizing the opposite leg would invert what the classifier asked for;
-      // this generalizes the at-target skip to the whole wrong-side span. Deliberately NOT a
-      // market-level policy skip — a dead cold market is still exited whenever it sits below the
-      // clamped target.
+      // Clamping can move the target across current utilization. Skip an empty or reversed leg.
+      // This doesn't veto a cold market exit when utilization is below the clamped target.
       if (side === 'withdraw' ? utilization >= targetUtilization : utilization <= targetUtilization)
         continue
 

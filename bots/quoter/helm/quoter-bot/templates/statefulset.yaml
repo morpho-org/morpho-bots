@@ -111,11 +111,19 @@ spec:
       {{- range (dig "bootstrap" (list) .Values.config) }}
       {{- $bootstrapCount = add1 $bootstrapCount }}
       {{- end }}
-      {{- range (dig "ladder" (list) .Values.config) }}
+      {{- $ladder := dig "ladder" (list) .Values.config }}
+      {{- $shared := dict }}
+      {{- $markets := $ladder }}
+      {{- if kindIs "map" $ladder }}
+      {{- $shared = omit $ladder "markets" }}
+      {{- $markets = dig "markets" (list) $ladder }}
+      {{- end }}
+      {{- range $markets }}
+      {{- $market := merge (deepCopy .) $shared }}
       {{- $ladderCount = add1 $ladderCount }}
       {{- $groups := 2 }}
-      {{- if ne (dig "groupMode" "shared-rung" . | toString) "per-book" }}
-      {{- $groups = mul 2 (int (dig "rungCount" 1 .)) }}
+      {{- if ne (dig "groupMode" "shared-rung" $market | toString) "per-book" }}
+      {{- $groups = mul 2 (int (dig "rungCount" 1 $market)) }}
       {{- end }}
       {{- $ladderTotalGroups = add $ladderTotalGroups $groups }}
       {{- end }}

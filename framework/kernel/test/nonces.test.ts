@@ -34,8 +34,7 @@ const withFinalOffer = () => {
 const quote = (
   h: Harness,
   intentId: string,
-  group: string,
-  outcome: 'accepted' | 'timeout' = 'accepted'
+  { group, outcome = 'accepted' }: { group: string; outcome?: 'accepted' | 'timeout' }
 ) => {
   const t = tree(offer(group, 300n))
   h.send({ type: 'Submit', plan: ecrecoverPlan(intentId, t) })
@@ -183,7 +182,7 @@ describe('nonces and the latch', () => {
 
   it('a replacement cancel that loses to the original publication leaves it live and cancels again', () => {
     const h = new Harness().start()
-    quote(h, 'q:A', 'g1', 'timeout')
+    quote(h, 'q:A', { group: 'g1', outcome: 'timeout' })
     const original = h.candidate('0xpublish')
     h.send({ type: 'Stop' })
     h.drive()
@@ -209,8 +208,8 @@ describe('nonces and the latch', () => {
 
   it('multiple unresolved nonces are each contested after a restart, and each winner is reconciled on its own', () => {
     const h = new Harness().start()
-    quote(h, 'q:A', 'g1')
-    quote(h, 'q:B', 'g2')
+    quote(h, 'q:A', { group: 'g1' })
+    quote(h, 'q:B', { group: 'g2' })
     expect(h.candidates().map(c => [c.nonce, c.sent])).toEqual([
       [0, 'accepted'],
       [1, 'accepted']
@@ -414,13 +413,15 @@ describe('nonces and the latch', () => {
     h.drive('timeout')
     const { hash } = h.candidate('0xexec')
     const pastDispatchWindow = h.now + h.config.maxDispatchLagMs + 1
-    expect(kernel.withholds(h.state, 'liq', pastDispatchWindow)).toBe(
+    expect(kernel.withholds(h.state, 'liq', { now: pastDispatchWindow })).toBe(
       'lifecycle forbids this action'
     )
-    expect(kernel.withholds(h.state, 'liq', pastDispatchWindow, hash)).toBeUndefined()
-    expect(kernel.withholds(h.state, 'liq', 10_000, hash)).toBe('re-send revoked')
+    expect(kernel.withholds(h.state, 'liq', { now: pastDispatchWindow, hash })).toBeUndefined()
+    expect(kernel.withholds(h.state, 'liq', { now: 10_000, hash })).toBe('re-send revoked')
     h.send({ type: 'Halt', reason: 'operator' })
-    expect(kernel.withholds(h.state, 'liq', pastDispatchWindow, hash)).toBe('re-send revoked')
+    expect(kernel.withholds(h.state, 'liq', { now: pastDispatchWindow, hash })).toBe(
+      're-send revoked'
+    )
   })
 
   it('while latched, a neutral plan of dependent steps is refused at admission and leaves no trace', () => {

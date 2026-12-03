@@ -1,4 +1,4 @@
-import { ensureError, tryCatch } from '@repo/utils'
+import { tryCatch } from '@repo/utils'
 
 import type { Logger } from './logger'
 
@@ -15,6 +15,11 @@ const parseHttpHeartbeatUrl = (value: string): URL | undefined => {
 }
 
 type HeartbeatResponse = { ok: boolean; status: number }
+
+const pingFailureCode = (error: unknown) => {
+  if (error instanceof DOMException && error.name === 'TimeoutError') return 'timeout'
+  return error instanceof TypeError ? 'request_failed' : 'unknown'
+}
 
 type HeartbeatMonitor = Disposable & { start: () => Promise<void>; stop: () => void }
 
@@ -56,12 +61,15 @@ export function createHeartbeatMonitor(deps: {
   const pingHeartbeat = async () => {
     const response = await tryCatch(ping(url))
     if (response.error) {
-      deps.logger.warn('heartbeat.failed', { detail: ensureError(response.error).message })
+      deps.logger.warn('heartbeat.failed', { code: pingFailureCode(response.error) })
     } else if (!response.data.ok) {
       // `http_status`, not `status`: viem-dlc's wide events put their own string `status`
       // ("ok"/"error") at the top level of every record, and a source cannot hold one field as both
       // a string and an HTTP integer.
-      deps.logger.warn('heartbeat.failed', { http_status: response.data.status })
+      deps.logger.warn('heartbeat.failed', {
+        code: 'http_error',
+        http_status: response.data.status
+      })
     }
   }
 

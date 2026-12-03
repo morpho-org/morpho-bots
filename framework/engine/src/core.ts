@@ -54,7 +54,11 @@ const MALFORMED_EXPIRY = 'an expiry is not a safe integer'
  * `value` as {@link roundTripText} holds it, refused unless the judge its reader gave reads it the same
  * as pushed and as held.
  */
-const held = (node: string, value: unknown, judge?: WriteJudge, meter?: CoreMeter) => {
+const held = (
+  node: string,
+  value: unknown,
+  { judge, meter }: { judge?: WriteJudge; meter?: CoreMeter } = {}
+) => {
   const started = meter ? performance.now() : 0
   const judged = judge && encode(judge(node, value))
   const { held: kept, text } = roundTripText(value)
@@ -143,7 +147,7 @@ const operatorReader = (id: string) => `op:${id}`
 /** What a step costs, as {@link createCore} measures it; see `RunnerMeter`. */
 export type CoreMeter = Readonly<{
   /** A recorded or coalesced write: its canonical text's bytes, and the time to encode, freeze and hash it. */
-  write: (node: string, bytes: number, ms: number, value: unknown) => void
+  write: (cost: Readonly<{ node: string; bytes: number; ms: number; value: unknown }>) => void
   /** An operator's own work, excluding its writes: a map's `compute`, a fold's inputs and `afterInputs`. */
   operator: (id: string, ms: number, inputs: number) => void
   /** A push or effect result held as the journal reads it back. */
@@ -237,12 +241,12 @@ export const createCore = (graph: Graph, onWrite: OnWrite = () => undefined, met
     const started = meter ? performance.now() : 0
     const text = written.value === undefined ? undefined : encodeFrozen(written.value)
     const digest = digestOfWrite(written, text)
-    meter?.write(
+    meter?.write({
       node,
-      text === undefined ? 0 : Buffer.byteLength(text),
-      performance.now() - started,
-      written.value
-    )
+      bytes: text === undefined ? 0 : Buffer.byteLength(text),
+      ms: performance.now() - started,
+      value: written.value
+    })
     return digest
   }
 
@@ -373,7 +377,7 @@ export const createCore = (graph: Graph, onWrite: OnWrite = () => undefined, met
     if (spec.kind !== 'level' && spec.kind !== 'occurrence')
       throw new WriteRefusedError(node, 'only its producer writes it')
     const judged = spec.kind === 'level' ? levelWrite(node, pushed) : undefined
-    const value = held(node, pushed, spec.judge, meter)
+    const value = held(node, pushed, { judge: spec.judge, meter })
     if (!judged) return { node, pushed: value, written: { status: 'present', value } }
     const written = levelWrite(node, value)
     if ((['status', 'expiry', 'reason'] as const).some(field => written[field] !== judged[field]))
@@ -383,7 +387,7 @@ export const createCore = (graph: Graph, onWrite: OnWrite = () => undefined, met
 
   /** A write the runtime makes for a producer it owns: a clock or an effect's results. */
   const produced = (node: string, output: unknown): Pending => {
-    const value = held(node, output, graph[layout].nodes.get(node)?.judge, meter)
+    const value = held(node, output, { judge: graph[layout].nodes.get(node)?.judge, meter })
     return { node, pushed: value, written: { status: 'present', value } }
   }
 

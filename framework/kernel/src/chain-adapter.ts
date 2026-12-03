@@ -1,3 +1,5 @@
+import { required } from '@repo/engine'
+
 import type { KernelHostOptions } from './host'
 import type { Hash, Id, KernelEvent, KernelState, Log } from './types'
 
@@ -28,7 +30,7 @@ const inWaves = async <T, R>(
     const wave = items.slice(start, start + TIP_READS_AT_ONCE)
     const results = wave.map(read)
     for (const [i, item] of wave.entries())
-      if (!(await deliver(item, await results[i]!))) {
+      if (!(await deliver(item, await required(results[i], 'results[i]')))) {
         await Promise.allSettled(results.slice(i + 1))
         return false
       }
@@ -89,7 +91,7 @@ export const createChainAdapter = (options: ChainAdapterOptions) => {
     if (!stopped()) options.onError(source, error)
   }
   const dispatch = (event: KernelEvent) => port?.write(event)
-  const state = () => port!.state()
+  const state = () => required(port, 'port').state()
 
   /** Blocks proved to lie on the delivered branch. */
   const retained = new Map<number, Block>()
@@ -225,11 +227,10 @@ export const createChainAdapter = (options: ChainAdapterOptions) => {
   const ancestry = async (
     block: Block,
     stop: (oldest: Block) => boolean,
-    floor: number,
-    expected = floor
+    { floor, expected = floor }: { floor: number; expected?: number }
   ) => {
     const walked = [block]
-    const oldest = () => walked.at(-1)!
+    const oldest = () => required(walked.at(-1), 'walked.at(-1)')
     while (!stop(oldest())) {
       const top = oldest().number - 1
       if (top < floor) return undefined
@@ -278,7 +279,7 @@ export const createChainAdapter = (options: ChainAdapterOptions) => {
           reason: `the finalized block lags the head by ${lag} blocks, past the ${options.reorgDepth}-block reorg window`
         })
       const floor = Math.max(finalized.number, head.number - options.reorgDepth + 1, 0)
-      const window = await ancestry(head, oldest => oldest.number <= floor, floor)
+      const window = await ancestry(head, oldest => oldest.number <= floor, { floor })
       const { maxSimLagBlocks, maxEvidenceAgeBlocks } = options.config
       const usable = head.number - Math.max(maxSimLagBlocks, maxEvidenceAgeBlocks)
       for (const block of window ?? [head])
@@ -297,14 +298,12 @@ export const createChainAdapter = (options: ChainAdapterOptions) => {
       return advanceAnchor(finalized)
     }
     const oldest = Math.min(...retained.keys())
-    const fresh = await ancestry(
-      head,
-      first => knownHash(first.number - 1) === first.parentHash,
-      oldest,
-      tip.number + 1
-    )
+    const fresh = await ancestry(head, first => knownHash(first.number - 1) === first.parentHash, {
+      floor: oldest,
+      expected: tip.number + 1
+    })
     if (!fresh) return forgetAllEvidence('reorg deeper than the adapter retains')
-    const fork = fresh[0]!.number - 1
+    const fork = required(fresh[0], 'fresh[0]').number - 1
     if (fork < tip.number) rollBack(fork)
     for (const block of fresh) deliverHead(block, finalized)
     advanceAnchor(finalized)

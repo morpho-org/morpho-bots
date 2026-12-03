@@ -18,6 +18,7 @@ export type { BotLogger, CreateLoggerOptions, LogContext, Logger, LogLevel } fro
 export { createLogger } from './logger'
 export {
   FinalityBeyondWindowError,
+  InsecureMorphoApiUrlError,
   InvalidKernelSettingError,
   JournalFileError,
   MissingBuildIdentityError,
@@ -42,6 +43,7 @@ export {
   readJournalFile
 } from './journal-file'
 export type { Policy, PolicyCheck, PolicyDecision, PolicyRule, PolicyTx } from './policy'
+export { morphoApiClientOptions } from './morpho-api'
 export { createHealthMeter } from './process-health'
 export {
   DEFAULT_MAX_DATA_BYTES,
@@ -53,6 +55,9 @@ export {
 } from './policy'
 export type { RevertDecoder } from './revert.utils'
 export { abiRevertDecoder, isCallRevert, revertReason } from './revert.utils'
+export { rpcFailureCode } from './rpc-failure'
+export type { RunnerFailure } from './runner-failure'
+export { runnerFailure } from './runner-failure'
 export type { ShippingConfigState } from './shipping-config'
 export { classifyShippingConfig } from './shipping-config'
 export type { Signer } from './signer'
@@ -61,6 +66,7 @@ export type { KeystoreDependencies, KmsSigner } from './signer-account'
 export { createKeystoreAccount, createKmsAccount, isValidPrivateKey } from './signer-account'
 export type { SimulateResult } from './simulate'
 export { simulateCall, simulateLiquidationExec } from './simulate'
+export { startupErrorLine } from './startup-error'
 export type { TransactionKernelLimits, TransactionKernelOptions } from './transaction-kernel'
 export {
   assertFinalityInWindow,

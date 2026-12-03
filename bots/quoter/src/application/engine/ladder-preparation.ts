@@ -17,9 +17,11 @@ import {
   ownBootstrapBuyTickCeiling,
   retainedOpposingBookTicks
 } from '../../infrastructure/ladder/ladder-cross-book.utils'
+import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils'
 import { buildPublishableLadderTree } from '../../infrastructure/ladder/ladder-offer.utils'
 import { assertLadderProspectiveSpread } from '../../infrastructure/ladder/ladder-spread.utils'
 import { completeBook, consumedAtBlock } from './complete-book'
+import { marketKey } from './readings'
 
 /** A ladder replacement prepared from one reading, its tree not yet API-validated. */
 type PreparedLadder = Omit<LadderPreparation, 'publication'> & {
@@ -31,11 +33,12 @@ type PreparedLadder = Omit<LadderPreparation, 'publication'> & {
  * of the complete book, as if the replaced groups were already cancelled: rechecks a `book-crossed`
  * crossing, builds the tree clear of the retained book, and asserts its spread against own offers.
  * @param parameters - The preparation reading, the prepare request, market config, maker, ratifier,
- * and configured V0 group ids.
+ * configured V0 group ids, and whether one transaction can cancel a set of groups.
  * @returns The replacement, its tree not yet validated against the API.
  * @throws `LadderAdapterError` `market-matured`, `borrowing-closed` when {@link borrowingOpen} at
- * this reading disagrees with the quote's `debtCapable`, `negative-spread`, and what the tree build
- * throws.
+ * this reading disagrees with the quote's `debtCapable`, `negative-spread`,
+ * `oversized-cancellation` when one transaction could not cancel the desk's groups after
+ * publication, and what the tree build throws.
  */
 export const prepareLadder = (parameters: {
   reading: PreparationReading
@@ -44,6 +47,7 @@ export const prepareLadder = (parameters: {
   maker: Address
   ratifier: Address
   v0OfferGroupIds: readonly Hex[]
+  cancellationFits: (groupIds: readonly Hex[]) => boolean
 }): PreparedLadder => {
   const { reading, request, config, maker } = parameters
   const { marketId, desired } = request
@@ -56,7 +60,10 @@ export const prepareLadder = (parameters: {
     observedTimestamp: now
   })
   if (borrowing !== (desired.debtCapable === true)) throw new LadderAdapterError('borrowing-closed')
-  const publications = ownership.ladderPublications
+  const deskId = marketKey('ladder', marketId)
+  const publications = ownership.ladderPublications.filter(
+    publication => publication.deskId === deskId
+  )
   const replacedGroupIds = new Set(
     activeOwnedLadderGroupIds(
       publications,
@@ -110,6 +117,17 @@ export const prepareLadder = (parameters: {
   })
   const withdrawn = withdrawnSides.length === 0 ? {} : { withdrawnSides }
   if (!prepared) return { reconciliation, ...withdrawn }
+  const kept = durableLadderGroups(publications).filter(
+    group =>
+      !replacedGroupIds.has(group.groupId) &&
+      ownership.ladderGroupStates[group.groupId] !== 'cancelled'
+  )
+  const afterPublication = new Set([
+    ...kept.map(group => group.groupId),
+    ...prepared.groups.map(group => group.groupId)
+  ])
+  if (!parameters.cancellationFits([...afterPublication]))
+    throw new LadderAdapterError('oversized-cancellation')
   assertLadderProspectiveSpread({
     marketId,
     maker,

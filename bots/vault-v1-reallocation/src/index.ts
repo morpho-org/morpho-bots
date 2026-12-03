@@ -4,7 +4,6 @@ import type { Address } from 'viem'
 
 import { MetaMorphoAction, metaMorphoAbi } from '@morpho-org/blue-sdk-viem'
 import { runIdAt } from '@repo/controller'
-import { GraphFailedError } from '@repo/engine'
 import {
   assertContractDeployed,
   createBalanceMonitor,
@@ -12,8 +11,10 @@ import {
   createHeartbeatMonitor,
   createJournalFileSink,
   createLogger,
+  runnerFailure,
   TRANSACTION_KERNEL_RESERVATIONS,
   simulateCall,
+  startupErrorLine,
   withLogging
 } from '@repo/kit'
 import { tryCatch } from '@repo/utils'
@@ -22,8 +23,8 @@ import { isAddressEqual } from 'viem'
 import { getBalance, readContract } from 'viem/actions'
 
 import { loadConfig } from './config'
+import { InvalidConfigError, InvalidVaultError } from './errors'
 import { reallocatorAccount, reallocatorKernel } from './kernel'
-import { revertReason } from './revert.utils'
 import { startReallocator } from './run'
 import { createStrategy } from './strategies'
 import { checkVaults } from './vault-checks'
@@ -38,8 +39,7 @@ const STOP_SIGNALS = ['SIGINT', 'SIGTERM'] as const
 async function superviseKernelBot(
   running: Readonly<{ stop: () => void; stopped: Promise<ReportCommand | undefined> }>,
   runCapReached: Promise<JournalRunCap>,
-  logger: Logger,
-  describe: (error: unknown) => string
+  logger: Logger
 ): Promise<0 | 1> {
   const shutdown = (signal: NodeJS.Signals) => {
     logger.info('shutdown', { signal })
@@ -56,13 +56,7 @@ async function superviseKernelBot(
   settled = true
   for (const signal of STOP_SIGNALS) process.off(signal, shutdown)
   if (stopped.error) {
-    const failed = stopped.error instanceof GraphFailedError ? stopped.error : undefined
-    const report = failed?.stop as ReportCommand | undefined
-    logger.error('runner.failed', {
-      error: describe(failed ? failed.cause : stopped.error),
-      ...(failed && { origin: failed.origin }),
-      ...(report && { outcome: report.outcome, reason: report.reason, open: report.open })
-    })
+    logger.error('runner.failed', runnerFailure(stopped.error))
     return 1
   }
   if (!stopped.data) return 0
@@ -105,7 +99,8 @@ async function main() {
   await checkVaults(
     config.vaultWhitelist,
     {
-      assertDeployed: vault => assertContractDeployed(client, vault, 'VAULT_WHITELIST entry'),
+      assertDeployed: vault =>
+        assertContractDeployed(client, vault, { label: 'VAULT_WHITELIST entry' }),
       readV1Surface: vault =>
         Promise.all([
           readContract(client, { address: vault, abi: metaMorphoAbi, functionName: 'asset' }),
@@ -177,16 +172,15 @@ async function main() {
     logger
   })
 
-  process.exitCode = await superviseKernelBot(running, journal.runCapReached, logger, error =>
-    revertReason(error)
-  )
+  process.exitCode = await superviseKernelBot(running, journal.runCapReached, logger)
 }
 
 main().catch(error => {
-  // Config/client never came up, so we cannot honor LOG_LEVEL — emit the failure directly.
-  // revertReason, not error.message: a raw viem transport message can embed the RPC URL.
   console.error(
-    JSON.stringify({ level: 'error', event: 'startup.error', error: revertReason(error) })
+    startupErrorLine(error, [
+      [InvalidConfigError, 'invalid_config'],
+      [InvalidVaultError, 'invalid_vault']
+    ])
   )
   process.exitCode = 1
 })

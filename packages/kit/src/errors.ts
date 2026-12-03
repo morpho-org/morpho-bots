@@ -104,6 +104,22 @@ export class InvalidJournalRunCapError extends Error {
   }
 }
 
+/** A configured address holds no contract code on this chain. */
+export class ContractNotDeployedError extends Error {
+  constructor(label: string, address: string, hint?: string) {
+    super(`${label} (${address}) holds no contract code on this chain${hint ? ` — ${hint}` : ''}`)
+    this.name = 'ContractNotDeployedError'
+  }
+}
+
+/** `MAX_DEPLOYLESS_BATCH_SIZE` is set but is not a positive safe integer. */
+export class InvalidBatchSizeError extends Error {
+  constructor() {
+    super('MAX_DEPLOYLESS_BATCH_SIZE must be a positive safe integer')
+    this.name = 'InvalidBatchSizeError'
+  }
+}
+
 /** Sanitized signer-construction or remote-signing failure. */
 export class SignerAccountError extends Error {
   readonly name = 'SignerAccountError'
@@ -121,5 +137,13 @@ export class SignerAccountError extends Error {
       | 'kms-sign'
   ) {
     super(`Signer account ${operation} failed`)
+  }
+}
+
+/** A Morpho API URL that would carry the API key in plaintext. */
+export class InsecureMorphoApiUrlError extends Error {
+  constructor() {
+    super('Morpho API URLs must use https: requests may carry MORPHO_API_KEY')
+    this.name = 'InsecureMorphoApiUrlError'
   }
 }

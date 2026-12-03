@@ -1,10 +1,16 @@
 import type { Logger } from '@repo/kit'
 import type { Hex } from 'viem'
 
+import { poisoned, recordLogs, rpcReverted, SECRET } from '@repo/kit/testing'
 import { describe, expect, it } from 'vitest'
 
 import type { Whitelist, WorldDeps } from '../src/sources'
 
+import {
+  CandidatesApiRefusedError,
+  CandidatesApiUnavailableError,
+  MalformedPageError
+} from '../src/errors'
 import { readWorld } from '../src/sources'
 import { EXECUTOR, FAR_MATURITY, marketIdAt, outAt, positionKey, unhealthy } from './scenario/bot'
 
@@ -137,5 +143,56 @@ describe('a world read', () => {
     )
     expect(pinned).toStrictEqual(HEAD)
     expect(write).toStrictEqual({ coverage: 'failed', reason: 'lens' })
+  })
+
+  it.each<[string, { event: string; code: string; overrides: Partial<WorldDeps> }]>([
+    [
+      'the candidates API refuses discovery',
+      {
+        event: 'discover.error',
+        code: 'api_refused',
+        overrides: { discover: () => Promise.reject(poisoned(new CandidatesApiRefusedError(401))) }
+      }
+    ],
+    [
+      'the candidates API is unavailable',
+      {
+        event: 'discover.error',
+        code: 'api_unavailable',
+        overrides: {
+          discover: () =>
+            Promise.reject(
+              poisoned(
+                new CandidatesApiUnavailableError({
+                  cause: poisoned(new Error(`refused ${SECRET}`))
+                })
+              )
+            )
+        }
+      }
+    ],
+    [
+      'discovery reads a malformed page',
+      {
+        event: 'discover.error',
+        code: 'api_response_invalid',
+        overrides: { discover: () => Promise.reject(poisoned(new MalformedPageError(SECRET))) }
+      }
+    ],
+    [
+      'the lens fails at the RPC',
+      {
+        event: 'tick.error',
+        code: 'rpc_failed',
+        overrides: { readLens: () => Promise.reject(rpcReverted()) }
+      }
+    ]
+  ])('logs a fixed code and no error text when %s', async (_, { event, code, overrides }) => {
+    const { lines, logger: recording } = recordLogs()
+    await readWorld(HEAD, listing([0]), deps({ ...overrides, logger: recording }))
+    expect(lines.some(line => line.event === event)).toBe(true)
+    expect(JSON.stringify(lines)).not.toContain(SECRET)
+    expect(JSON.stringify(lines)).not.toContain('rpc.example')
+    expect(lines.find(line => line.event === event)?.fields.code).toBe(code)
   })
 })

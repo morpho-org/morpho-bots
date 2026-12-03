@@ -1,5 +1,6 @@
 import type { Logger } from '@repo/kit'
 
+import { until } from '@repo/engine/testing'
 import { createJournalFileSink, readJournalFile } from '@repo/kit'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,7 +8,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { superviseKernelBot } from '../src/supervise'
-import { startBot, until } from './scenario/bot'
+import { startBot } from './scenario/bot'
 
 const temporary: string[] = []
 afterEach(async () => {
@@ -33,7 +34,10 @@ describe('superviseKernelBot', () => {
     const flush = vi.spyOn(bot.live, 'flush')
     bot.mining(true)
 
-    const exitCode = await superviseKernelBot(bot, journal.runCapReached, logger, () => ({}))
+    const exitCode = await superviseKernelBot(bot, journal.runCapReached, {
+      logger,
+      shutdownFields: () => ({})
+    })
     bot.mining(false)
 
     expect(exitCode).toBe(0)
@@ -50,7 +54,10 @@ describe('superviseKernelBot', () => {
     const log = () => {}
     const logger: Logger = { debug: log, info: log, warn: log, error: log }
     const running = { stop: () => {}, stopped: Promise.reject(new Error('boom')), live: { flush } }
-    const exitCode = await superviseKernelBot(running, new Promise(() => {}), logger, () => ({}))
+    const exitCode = await superviseKernelBot(running, new Promise(() => {}), {
+      logger,
+      shutdownFields: () => ({})
+    })
     expect(exitCode).toBe(1)
     expect(flush.mock.calls).toStrictEqual([[]])
   })

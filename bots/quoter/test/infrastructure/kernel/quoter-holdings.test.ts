@@ -17,6 +17,10 @@ import {
   holdingsOf,
   liveViewOf
 } from '../../../src/infrastructure/kernel/quoter-holdings'
+import {
+  durableLadderGroups,
+  ladderPublicationOf
+} from '../../../src/infrastructure/ladder/ladder-group-ownership.utils'
 import { accounting, world } from '../../application/engine/world.fixtures'
 
 const CHAIN = 8453
@@ -65,7 +69,11 @@ const treeOf = (
 
 const groupOf = (tree: Tree) => tree.offers[0]!.group.toLowerCase() as Hex
 
-const entryOf = (tree: Tree, state: Entry['state'], intentId: string, adopted = false): Entry => ({
+const entryOf = (
+  tree: Tree,
+  state: Entry['state'],
+  { intentId, adopted = false }: { intentId: string; adopted?: boolean }
+): Entry => ({
   spec: {
     id: midnightCommitmentId(groupOf(tree)),
     exposure: 'inclusion',
@@ -76,7 +84,7 @@ const entryOf = (tree: Tree, state: Entry['state'], intentId: string, adopted = 
   },
   state,
   intentId,
-  validator: 'midnight-offers@2',
+  validator: 'midnight-offers@3',
   creators: [],
   deadCreators: [],
   origin: {
@@ -101,19 +109,21 @@ const lower = treeOf(1n, false)
 const higher = treeOf(2n)
 const ladderPublication: Publication = {
   workflow: 'ladder',
-  intentId: `${LADDER}#run.0`,
-  marketId,
-  quote: {
-    marketId,
-    centerRateBps: 500n,
-    groupMode: 'shared-rung',
-    lower: [{ index: 0, rateBps: 450n, assets: 10n }],
-    higher: [{ index: 0, rateBps: 550n, assets: 10n }]
-  },
-  groups: [
-    { groupId: groupOf(lower), side: 'lower', rungIndexes: [0], ticks: [6_000n] },
-    { groupId: groupOf(higher), side: 'higher', rungIndexes: [0], ticks: [6_000n] }
-  ]
+  ...ladderPublicationOf({
+    intentId: `${LADDER}#run.0`,
+    deskId: LADDER,
+    quote: {
+      marketId,
+      centerRateBps: 500n,
+      groupMode: 'shared-rung',
+      lower: [{ index: 0, rateBps: 450n, assets: 10n }],
+      higher: [{ index: 0, rateBps: 550n, assets: 10n }]
+    },
+    groups: [
+      { groupId: groupOf(lower), side: 'lower', rungIndexes: [0], ticks: [6_000n] },
+      { groupId: groupOf(higher), side: 'higher', rungIndexes: [0], ticks: [6_000n] }
+    ]
+  })
 }
 
 describe('the holdings a decision reads', () => {
@@ -121,18 +131,21 @@ describe('the holdings a decision reads', () => {
     const intentId = ladderPublication.intentId
     const groupsOf = (state: KernelState) =>
       holdingsOf(state, [ladderPublication], { v0GroupIds: [] }).ladderPublications.map(
-        publication => [publication.status, publication.groups.map(group => group.groupId)]
+        publication => [
+          publication.status,
+          durableLadderGroups([publication]).map(group => group.groupId)
+        ]
       )
 
     expect(groupsOf(stateOf([], [intentId]))).toEqual([
       ['reserved', [groupOf(lower), groupOf(higher)]]
     ])
-    const retiredLower = entryOf(lower, 'retired', intentId)
+    const retiredLower = entryOf(lower, 'retired', { intentId })
     expect(groupsOf(stateOf([retiredLower], [intentId]))).toEqual([['reserved', [groupOf(higher)]]])
-    expect(groupsOf(stateOf([retiredLower, entryOf(higher, 'revoking', intentId)]))).toEqual([
+    expect(groupsOf(stateOf([retiredLower, entryOf(higher, 'revoking', { intentId })]))).toEqual([
       ['confirmed', [groupOf(higher)]]
     ])
-    expect(groupsOf(stateOf([retiredLower, entryOf(higher, 'retired', intentId)]))).toEqual([])
+    expect(groupsOf(stateOf([retiredLower, entryOf(higher, 'retired', { intentId })]))).toEqual([])
     expect(groupsOf(stateOf([]))).toEqual([])
   })
 
@@ -140,10 +153,10 @@ describe('the holdings a decision reads', () => {
     const adopted = treeOf(3n)
     const ownership = holdingsOf(
       stateOf([
-        entryOf(higher, 'revoking', `${LADDER}#run.0`),
-        entryOf(adopted, 'live', `${LADDER}#earlier.4`, true),
-        entryOf(treeOf(4n), 'retired', `${LADDER}#run.1`),
-        entryOf(lower, 'live', `${LADDER}#run.0`)
+        entryOf(higher, 'revoking', { intentId: `${LADDER}#run.0` }),
+        entryOf(adopted, 'live', { intentId: `${LADDER}#earlier.4`, adopted: true }),
+        entryOf(treeOf(4n), 'retired', { intentId: `${LADDER}#run.1` }),
+        entryOf(lower, 'live', { intentId: `${LADDER}#run.0` })
       ]),
       [],
       { v0GroupIds: [] }
@@ -177,7 +190,7 @@ describe('the holdings a decision reads', () => {
     }
     const ownership = (entries: readonly Entry[], executing: readonly string[] = []) =>
       holdingsOf(stateOf(entries, executing), [publication], { v0GroupIds: [configured] })
-    const heldEntry = entryOf(held, 'live', `${BOOTSTRAP}#earlier.1`, true)
+    const heldEntry = entryOf(held, 'live', { intentId: `${BOOTSTRAP}#earlier.1`, adopted: true })
 
     expect(ownership([heldEntry], [publication.intentId]).bootstrapGroupIds).toEqual([
       configured,
@@ -187,7 +200,10 @@ describe('the holdings a decision reads', () => {
     expect(ownership([heldEntry], [publication.intentId]).bootstrapOffers).toEqual([
       { groupId: groupOf(published), ...offer }
     ])
-    const retired = ownership([heldEntry, entryOf(published, 'retired', publication.intentId)])
+    const retired = ownership([
+      heldEntry,
+      entryOf(published, 'retired', { intentId: publication.intentId })
+    ])
     expect(retired.bootstrapOffers).toEqual([])
     expect(retired.bootstrapGroupIds).toEqual([configured, groupOf(held), groupOf(published)])
   })
@@ -201,9 +217,9 @@ describe('the holdings a decision reads', () => {
     }))
     const ownership = holdingsOf(
       stateOf([
-        entryOf(live, 'live', `${BOOTSTRAP}#run.0`),
+        entryOf(live, 'live', { intentId: `${BOOTSTRAP}#run.0` }),
         ...retired.map(({ tree, reason }, i) => ({
-          ...entryOf(tree, 'retired', `${BOOTSTRAP}#run.${i + 1}`),
+          ...entryOf(tree, 'retired', { intentId: `${BOOTSTRAP}#run.${i + 1}` }),
           retiredBy: reason
         }))
       ]),
@@ -222,7 +238,7 @@ describe('the holdings a decision reads', () => {
     const ownership = holdingsOf(
       stateOf([
         {
-          ...entryOf(cashCapped, 'retired', `${BOOTSTRAP}#earlier.0`, true),
+          ...entryOf(cashCapped, 'retired', { intentId: `${BOOTSTRAP}#earlier.0`, adopted: true }),
           retiredBy: 'filled'
         }
       ]),
@@ -244,9 +260,9 @@ describe('the holdings a decision reads', () => {
   test('name every group the kernel holds or retired as owned, and the withdrawing ones as withdrawn', () => {
     const adopted = treeOf(7n)
     const state = stateOf([
-      entryOf(adopted, 'live', `${LADDER}#earlier.0`, true),
-      entryOf(lower, 'retired', `${LADDER}#run.0`),
-      entryOf(higher, 'revoking', `${LADDER}#run.0`)
+      entryOf(adopted, 'live', { intentId: `${LADDER}#earlier.0`, adopted: true }),
+      entryOf(lower, 'retired', { intentId: `${LADDER}#run.0` }),
+      entryOf(higher, 'revoking', { intentId: `${LADDER}#run.0` })
     ])
     const ownership = createQuoterOwnership(
       () => state,
@@ -261,10 +277,10 @@ describe('the holdings a decision reads', () => {
   test("count only a market's own exposed and live entries from this run as its live book", () => {
     const own = treeOf(8n)
     const state = stateOf([
-      entryOf(own, 'live', `${LADDER}#run.0`),
-      entryOf(treeOf(9n), 'live', `${LADDER}#earlier.0`, true),
-      entryOf(treeOf(10n), 'revoking', `${LADDER}#run.1`),
-      entryOf(treeOf(11n), 'live', `${BOOTSTRAP}#run.0`)
+      entryOf(own, 'live', { intentId: `${LADDER}#run.0` }),
+      entryOf(treeOf(9n), 'live', { intentId: `${LADDER}#earlier.0`, adopted: true }),
+      entryOf(treeOf(10n), 'revoking', { intentId: `${LADDER}#run.1` }),
+      entryOf(treeOf(11n), 'live', { intentId: `${BOOTSTRAP}#run.0` })
     ])
 
     expect(liveViewOf(state, LADDER)).toEqual({
@@ -296,30 +312,33 @@ describe('decoded groups shared across reads', () => {
     stateOf([], [intentId]),
     stateOf(
       [
-        entryOf(lower, 'exposed', intentId),
-        entryOf(higher, 'exposed', intentId),
-        entryOf(units, 'live', `${LADDER}#run.1`),
-        entryOf(cash, 'live', `${BOOTSTRAP}#earlier.0`, true),
-        entryOf(handedBack, 'live', `${LADDER}#run.2`)
+        entryOf(lower, 'exposed', { intentId }),
+        entryOf(higher, 'exposed', { intentId }),
+        entryOf(units, 'live', { intentId: `${LADDER}#run.1` }),
+        entryOf(cash, 'live', { intentId: `${BOOTSTRAP}#earlier.0`, adopted: true }),
+        entryOf(handedBack, 'live', { intentId: `${LADDER}#run.2` })
       ],
       [intentId]
     ),
     stateOf([
-      entryOf(lower, 'live', intentId),
-      entryOf(higher, 'live', intentId),
-      entryOf(units, 'retired', `${LADDER}#run.1`),
-      { ...entryOf(cash, 'retired', `${BOOTSTRAP}#earlier.0`, true), retiredBy: 'filled' },
-      entryOf(handedBack, 'revoking', `${LADDER}#run.2`),
-      entryOf(bootstrapHeld, 'live', bootstrapPublication.intentId)
+      entryOf(lower, 'live', { intentId }),
+      entryOf(higher, 'live', { intentId }),
+      entryOf(units, 'retired', { intentId: `${LADDER}#run.1` }),
+      {
+        ...entryOf(cash, 'retired', { intentId: `${BOOTSTRAP}#earlier.0`, adopted: true }),
+        retiredBy: 'filled'
+      },
+      entryOf(handedBack, 'revoking', { intentId: `${LADDER}#run.2` }),
+      entryOf(bootstrapHeld, 'live', { intentId: bootstrapPublication.intentId })
     ]),
     stateOf([
-      entryOf(lower, 'retired', intentId),
-      entryOf(higher, 'revoking', intentId),
-      entryOf(sell, 'live', `${LADDER}#run.3`),
-      entryOf(handedBack, 'live', `${LADDER}#run.2`),
-      entryOf(bootstrapHeld, 'live', bootstrapPublication.intentId)
+      entryOf(lower, 'retired', { intentId }),
+      entryOf(higher, 'revoking', { intentId }),
+      entryOf(sell, 'live', { intentId: `${LADDER}#run.3` }),
+      entryOf(handedBack, 'live', { intentId: `${LADDER}#run.2` }),
+      entryOf(bootstrapHeld, 'live', { intentId: bootstrapPublication.intentId })
     ]),
-    stateOf([entryOf(sell, 'retired', `${LADDER}#run.3`)])
+    stateOf([entryOf(sell, 'retired', { intentId: `${LADDER}#run.3` })])
   ]
   const readAll = (state: KernelState, cache?: GroupCache) => {
     const ownership = createQuoterOwnership(
@@ -383,13 +402,14 @@ describe('decoded groups shared across reads', () => {
     const cache: GroupCache = new Map()
     const marketIdsOf = (tree: Tree, through: readonly KernelState[] = []) => {
       for (const state of through) holdingsOf(state, [], { v0GroupIds: [], cache })
-      const state = stateOf([entryOf(tree, 'live', `${LADDER}#run.4`)])
+      const state = stateOf([entryOf(tree, 'live', { intentId: `${LADDER}#run.4` })])
       return holdingsOf(structuredClone(state), [], { v0GroupIds: [], cache }).heldBuyGroups[0]
         ?.marketIds
     }
     const uncached = (tree: Tree) =>
-      holdingsOf(stateOf([entryOf(tree, 'live', `${LADDER}#run.4`)]), [], { v0GroupIds: [] })
-        .heldBuyGroups[0]?.marketIds
+      holdingsOf(stateOf([entryOf(tree, 'live', { intentId: `${LADDER}#run.4` })]), [], {
+        v0GroupIds: []
+      }).heldBuyGroups[0]?.marketIds
 
     expect(uncached(reversed)).not.toEqual(uncached(forward))
     expect(marketIdsOf(forward)).toEqual(uncached(forward))

@@ -28,10 +28,13 @@ const idle = { keep: ['group'], steady: true, detail: resting }
 
 describe('redemptionOf', () => {
   test.each([
-    ['the credit when more is withdrawable', 40n, 100n, 40n],
-    ['what is withdrawable when the credit exceeds it', 100n, 40n, 40n],
-    ['all of it when both are equal', 40n, 40n, 40n]
-  ])('redeems %s', (_, credit, withdrawable, units) => {
+    ['the credit when more is withdrawable', { credit: 40n, withdrawable: 100n, units: 40n }],
+    [
+      'what is withdrawable when the credit exceeds it',
+      { credit: 100n, withdrawable: 40n, units: 40n }
+    ],
+    ['all of it when both are equal', { credit: 40n, withdrawable: 40n, units: 40n }]
+  ])('redeems %s', (_, { credit, withdrawable, units }) => {
     expect(redemptionOf(position(credit, withdrawable))).toStrictEqual({
       params: marketParams,
       units

@@ -64,7 +64,10 @@ const positionsOf = (g: GraphBuilder) => {
   return {
     writes,
     positions,
-    candidates: keyedMap(g, 'candidates', positions, ({ bid }) => ({ bid }))
+    candidates: keyedMap(g, 'candidates', {
+      over: positions,
+      project: ({ value: { bid } }) => ({ bid })
+    })
   }
 }
 
@@ -84,10 +87,17 @@ const UNUSED = async (): Promise<PrepareOutcome> => ({
 const actsOn = (
   b: Bot,
   id: string,
-  kernel: KernelHandle,
-  facts: FactNode<string>,
-  { positions, candidates }: ReturnType<typeof positionsOf>,
-  handle: (request: PrepareRequest<Position>) => Promise<PrepareOutcome> = UNUSED
+  {
+    kernel,
+    facts,
+    sources: { positions, candidates },
+    handle = UNUSED
+  }: {
+    kernel: KernelHandle
+    facts: FactNode<string>
+    sources: ReturnType<typeof positionsOf>
+    handle?: (request: PrepareRequest<Position>) => Promise<PrepareOutcome>
+  }
 ) =>
   tasks.each(b, id, {
     kernel,
@@ -157,13 +167,12 @@ const looped = (read: typeof latest | typeof sample, through: 'fold' | 'stream' 
         })
       }
     })
-    const facts = b.fact(
-      'facts',
-      keyed.positions,
-      (_, key, inputs) => ({ held: inputs.held[key] === true }),
-      { with: { held: read(through === 'fold' ? held : heldWrites) } }
-    )
-    const acts = actsOn(b, 'acts', kernel, facts, keyed, ONCE)
+    const facts = b.fact('facts', {
+      over: keyed.positions,
+      project: ({ key, inputs }) => ({ held: inputs.held[key] === true }),
+      options: { with: { held: read(through === 'fold' ? held : heldWrites) } }
+    })
+    const acts = actsOn(b, 'acts', { kernel, facts, sources: keyed, handle: ONCE })
     b.raw(g => track(g, kernel.nodes.activity, heldWrites))
     const notices: string[] = []
     const submits: KernelRequest[] = []
@@ -224,10 +233,12 @@ const sampledBy = (gated: boolean) =>
         })
       }
     })
-    const facts = b.fact('facts', keyed.positions, (_, _key, inputs) => inputs.read, {
-      with: { read: latest(latestRead) }
+    const facts = b.fact('facts', {
+      over: keyed.positions,
+      project: ({ inputs }) => inputs.read,
+      options: { with: { read: latest(latestRead) } }
     })
-    actsOn(b, 'acts', kernel, facts, keyed)
+    actsOn(b, 'acts', { kernel, facts, sources: keyed })
     b.raw(g =>
       g.effect('gate', {
         requests: { tick: every(kernel.nodes.heads) },
@@ -257,10 +268,12 @@ const sampleRequested = () =>
         ticks: g.occurrences<number>('ticks')
       }
     })
-    const facts = b.fact('facts', keyed.positions, (_, _key, inputs) => inputs.read, {
-      with: { read: latest(latestRead) }
+    const facts = b.fact('facts', {
+      over: keyed.positions,
+      project: ({ inputs }) => inputs.read,
+      options: { with: { read: latest(latestRead) } }
     })
-    actsOn(b, 'acts', kernel, facts, keyed)
+    actsOn(b, 'acts', { kernel, facts, sources: keyed })
     b.raw(g =>
       g.effect('gate', {
         requests: { tick: every(ticks), state: sample(kernel.nodes.state) as never },
@@ -276,7 +289,7 @@ it('refuses a registered fact node holding /', () => {
     defineBot('slash', b => {
       b.kernel(HOSTING)
       const keyed = b.raw(positionsOf)
-      b.fact('facts/open', keyed.positions, ({ bid }) => ({ bid }))
+      b.fact('facts/open', { over: keyed.positions, project: ({ value: { bid } }) => ({ bid }) })
       return {}
     })(undefined)
   ).toThrow(new GraphDefinitionError("fact node facts/open may not contain '/'"))
@@ -328,11 +341,19 @@ const lateFact = (second?: 'same' | 'alias') =>
     const kernel = b.kernel({ ...HOSTING, ...dryWorld() })
     const view = kernel.view
     const keyed = b.raw(positionsOf)
-    const facts = b.fact('facts', keyed.positions, (_, _key, inputs) => inputs.state.seq >= 0, {
-      with: { state: sample(kernel.nodes.state) }
+    const facts = b.fact('facts', {
+      over: keyed.positions,
+      project: ({ inputs }) => inputs.state.seq >= 0,
+      options: { with: { state: sample(kernel.nodes.state) } }
     })
-    const acts = actsOn(b, 'acts', kernel, facts, keyed, ONCE)
-    if (second) actsOn(b, 'more', second === 'same' ? kernel : { ...kernel }, facts, keyed, ONCE)
+    const acts = actsOn(b, 'acts', { kernel, facts, sources: keyed, handle: ONCE })
+    if (second)
+      actsOn(b, 'more', {
+        kernel: second === 'same' ? kernel : { ...kernel },
+        facts,
+        sources: keyed,
+        handle: ONCE
+      })
     const notices: string[] = []
     b.sink('record.activity', {
       on: { activity: kernel.nodes.activity },
@@ -349,8 +370,11 @@ const besideFamily = (second = false) =>
     const halts = b.raw(g => g.occurrences<KernelRequest>('halts'))
     const kernel = b.kernel({ ...HOSTING, ...dryWorld(), requests: [halts] })
     const keyed = b.raw(positionsOf)
-    const facts = b.fact('facts', keyed.positions, ({ bid }) => ({ bid }))
-    const acts = actsOn(b, 'acts', kernel, facts, keyed)
+    const facts = b.fact('facts', {
+      over: keyed.positions,
+      project: ({ value: { bid } }) => ({ bid })
+    })
+    const acts = actsOn(b, 'acts', { kernel, facts, sources: keyed })
     if (second) kernel.requestsFrom(b.raw(g => g.node<KernelRequest>('more.requests')))
     return { kernel, halts, acts }
   })(undefined)
@@ -365,9 +389,17 @@ const rawHosted = () =>
       return {
         host: kernelHost,
         view: declareView(g, 'kernel.view', kernelHost.nodes.state),
-        health: declareHealth(g, 'kernel.health', kernelHost.nodes.state, { chainId: 1 }),
+        health: declareHealth(g, 'kernel.health', {
+          state: kernelHost.nodes.state,
+          chain: { chainId: 1 }
+        }),
         keyed: positions,
-        facts: domain.fact(keyedMap(g, 'facts', positions.positions, ({ bid }) => ({ bid })))
+        facts: domain.fact(
+          keyedMap(g, 'facts', {
+            over: positions.positions,
+            project: ({ value: { bid } }) => ({ bid })
+          })
+        )
       }
     })
     const requests: Stream<KernelRequest>[] = []
@@ -379,7 +411,7 @@ const rawHosted = () =>
       start: host.start,
       requestsFrom: node => void requests.push(node)
     }
-    for (const id of ['acts', 'more']) actsOn(b, id, kernel, facts, keyed)
+    for (const id of ['acts', 'more']) actsOn(b, id, { kernel, facts, sources: keyed })
     host.attach({ requests, facts: domain.facts() })
     return {}
   })(undefined)
@@ -707,11 +739,19 @@ const preparedOn = () => {
   const bot = defineBot('basis', b => {
     const kernel = b.kernel({ ...HOSTING, chain, effects: chain.effects })
     const keyed = b.raw(positionsOf)
-    const facts = b.fact('facts', keyed.positions, ({ bid }) => ({ bid }))
-    const acts = actsOn(b, 'acts', kernel, facts, keyed, async request => {
-      asked.push(request.seq)
-      await release.promise
-      return ONCE(request)
+    const facts = b.fact('facts', {
+      over: keyed.positions,
+      project: ({ value: { bid } }) => ({ bid })
+    })
+    const acts = actsOn(b, 'acts', {
+      kernel,
+      facts,
+      sources: keyed,
+      handle: async request => {
+        asked.push(request.seq)
+        await release.promise
+        return ONCE(request)
+      }
     })
     b.sink('record.activity', {
       on: { activity: kernel.nodes.activity },

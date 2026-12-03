@@ -11,6 +11,7 @@ import {
   createJournalFileSink,
   createLogger,
   simulateLiquidationExec,
+  startupErrorLine,
   withLogging
 } from '@repo/kit'
 import {
@@ -32,10 +33,10 @@ import { loadConfig } from './config'
 import { createApiCandidateSource, discoverBorrowers } from './discovery/borrowers'
 import { createListedMarketFilter, createUnionListedMarketFilter } from './discovery/markets'
 import { createTokenPriceSource } from './discovery/token-prices'
+import { InvalidConfigError } from './errors'
 import { LIQUIDATOR_GRAPH } from './graph'
 import { chainFeeReads, liquidatorAccount, liquidatorKernel } from './kernel'
 import { composeQuoting } from './quotes'
-import { revertReason } from './revert.utils'
 import { startLiquidator } from './run'
 import { createPlanSkipLog } from './runner/plan-skip-log'
 import { liquidatorSettings } from './settings'
@@ -63,13 +64,11 @@ async function main() {
   })
 
   const client = createDeploylessClient(config)
-  await assertContractDeployed(
-    client,
-    config.executooorAddress,
-    'EXECUTOOOR_ADDRESS',
-    'deploy it with `bun run --filter @repo/contracts deploy:executor`'
-  )
-  await assertContractDeployed(client, config.midnight, 'Midnight singleton')
+  await assertContractDeployed(client, config.executooorAddress, {
+    label: 'EXECUTOOOR_ADDRESS',
+    hint: 'deploy it with `bun run --filter @repo/contracts deploy:executor`'
+  })
+  await assertContractDeployed(client, config.midnight, { label: 'Midnight singleton' })
 
   // Enabled venues are inferred from which venue API keys are present (loadConfig already enforced the
   // no-key → bad-debt-only opt-in). Keys are read HERE, at the point of use, and live only in this
@@ -111,10 +110,6 @@ async function main() {
     timeoutMs: config.quoting.quoteTimeoutMs
   })
 
-  // Market whitelist: only listed markets are discovered, probed and liquidated. One filter per
-  // configured markets source, unioned, with the max-age rule applied PER SOURCE so a source that goes
-  // down or stale drops out instead of emptying the whitelist. The startup refresh is awaited but
-  // non-fatal: a failed first fetch leaves the set empty, which is fail-closed.
   const listedMarkets = createUnionListedMarketFilter({
     filters: config.markets.apiUrls.map(apiUrl =>
       createListedMarketFilter({
@@ -191,12 +186,12 @@ async function main() {
   })
   const discover = () => discoverBorrowers(fetchPage, { logger })
 
-  // Startup discovery self-check (non-fatal): a bad candidates-API URL, an auth failure, or an empty
-  // whitelist is diagnosable from the boot logs rather than as a per-head `discover.error`.
+  // Startup discovery self-check (non-fatal): a discovery that cannot work shows in the boot logs,
+  // not only as a per-head `discover.error`.
   {
     const probe = await tryCatch(discover())
     if (probe.error) {
-      logger.warn('discovery.startup_error', { detail: revertReason(probe.error) })
+      logger.warn('discovery.startup_error')
     } else {
       const listed = probe.data.candidates.filter(candidate =>
         listedMarkets.current().isListed(candidate.marketId)
@@ -224,10 +219,14 @@ async function main() {
 
   // Scoped to the lens read: viem-dlc emits per outermost request inside the scope.
   const readLens = (pairs: readonly LensInput[], at: KernelHead) =>
-    withLogging(() => readMidnightLiquidationLens(client, config.midnight, pairs, at.hash as Hex), {
-      logger: logger.layer,
-      lens: 'midnight-liquidation'
-    })
+    withLogging(
+      () =>
+        readMidnightLiquidationLens(client, config.midnight, { pairs, blockHash: at.hash as Hex }),
+      {
+        logger: logger.layer,
+        lens: 'midnight-liquidation'
+      }
+    )
   const kernel = liquidatorKernel(settings, { config, account, logger })
   const journal = await createJournalFileSink({
     directory: join(config.kernel.stateDirectory, 'journal'),
@@ -268,17 +267,17 @@ async function main() {
     logger
   })
 
-  process.exitCode = await superviseKernelBot(running, journal.runCapReached, logger, () => ({
-    venues: venueSelector.snapshot(),
-    listedMarkets: listedMarkets.snapshot(),
-    tokenPrices: tokenPrices.snapshot()
-  }))
+  process.exitCode = await superviseKernelBot(running, journal.runCapReached, {
+    logger,
+    shutdownFields: () => ({
+      venues: venueSelector.snapshot(),
+      listedMarkets: listedMarkets.snapshot(),
+      tokenPrices: tokenPrices.snapshot()
+    })
+  })
 }
 
 main().catch(error => {
-  // Config/client never came up, so we cannot honor LOG_LEVEL — emit the failure directly, exit non-zero.
-  console.error(
-    JSON.stringify({ level: 'error', event: 'startup.error', error: revertReason(error) })
-  )
+  console.error(startupErrorLine(error, [[InvalidConfigError, 'invalid_config']]))
   process.exitCode = 1
 })

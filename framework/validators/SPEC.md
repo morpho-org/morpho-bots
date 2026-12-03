@@ -194,10 +194,10 @@ carries trailing bytes ("refuses %s").
 
 ## 5. Midnight redemption
 
-`midnightOffersValidator`, id `midnight-offers`, version 3, is specified in
+`midnightOffersValidator`, id `midnight-offers`, version 4, is specified in
 [kernel SPEC §9.2](../kernel/SPEC.md#92-midnight-offers), except for this one rule, which version 3
-added. Version 3 reads every case recorded under version 2 the same way, so it accepts ledgers
-recorded under version 2 ("accepts ledgers recorded under version 2"). Assumes Midnight `withdraw(Market market, uint256 units, address onBehalf, address receiver)`
+added. Version 4 reads every case recorded under versions 2 and 3 the same way, so it accepts
+ledgers recorded under either ("accepts ledgers recorded under versions 2 and 3"). Assumes Midnight `withdraw(Market market, uint256 units, address onBehalf, address receiver)`
 as encoded by `@repo/contracts` and `@morpho-org/midnight-sdk`. It takes `units` from the
 position's `credit` and from the market's `withdrawable` and `totalUnits`, and transfers `units` of
 the loan token to `receiver` (review). It is the quoter's only call that moves principal. The signer
@@ -249,4 +249,5 @@ to any target but this chain's Midnight ("refuses %s"). The quoter's signer poli
   call it (review).
 - **Midnight offers.** `midnightOffersValidator` is specified in
   [kernel SPEC §9.2](../kernel/SPEC.md#92-midnight-offers), not here, except for its redemption rule
-  (§5).
+  (§5). Since `midnight-offers@4`, a buy group may span allowlisted markets, so one lend budget can
+  be quoted in several markets.

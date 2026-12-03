@@ -348,10 +348,8 @@ describe('createReconciler', () => {
   })
 
   it('never parks a stranded deallocation in idle when idle parking is off', () => {
-    // The deallocation budget trim keeps the FIRST (collateral-A) leg, dropping the collateral-B
-    // leg whose credit was the only funding for the collateral-B allocation — which the cap pools
-    // then clamp to zero. Unfixed, the surviving A deallocation ships alone and its assets park in
-    // idle despite allowIdleParking: false.
+    // Budget trimming keeps only the A deallocation; cap trimming removes the B allocation.
+    // Sending the surviving A leg would park idle assets against `allowIdleParking: false`.
     const coldA = makeMarket({
       utilization: (10n * WAD) / 100n,
       vaultAssets: parseUnits('20000', 6),

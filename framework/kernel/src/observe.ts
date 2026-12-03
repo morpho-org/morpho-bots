@@ -1,6 +1,6 @@
 import type { Keyed, NodeRecord } from '@repo/engine'
 
-import { keyRecord } from '@repo/engine'
+import { required, keyRecord } from '@repo/engine'
 
 import type { Fact, Id, KernelActivity, KernelEvent, Observation } from './types'
 
@@ -71,8 +71,7 @@ const observedKey = (node: string, watched: Watched, key: string): Observation =
 const changedKeys = (
   node: string,
   before: Watched | undefined,
-  after: Watched,
-  held: readonly string[]
+  { after, held }: { after: Watched; held: readonly string[] }
 ) => {
   const keys = new Set([
     ...Object.keys(before?.versions ?? {}),
@@ -105,7 +104,9 @@ const seeded = (request: KernelEvent, watched: Readonly<Record<string, Watched>>
   if (request.type !== 'Submit' && request.type !== 'Advance') return request
   const observations = evidenceOf(request).flatMap(fact => {
     const found = locate(Object.keys(watched), fact)
-    return found ? [observedKey(found.node, watched[found.node]!, found.key)] : []
+    return found
+      ? [observedKey(found.node, required(watched[found.node], 'watched[found.node]'), found.key)]
+      : []
   })
   return { ...request, observations }
 }
@@ -164,7 +165,7 @@ export const observeActivity = (state: Observing, activity: readonly KernelActiv
       sub => sub.intentId === a.intentId && sub.admitted === !answered
     )
     if (at < 0) continue
-    const sub = subscriptions[at]!
+    const sub = required(subscriptions[at], 'subscriptions[at]')
     subscriptions =
       a.notice === 'admitted'
         ? subscriptions.with(at, { ...sub, admitted: true })
@@ -184,6 +185,6 @@ export const observeNode = (
   const held = state.subscriptions.flatMap(sub =>
     sub.facts.flatMap(id => (id.startsWith(prefix) ? [id.slice(prefix.length)] : []))
   )
-  const changes = changedKeys(node, state.watched[node], after, held)
+  const changes = changedKeys(node, state.watched[node], { after, held })
   return { state: { ...state, watched: { ...state.watched, [node]: after } }, changes }
 }

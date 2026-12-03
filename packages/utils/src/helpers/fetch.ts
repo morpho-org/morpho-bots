@@ -56,8 +56,9 @@ export type ApiResult<T> = { data?: T; response: Response }
 
 /**
  * Runs one HTTP request under a small self-contained retry policy: 429/5xx/network-error retries up
- * to {@link MAX_REQUEST_RETRIES} times, honoring `Retry-After` (falling back to exponential
- * backoff); a non-retryable failure throws `${label} …`. `tryCatch` catches the network/abort
+ * to {@link MAX_REQUEST_RETRIES} times, honoring a `Retry-After` no longer than `maxWaitMs` and
+ * failing at once past it, so a quota-length hint never parks the caller (exponential backoff when
+ * no hint is sent); a non-retryable failure throws `${label} …`. `tryCatch` catches the network/abort
  * throw, while a resolved HTTP error surfaces via `response.status`. Returns the parsed body once a
  * 2xx/3xx response with a non-empty body arrives. `sleep` is injected for tests.
  *
@@ -67,7 +68,12 @@ export type ApiResult<T> = { data?: T; response: Response }
  */
 export async function fetchWithRetry<T>(
   request: () => Promise<ApiResult<T>>,
-  deps: { label: string; sleep: (ms: number) => Promise<void>; maxRetries?: number }
+  deps: {
+    label: string
+    sleep: (ms: number) => Promise<void>
+    maxWaitMs: number
+    maxRetries?: number
+  }
 ): Promise<T> {
   const maxRetries = deps.maxRetries ?? MAX_REQUEST_RETRIES
   for (let attempt = 0; ; attempt++) {
@@ -84,8 +90,9 @@ export async function fetchWithRetry<T>(
     const { data: body, response } = call.data
 
     if (response.status === 429 || response.status >= 500) {
-      if (attempt < maxRetries) {
-        await deps.sleep(retryAfterMs(response.headers.get('retry-after')) ?? backoffMs(attempt))
+      const hinted = retryAfterMs(response.headers.get('retry-after'))
+      if (attempt < maxRetries && (hinted === undefined || hinted <= deps.maxWaitMs)) {
+        await deps.sleep(hinted ?? backoffMs(attempt))
         continue
       }
       throw new Error(`${deps.label} HTTP ${response.status}`)

@@ -36,7 +36,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `kernel.requests` | occurrence | stream | source |  | `kernel.observe` (every) |
 | `kernel.start` | occurrence | stream | source |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
 | `kernel.state` | derived | state | fold | coalesces | `kernel.view` (latest)<br>`kernel.health` (latest)<br>`kernel.executor` (effect sample)<br>`kernel.chain` (effect sample)<br>`books` (effect sample) |
-| `kernel.tick` | clock | stream | clock, every 2000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
+| `kernel.tick` | clock | stream | clock, every 2000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request)<br>`live.log` (effect request) |
 | `kernel.view` | derived | state | map | coalesces | `resolutions` (watch)<br>`resolutions.log` (effect sample) |
 | `markets` | derived | state | fold | coalesces, expires | `markets.crossed` (latest)<br>`resolutions` (watch)<br>`resolutions.log` (effect sample) |
 | `markets.crossed` | derived | state | map | coalesces, expires | `resolutions` (watch)<br>`kernel.observe` (watch) |
@@ -143,6 +143,9 @@ In dispatch order. Omitted results mean no declared graph-result stream, not no 
   - samples `markets` from `markets`
   - samples `backoff` from `resolutions.backoff`
   - policies: `finishOnStop`
+- `live.log`: lane `live.log`
+  - requests `tick` from `kernel.tick`
+  - policies: `latestOnly`
 
 ## Lanes
 
@@ -156,6 +159,7 @@ In the order the runner serves them. Effects share a lane only when they share i
 | `books` | 1 | 1 | none | `books` |
 | `resolutions` | 1 | 1 | none | `resolutions.preparation` |
 | `default` | unbounded | 1024 | none | `resolutions.log` |
+| `live.log` | 1 | 1 | none | `live.log` |
 
 ## Recovery
 

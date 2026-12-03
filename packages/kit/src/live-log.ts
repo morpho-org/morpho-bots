@@ -381,11 +381,19 @@ export const declareLiveLog = <const S extends readonly Shown[]>(
   const compareKey = (
     node: string,
     stamp: Stamp,
-    picture: Picture,
-    key: string,
-    record: KeyRecord<unknown> | undefined,
-    gone: string,
-    loud: boolean
+    {
+      picture,
+      key,
+      record,
+      gone,
+      loud
+    }: {
+      picture: Picture
+      key: string
+      record: KeyRecord<unknown> | undefined
+      gone: string
+      loud: boolean
+    }
   ) => {
     const status = record ? statusIn(KEY_STATUSES, record.status) : gone
     const shown =
@@ -415,10 +423,12 @@ export const declareLiveLog = <const S extends readonly Shown[]>(
   const compareValue = (
     node: string,
     stamp: Stamp,
-    picture: Picture,
-    status: string,
-    value: unknown,
-    loud: boolean
+    {
+      picture,
+      status,
+      value,
+      loud
+    }: { picture: Picture; status: string; value: unknown; loud: boolean }
   ) => {
     const shown = labels.has(node) && status === 'present' ? guard(value) : undefined
     if (picture.status === status && picture.shown?.text === shown?.text) return
@@ -442,11 +452,13 @@ export const declareLiveLog = <const S extends readonly Shown[]>(
   const compareCoverage = (
     node: string,
     stamp: Stamp,
-    picture: Picture,
-    status: string,
-    coverage: string,
-    overLimit: boolean,
-    loud: boolean
+    {
+      picture,
+      status,
+      coverage,
+      overLimit,
+      loud
+    }: { picture: Picture; status: string; coverage: string; overLimit: boolean; loud: boolean }
   ) => {
     const checked = statusIn(COVERAGES, coverage)
     if (
@@ -466,12 +478,14 @@ export const declareLiveLog = <const S extends readonly Shown[]>(
   const dropKeys = (
     node: string,
     stamp: Stamp,
-    picture: Picture,
-    status: string,
-    coverage: string,
-    loud: boolean
+    {
+      picture,
+      status,
+      coverage,
+      loud
+    }: { picture: Picture; status: string; coverage: string; loud: boolean }
   ) => {
-    compareCoverage(node, stamp, picture, status, coverage, true, loud)
+    compareCoverage(node, stamp, { picture, status, coverage, overLimit: true, loud })
     delete picture.keys
     delete picture.source
   }
@@ -489,21 +503,28 @@ export const declareLiveLog = <const S extends readonly Shown[]>(
       entry.kind === 'record' ? entry.record.status : entry.status
     )
     if (entry.kind === 'status') {
-      if (entry.coverage === undefined) compareValue(node, stamp, picture, status, undefined, loud)
-      else dropKeys(node, stamp, picture, status, entry.coverage, loud)
+      if (entry.coverage === undefined)
+        compareValue(node, stamp, { picture, status, value: undefined, loud })
+      else dropKeys(node, stamp, { picture, status, coverage: entry.coverage, loud })
       return
     }
     const value = entry.record.value
     if (!isKeyed(value)) {
-      compareValue(node, stamp, picture, status, value, loud)
+      compareValue(node, stamp, { picture, status, value, loud })
       return
     }
     if (large.has(node) || exceeds(value.keys, KEY_LIMIT)) {
       large.add(node)
-      dropKeys(node, stamp, picture, status, value.coverage.status, loud)
+      dropKeys(node, stamp, { picture, status, coverage: value.coverage.status, loud })
       return
     }
-    compareCoverage(node, stamp, picture, status, value.coverage.status, false, loud)
+    compareCoverage(node, stamp, {
+      picture,
+      status,
+      coverage: value.coverage.status,
+      overLimit: false,
+      loud
+    })
     const before = picture.source
     picture.keys ??= new Map()
     picture.source = value.keys
@@ -511,12 +532,12 @@ export const declareLiveLog = <const S extends readonly Shown[]>(
     for (const key of Object.keys(value.keys)) {
       const now = value.keys[key]!
       if (before !== undefined && Object.hasOwn(before, key) && before[key] === now) continue
-      compareKey(node, stamp, picture, key, now, gone, loud)
+      compareKey(node, stamp, { picture, key, record: now, gone, loud })
       yield
     }
     for (const key of picture.keys.keys()) {
       if (Object.hasOwn(value.keys, key)) continue
-      compareKey(node, stamp, picture, key, undefined, gone, loud)
+      compareKey(node, stamp, { picture, key, record: undefined, gone, loud })
       yield
     }
   }

@@ -54,10 +54,9 @@ export const createBlueReferenceReader = (
       client as never,
       { blockNumber: block.number, deployless: false }
     )
-    // A block predating the market resolves to zeroed state rather than an error, and Blue's
-    // virtual shares then price one WAD of shares identically to a real market that has not yet
-    // accrued. Left unchecked this annualizes the market's whole lifetime over the configured
-    // window and understates the reference. Same predicate the readiness probe applies.
+    // Before creation, Blue's zeroed state and virtual shares can price like an unaccrued Market.
+    // Reject that state as the readiness probe does, or the reference can annualize the whole
+    // Market lifetime over the configured window and understate the rate.
     if (market.lastUpdate === 0n || market.totalSupplyShares === 0n) {
       throw new ReferenceAdapterError('reference-uninitialized')
     }

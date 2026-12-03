@@ -1,7 +1,7 @@
 import type { Address } from 'viem'
 
 import { MathLib } from '@morpho-org/morpho-ts'
-import { ensureError, safeParseUnits, tryCatch } from '@repo/utils'
+import { safeParseUnits, tryCatch } from '@repo/utils'
 import { getAddress } from 'viem'
 
 import type { QuoteLogger } from './quoting'
@@ -9,6 +9,7 @@ import type { PriceParameters, PriceQuote, Venue } from './types'
 
 import { routeCostBps } from './cost-bps.utils'
 import { InvalidProbeLadderError } from './errors'
+import { quoteFailureReason } from './failure.utils'
 
 /** A collateral→loan swap pair the selector probes and ranks venues for. */
 export type VenuePair = { collateral: Address; loan: Address }
@@ -173,12 +174,8 @@ const bracketOf = (ladder: readonly bigint[], amountIn: bigint): [number, number
   return null
 }
 
-// Where `amountIn` sits between two rungs in LOG space, as a `RATE_SCALE` weight in [0, 1], or `null`
-// when the bracket is degenerate (a zero/equal rung, a non-finite ratio). `null` rather than a weight
-// of zero: zero is a legitimate answer meaning "at the low rung", and reporting it for an unusable
-// bracket would present a clamp as a confident interpolation. The only float in the interpolation
-// path: the rates it blends stay exact bigints, and a `Number` ratio of two same-pair sizes stays well
-// inside double precision even when the amounts exceed 2**53.
+// Return null on a degenerate log bracket so it can't look like a valid low-rung weight.
+// Only the ratio of same-pair sizes uses floats; the interpolated rates stay bigint.
 const logWeight = (lo: bigint, hi: bigint, amountIn: bigint): bigint | null => {
   const span = Math.log(Number(hi) / Number(lo))
   const offset = Math.log(Number(amountIn) / Number(lo))
@@ -233,8 +230,7 @@ const rateAt = (
 export const selectFromCurve = (
   curve: PairCurve,
   amountIn: bigint,
-  referenceAmountOut: bigint | undefined,
-  now: number
+  { referenceAmountOut, now }: { referenceAmountOut: bigint | undefined; now: number }
 ): VenueCostEstimate[] => {
   const ageMs = now - curve.updatedAt
   const ranked: { rate: bigint; estimate: VenueCostEstimate }[] = []
@@ -318,15 +314,9 @@ export function createVenueSelector(deps: {
     return decimals
   }
 
-  // Ladder in the collateral's base units, sorted and deduped so the bracket search stays monotonic
-  // even when the operator lists the sizes out of order or two rungs collapse onto one base-unit
-  // amount. A CONFIGURED size that is malformed or non-positive fails loud — operator misconfig,
-  // judged at a fixed precision so the verdict does not depend on which collateral it is being
-  // converted for. A rung whose value merely converts to less than one base unit is dropped, in both
-  // the USD and the whole-token reading: that is a property of the collateral, not of the config.
-  //
-  // A throwing `usdPriceOf` degrades to the whole-token ladder rather than leaving the pair cold —
-  // the fallback its own doc promises.
+  // Reject invalid configured sizes, but drop rungs below one base unit for this collateral.
+  // Sort and dedupe so the bracket search stays monotonic. If USD pricing throws, use the
+  // whole-token ladder rather than leave the pair cold.
   const ladderFor = async (collateral: Address, decimals: number): Promise<bigint[]> => {
     const { data: price } = await tryCatch(
       (async () => (await deps.usdPriceOf?.(collateral)) ?? null)()
@@ -350,8 +340,7 @@ export function createVenueSelector(deps: {
   const probeVenue = async (
     venue: Venue,
     pair: VenuePair,
-    ladder: bigint[],
-    collateralDecimals: number
+    { ladder, collateralDecimals }: { ladder: bigint[]; collateralDecimals: number }
   ): Promise<(RungQuote | null)[]> => {
     const rungs: (RungQuote | null)[] = []
     for (const amountIn of ladder) {
@@ -370,7 +359,7 @@ export function createVenueSelector(deps: {
           collateral: pair.collateral,
           loan: pair.loan,
           amountIn: amountIn.toString(),
-          detail: ensureError(error).message
+          reason: quoteFailureReason(error)
         })
         rungs.push(null)
         continue
@@ -388,10 +377,8 @@ export function createVenueSelector(deps: {
     const key = keyFor(pair)
     const existing = cache.get(key)
     if (existing && now() - existing.updatedAt < deps.staleMs) return
-    // A refresh for this pair is already running: RETURN rather than join it. `updatedAt` is written
-    // only once the sweep completes, so without this a second caller would start a duplicate sweep;
-    // and joining would put a full ladder sweep back on the critical path of whoever asked second.
-    // The caller then reads whatever the cache holds and fails open (see {@link VenueSelector.select}).
+    // Return if a refresh is running: starting another would duplicate the sweep, and joining
+    // would put its latency back on the quote path. The caller uses the current cache.
     if (inflight.has(key)) return
     inflight.add(key)
     try {
@@ -403,7 +390,7 @@ export function createVenueSelector(deps: {
       // sweep's wall-clock by the venue count for no rate-limit benefit — and that sweep is what a
       // liquidatable pair waits behind.
       const probed = await Promise.all(
-        deps.venues.map(venue => probeVenue(venue, pair, ladder, collateralDecimals))
+        deps.venues.map(venue => probeVenue(venue, pair, { ladder, collateralDecimals }))
       )
       // Inserted in configured order, not completion order, so `select`'s tie-break stays deterministic.
       const curves = new Map<Venue, (RungQuote | null)[]>()
@@ -431,7 +418,9 @@ export function createVenueSelector(deps: {
     referenceAmountOut?: bigint
   ): VenueCostEstimate[] => {
     const entry = cache.get(keyFor(pair))
-    return entry ? selectFromCurve(curveFrom(entry), amountIn, referenceAmountOut, now()) : []
+    return entry
+      ? selectFromCurve(curveFrom(entry), amountIn, { referenceAmountOut, now: now() })
+      : []
   }
 
   const curveOf = (pair: VenuePair) => {

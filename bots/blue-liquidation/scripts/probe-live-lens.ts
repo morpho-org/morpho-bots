@@ -79,7 +79,7 @@ async function main() {
   console.log(`[probe] discovered ${pairs.length} distinct (market, borrower) pairs`)
 
   // Read the lens fresh for the whole batch — the exact production read path.
-  const out = await readBlueLiquidationLens(baseClient, MORPHO, pairs)
+  const out = await readBlueLiquidationLens(baseClient, MORPHO, { pairs })
 
   let valid = 0
   let hasDebt = 0

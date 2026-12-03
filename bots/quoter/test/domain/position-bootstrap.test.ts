@@ -829,13 +829,25 @@ describe('decidePositionBootstrapTransition loss factor', () => {
   })
 
   test.each([
-    ['a resting offer', { credit: 0n }, false, false],
-    ['a reached target', { credit: 1_000n }, false, false],
-    ['a completed market without refill', { credit: 0n }, true, false],
-    ['a completed market with refill', { credit: 0n }, true, true]
+    [
+      'a resting offer',
+      { position: { credit: 0n }, initialTargetCompleted: false, autoRefill: false }
+    ],
+    [
+      'a reached target',
+      { position: { credit: 1_000n }, initialTargetCompleted: false, autoRefill: false }
+    ],
+    [
+      'a completed market without refill',
+      { position: { credit: 0n }, initialTargetCompleted: true, autoRefill: false }
+    ],
+    [
+      'a completed market with refill',
+      { position: { credit: 0n }, initialTargetCompleted: true, autoRefill: true }
+    ]
   ])(
     'invalidates the active buy over %s without completing the target',
-    (_name, position, initialTargetCompleted, autoRefill) => {
+    (_name, { position, initialTargetCompleted, autoRefill }) => {
       const decision = decidePositionBootstrapTransition({
         config: validateBootstrapConfig({ ...parameters.config, autoRefill }),
         position: { ...parameters.position, ...position },

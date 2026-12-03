@@ -105,7 +105,8 @@ type ProfileReason = 'schedule' | 'delay'
 /**
  * A bounded CPU profiler: a fixed window every {@link PROFILE_EVERY_MS}, and one when the event
  * loop stalls past {@link DELAY_THRESHOLD_MS}, never closer than {@link PROFILE_COOLDOWN_MS} apart.
- * Each profile is logged as `process.profile`; any failure is logged by name and never thrown.
+ * Each profile is logged as `process.profile`; any failure is logged without its error and never
+ * thrown.
  */
 export const createCpuProfiler = (deps: {
   logger: Logger
@@ -128,12 +129,9 @@ export const createCpuProfiler = (deps: {
     try {
       const recorded = await recordProfile(session(), PROFILE_WINDOW_MS, stopping.signal)
       deps.logger.info('process.profile', { reason, ...summarizeProfile(recorded) })
-    } catch (error) {
+    } catch {
       try {
-        deps.logger.warn('process.profile_failed', {
-          reason,
-          errorName: error instanceof Error ? error.name : 'UnknownError'
-        })
+        deps.logger.warn('process.profile_failed', { reason })
       } catch {
         // A failing logger must not reach the bot.
       }

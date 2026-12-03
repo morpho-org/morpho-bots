@@ -83,6 +83,7 @@ const ADAPTER_OPERATIONS = [
   'offer-groups-repeated-cursor',
   'offer-groups-response',
   'offer-groups-timeout',
+  'oversized-cancellation',
   'position-unavailable',
   'preflight',
   'publication-reservation-missing',

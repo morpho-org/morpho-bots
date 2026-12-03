@@ -24,7 +24,12 @@ const positions = () => {
   const domain = kernelDomain('base')
   const writes = g.occurrences<KeyedWrite<{ debt: number }>>('positions.writes')
   const level = keyedLevel(g, 'positions', writes)
-  const open = domain.fact(keyedMap(g, 'open', level, ({ debt }) => (debt > 0 ? true : undefined)))
+  const open = domain.fact(
+    keyedMap(g, 'open', {
+      over: level,
+      project: ({ value: { debt } }) => (debt > 0 ? true : undefined)
+    })
+  )
   return { g, domain, runner: createRunner(g.build()), writes, open }
 }
 

@@ -26,10 +26,8 @@ const EXECUTOOOR = '0x3333333333333333333333333333333333333333'
 const COLLATERAL = '0x4444444444444444444444444444444444444444'
 const PRIVATE_KEY = `0x${'a'.repeat(64)}`
 
-// The fixture chain is deliberately one the real CHAIN_MAP does NOT support (optimism), so these
-// cases exercise env parsing in isolation. Keying it on a supported chain would make every "applies
-// defaults" assertion below silently assert that chain's production tuning row instead — the real
-// rows are covered by their own tests further down.
+// Use a chain outside the supported map to test env parsing without inheriting production tuning.
+// The shipped tuning rows are tested separately.
 const FIXTURE_TUNING: TuningConfig = {
   balanceEveryBlocks: 30n
 }
@@ -178,10 +176,8 @@ describe('loadConfig', () => {
     expect(config.logLevel).toBe('debug')
   })
 
-  // Every shipped chain row, asserted whole. `toStrictEqual` on `tuning` means a retune has to be
-  // restated rather than silently absorbed, which is what keeps Base byte-identical to the values the
-  // bot ran with before per-chain tuning existed. A chain missing from this table is caught
-  // separately, by the supported-set test below.
+  // Pin each production tuning row in full so changes cannot silently break Base parity.
+  // The supported-set test catches chains missing from this table.
   it.each(Object.entries(SHIPPED_ROWS))(
     'resolves chain %s to its shipped row',
     (chainId, expected) => {

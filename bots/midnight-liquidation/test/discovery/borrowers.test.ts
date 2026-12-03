@@ -7,6 +7,11 @@ import { describe, expect, it } from 'vitest'
 import type { CandidatePage, FetchCandidatePage } from '../../src/discovery/borrowers'
 
 import { createApiCandidateSource, discoverBorrowers } from '../../src/discovery/borrowers'
+import {
+  CandidatesApiRefusedError,
+  CandidatesApiUnavailableError,
+  MalformedPageError
+} from '../../src/errors'
 
 const API_KEY = 'test-api-key'
 
@@ -240,6 +245,43 @@ describe('createApiCandidateSource', () => {
       healthFactorLte: 1.02,
       fetchImpl
     })
-    await expect(source('bad-cursor')).rejects.toThrow('HTTP 400')
+    await expect(source('bad-cursor')).rejects.toBeInstanceOf(CandidatesApiRefusedError)
+  })
+
+  it('throws a 200 with an empty body as a malformed page, not an outage', async () => {
+    const source = createApiCandidateSource({
+      url: BASE_URL,
+      apiKey: API_KEY,
+      chainId: 8453,
+      healthFactorLte: 1.02,
+      fetchImpl: async () => new Response(null, { status: 200 })
+    })
+    await expect(source(null)).rejects.toBeInstanceOf(MalformedPageError)
+  })
+
+  it('throws a redirect as a refusal, since no retry fixes it', async () => {
+    const source = createApiCandidateSource({
+      url: BASE_URL,
+      apiKey: API_KEY,
+      chainId: 8453,
+      healthFactorLte: 1.02,
+      fetchImpl: async () =>
+        new Response(null, { status: 302, headers: { location: 'https://elsewhere.example' } })
+    })
+    await expect(source(null)).rejects.toBeInstanceOf(CandidatesApiRefusedError)
+  })
+
+  it('throws a network failure as an unavailable API, not a refusal', async () => {
+    const source = createApiCandidateSource({
+      url: BASE_URL,
+      apiKey: API_KEY,
+      chainId: 8453,
+      healthFactorLte: 1.02,
+      sleep: async () => {},
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed')
+      }
+    })
+    await expect(source(null)).rejects.toBeInstanceOf(CandidatesApiUnavailableError)
   })
 })

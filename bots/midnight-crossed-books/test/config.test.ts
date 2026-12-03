@@ -80,6 +80,19 @@ describe('loadConfig', () => {
     }
   )
 
+  test('sends MORPHO_API_KEY to the Router API only on the Morpho API origin', () => {
+    const keyed = { ...WRITE, API_BASE_URL: 'https://internal.example', MORPHO_API_KEY: 'k' }
+    expect(loadConfig(keyed)).toMatchObject({ apiKey: 'k', routerApiKey: 'k' })
+    expect(
+      loadConfig({ ...keyed, ROUTER_API_BASE_URL: 'https://internal.example/router' })
+    ).toMatchObject({ apiKey: 'k', routerApiKey: 'k' })
+    expect(loadConfig({ ...keyed, ROUTER_API_BASE_URL: 'https://router.example' })).toMatchObject({
+      apiKey: 'k',
+      routerApiKey: undefined
+    })
+    expect(loadConfig(WRITE)).toMatchObject({ apiKey: undefined, routerApiKey: undefined })
+  })
+
   test('normalizes a trailing slash from the API URL', () => {
     expect(loadConfig({ ...WRITE, API_BASE_URL: 'https://api.example/' }).apiBaseUrl).toBe(
       'https://api.example'
@@ -125,6 +138,11 @@ describe('loadConfig', () => {
     [{ ...WRITE, RESOLVER_ADDRESS: 'not-an-address' }, 'RESOLVER_ADDRESS'],
     [{ ...WRITE, API_BASE_URL: 'not-a-url' }, 'API_BASE_URL'],
     [{ ...WRITE, ROUTER_API_BASE_URL: 'not-a-url' }, 'ROUTER_API_BASE_URL'],
+    [{ ...WRITE, API_BASE_URL: 'http://api.example' }, 'API_BASE_URL must use https'],
+    [
+      { ...WRITE, ROUTER_API_BASE_URL: 'http://router.example' },
+      'ROUTER_API_BASE_URL must use https'
+    ],
     [{ ...WRITE, SCAN_INTERVAL_MS: '0' }, 'SCAN_INTERVAL_MS'],
     [{ ...WRITE, MIN_PROFIT_ASSETS: '-1' }, 'MIN_PROFIT_ASSETS'],
     [{ ...WRITE, MAX_MATCHES: '0' }, 'MAX_MATCHES'],

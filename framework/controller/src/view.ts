@@ -133,7 +133,6 @@ export const healthOf = (state: KernelState, chainId: number): KernelHealth => {
 export const declareHealth = (
   g: GraphBuilder,
   id: string,
-  state: Node<KernelState>,
-  { chainId }: Readonly<{ chainId: number }>
+  { state, chain: { chainId } }: { state: Node<KernelState>; chain: Readonly<{ chainId: number }> }
 ) =>
   g.map(id, { reads: { state: latest(state) }, compute: ({ state }) => healthOf(state, chainId) })

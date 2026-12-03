@@ -16,7 +16,6 @@ import {
   smokeBudgets,
   spawnOwnedProcess,
   terminateOwnedProcessTree,
-  terminateProcessSnapshot,
   waitForReadiness
 } from './playground-smoke-support.mjs'
 
@@ -45,11 +44,18 @@ writeFileSync(outdir + '/index.html', ${JSON.stringify(html)})
   await chmod(path, 0o755)
 }
 
+const cleanupFailures = async tasks =>
+  (await Promise.allSettled(tasks)).flatMap(result =>
+    result.status === 'rejected' ? [result.reason] : []
+  )
+
 test.after(async () => {
-  await Promise.allSettled([...harnessRuns].map(run => cleanupHarnessRun(run)))
-  await Promise.all(
+  const processFailures = await cleanupFailures([...harnessRuns].map(cleanupHarnessRun))
+  const directoryFailures = await cleanupFailures(
     temporaryDirectories.map(directory => rm(directory, { recursive: true, force: true }))
   )
+  const failures = [...processFailures, ...directoryFailures]
+  if (failures.length) throw new AggregateError(failures, 'Browser smoke suite cleanup failed')
 })
 
 test('fake Vite lifecycle builder follows the production --outDir contract', async () => {
@@ -156,26 +162,23 @@ const cleanupHarnessRun = async run => {
   if (!run || run.cleaned) return
   run.cleaned = true
   const { child } = run
-  let captured = []
-  if (child.pid !== undefined) captured = await inspectProcessTree(child.pid)
   try {
-    await closeOwnedProcessTreeGracefully(child, () => signalSmokeEntrypoint(run, 'SIGTERM'), {
-      timeoutMs: Math.max(1_000, Math.floor(cleanupTimeout / 2))
-    })
-    if (captured.length) await waitForIdentitiesGone(captured)
-  } catch {
-    const latest = child.pid === undefined ? [] : await inspectProcessTree(child.pid)
-    const attributable = new Map(
-      [...captured, ...latest].map(processInfo => [
-        `${processInfo.pid}:${processInfo.startTime}`,
-        processInfo
-      ])
-    )
-    await terminateProcessSnapshot([...attributable.values()])
-    await terminateOwnedProcessTree(child)
-    if (attributable.size) await waitForIdentitiesGone([...attributable.values()])
-  } finally {
+    const captured = child.pid === undefined ? [] : await inspectProcessTree(child.pid)
+    try {
+      await closeOwnedProcessTreeGracefully(child, () => signalSmokeEntrypoint(run, 'SIGTERM'), {
+        timeoutMs: Math.max(1_000, Math.floor(cleanupTimeout / 2))
+      })
+      if (captured.length) await waitForIdentitiesGone(captured)
+    } catch {
+      await terminateOwnedProcessTree(child, { captured })
+    }
     await run.completion.catch(() => {})
+  } catch (error) {
+    child.stdout.destroy()
+    child.stderr.destroy()
+    child.unref()
+    throw error
+  } finally {
     harnessRuns.delete(run)
   }
 }
@@ -200,11 +203,18 @@ const terminalMutationProof =
   'persistence access and form-bus activity mutation proof covered 15 phases across 4 documents'
 
 const runSmokesConcurrently = async runs => {
-  try {
-    return await Promise.all(runs.map(successfulSmokeResult))
-  } finally {
-    await Promise.allSettled(runs.map(run => cleanupHarnessRun(run)))
+  const [smokes] = await Promise.allSettled([Promise.all(runs.map(successfulSmokeResult))])
+  const failures = await cleanupFailures(runs.map(cleanupHarnessRun))
+  if (smokes.status === 'rejected') {
+    if (failures.length) {
+      throw new AggregateError([smokes.reason, ...failures], 'Browser smoke and cleanup failed', {
+        cause: smokes.reason
+      })
+    }
+    throw smokes.reason
   }
+  if (failures.length) throw new AggregateError(failures, 'Browser smoke cleanup failed')
+  return smokes.value
 }
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

@@ -97,7 +97,7 @@ describe('a retired commitment is kept for its retention window', () => {
   it('re-admits a dropped cash-capped buy group, reserving its loan cap until the chain retires it again', () => {
     const cashBuy = tree(offer('g1', 300n, { buy: true }))
     const h = new Harness().start().liveOffer(cashBuy)
-    h.observe(G1, 0n, true)
+    h.observe(G1, 0n, { neutralized: true })
     h.finalize(h.block)
     expect(h.entry(G1)).toMatchObject({ state: 'retired', retiredBy: 'neutralized' })
     expect(h.available(W.loan)).toBe(1000n)
@@ -111,7 +111,7 @@ describe('a retired commitment is kept for its retention window', () => {
     h.mine(h.candidates().find(c => c.intentId === 'q:M2')!.hash)
     expect(h.entry(G1)).toMatchObject({ state: 'live', intentId: 'q:M2' })
     expect(h.available(W.loan)).toBe(700n)
-    h.observe(G1, 0n, true)
+    h.observe(G1, 0n, { neutralized: true })
     h.finalize(h.block)
     expect(h.entry(G1)).toMatchObject({ state: 'retired', retiredBy: 'neutralized' })
     expect(h.available(W.loan)).toBe(1000n)

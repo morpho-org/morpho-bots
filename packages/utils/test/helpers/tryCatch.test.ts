@@ -75,10 +75,8 @@ describe('tryCatch', () => {
     })
   })
 
-  // The deploy scripts pass execa subprocesses here. Those are thenables that are NOT native
-  // Promises, yet execa's typings declare them `extends Promise<Result>` — so a check of
-  // `fn instanceof Promise` type-checks fine and then takes the sync path at runtime, calling the
-  // subprocess object and reporting `fn is not a function` as if the command itself had failed.
+  // An execa subprocess is thenable but isn't a native Promise. It must be awaited,
+  // not called as a synchronous callback.
   describe('thenable (non-Promise) form', () => {
     const thenable = <T>(value: T) => ({
       // oxlint-disable-next-line unicorn/no-thenable -- a non-Promise thenable IS the subject here

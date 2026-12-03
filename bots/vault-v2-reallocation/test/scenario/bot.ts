@@ -1,24 +1,22 @@
-import type { Logger } from '@repo/kit'
 import type { Address, Hex } from 'viem'
 
 import { MarketUtils } from '@morpho-org/blue-sdk'
+import { discardingJournal } from '@repo/engine/testing'
 import { FakeChain, MemoryStore } from '@repo/kernel/testing'
-import { transactionKernelConfig } from '@repo/kit'
+import { poisoned, recordLogs, scenarioHosting, SECRET } from '@repo/kit/testing'
 import { vaultV2ReallocationValidator } from '@repo/validators'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { getAddress, pad } from 'viem'
-import { base } from 'viem/chains'
 
 import type { Reallocation, Strategy } from '../../src/strategies'
 import type { CapState, VaultV2Data, VaultV2Result } from '../../src/vault-data'
 
 import { encodeReallocation } from '../../src/encode'
+import { InvalidVaultError } from '../../src/errors'
 import { startReallocator } from '../../src/run'
 
 const ACCOUNT = getAddress('0x4444444444444444444444444444444444444444')
 const LOAN = getAddress('0x6666666666666666666666666666666666666666')
-const BLOCK_MS = 40
-const MAX_SPEND_WEI = 10n ** 16n
 const HELD = 100n * 10n ** 18n
 const WAD = 10n ** 18n
 
@@ -54,8 +52,7 @@ const marketData = (params: typeof hot, vaultAssets = HELD) => ({
 const vaultData = (
   vault: Address,
   roled: boolean,
-  adapter: Address,
-  unbalanced: boolean
+  { adapter, unbalanced }: { adapter: Address; unbalanced: boolean }
 ): VaultV2Data => ({
   vaultAddress: vault,
   adapterAddress: adapter,
@@ -84,43 +81,6 @@ const strategy: Strategy = data =>
 
 type Journal = Parameters<typeof startReallocator>[0]['journal']
 
-/** A journal that keeps what it is handed, and how it was finalized. */
-export const recordingJournal = () => {
-  const finalized: (Readonly<{ clean?: boolean }> | undefined)[] = []
-  const journal: Journal = {
-    sink: {
-      append: async () => {},
-      finalize: async (_signal, result) => {
-        finalized.push(result)
-      }
-    },
-    capacityBytes: 1_000_000
-  }
-  return { journal, finalized }
-}
-
-type Line = Readonly<{ event: string; fields: Record<string, unknown> }>
-
-const recordingLogger = (lines: Line[]): Logger => {
-  const log = (event: string, fields: Record<string, unknown> = {}) => {
-    lines.push({ event, fields })
-  }
-  return { debug: log, info: log, warn: log, error: log }
-}
-
-export const until = async (done: () => boolean, what: string, ms = 20_000) => {
-  const deadline = Date.now() + ms
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(5)
-  }
-}
-
-const discardingJournal = {
-  sink: { append: async () => {}, finalize: async () => {} },
-  capacityBytes: 1_000_000
-}
-
 /**
  * The reallocator against a fake chain: `vaults` is the whitelist, a vault in `unbalanced` has a
  * reallocation its strategy wants, and a mined reallocation balances its vault.
@@ -147,7 +107,7 @@ export const startBot = async (
   const vaults = parameters.vaults ?? [vaultAt(1), vaultAt(2)]
   const adapters = Object.fromEntries(vaults.map(vault => [vault, adapterOf(vault)]))
   const unbalanced = parameters.unbalanced ?? new Set<Address>()
-  const lines: Line[] = []
+  const { lines, logger } = recordLogs()
   const world = {
     reads: 0,
     /** When each read reached the lens, by the wall clock. */
@@ -174,27 +134,16 @@ export const startBot = async (
     unbalanced.delete(vault)
     return 'success'
   }
-  const validator = vaultV2ReallocationValidator({ adapters })
-  const limits = {
-    chainId: 8453,
-    targets: vaults,
-    maxSpendWei: MAX_SPEND_WEI,
-    stuckMs: 10_000,
-    maxEvidenceAgeBlocks: 64
-  }
   const bot = await startReallocator({
     journal: parameters.journal ?? discardingJournal,
-    kernel: {
-      config: transactionKernelConfig(limits, base, ACCOUNT, validator),
-      store,
+    kernel: scenarioHosting({
       chain,
-      effects: chain.effects,
-      enrollment: parameters.enrollment ?? 'enrolling',
-      pollMs: 5,
-      effectTimeoutMs: 1_000,
-      reorgDepth: 16,
-      onError: () => {}
-    },
+      store,
+      account: ACCOUNT,
+      targets: vaults,
+      validator: vaultV2ReallocationValidator({ adapters }),
+      enrollment: parameters.enrollment
+    }),
     world: {
       vaults,
       fetchVaults: async (read, blockHash) => {
@@ -204,19 +153,25 @@ export const startBot = async (
         world.mostReading = Math.max(world.mostReading, world.reading)
         await sleep(world.readDelayMs)
         world.reading -= 1
-        if (world.readFails) throw new Error('the lens reverted')
+        if (world.readFails) throw poisoned(new Error(`the lens reverted ${SECRET}`))
         if (Number(blockHash) > chain.height) throw new Error('no block with that hash')
         return new Map<string, VaultV2Result>(
           read
             .filter(vault => !world.unserved.has(vault))
             .map(vault => {
               if (world.misshapen.has(vault))
-                return [vault.toLowerCase(), { error: new Error('vault has two adapters') }]
+                return [
+                  vault.toLowerCase(),
+                  { error: new InvalidVaultError('vault has two adapters') }
+                ]
               const adapter = world.swapped.has(vault) ? ACCOUNT : adapters[vault]!
               return [
                 vault.toLowerCase(),
                 {
-                  data: vaultData(vault, !world.unroled.has(vault), adapter, unbalanced.has(vault))
+                  data: vaultData(vault, !world.unroled.has(vault), {
+                    adapter,
+                    unbalanced: unbalanced.has(vault)
+                  })
                 }
               ]
             })
@@ -240,15 +195,10 @@ export const startBot = async (
     backoff: { baseBlocks: 1, maxBlocks: 4 },
     runId: parameters.runId ?? 'run',
     maxReservations: 4,
-    logger: recordingLogger(lines),
+    logger,
     ...(parameters.now && { now: parameters.now })
   })
   const state = () => bot.runner.read(bot.nodes.kernel.nodes.state)!
-  let miner: ReturnType<typeof setInterval> | undefined
-  const mining = (on: boolean) => {
-    clearInterval(miner)
-    miner = on ? setInterval(() => chain.mine(), BLOCK_MS) : undefined
-  }
   return {
     ...bot,
     adapters,
@@ -258,10 +208,10 @@ export const startBot = async (
     lines,
     world,
     state,
-    mining,
+    mining: (on: boolean) => chain.mining(on),
     events: (event: string) => lines.filter(line => line.event === event),
     shutdown: async () => {
-      mining(false)
+      chain.mining(false)
       await bot.runner.abandon()
     }
   }

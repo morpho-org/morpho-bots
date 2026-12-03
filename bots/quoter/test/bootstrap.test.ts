@@ -3,11 +3,15 @@ import type { Address, Hex } from 'viem'
 
 import { MarketUtils, Offer, Tree } from '@morpho-org/midnight-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
-import { midnightPublicationPlan, midnightTreeWitness } from '@repo/validators'
+import {
+  midnightCancellation,
+  midnightPublicationPlan,
+  midnightTreeWitness
+} from '@repo/validators'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { maxUint256, zeroAddress } from 'viem'
+import { maxUint256, size, zeroAddress } from 'viem'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import type { MarketReport } from '../src/application/engine/market-report'
@@ -236,6 +240,9 @@ const ladderAdapters = (overrides: Partial<LadderAdapters> = {}): LadderAdapters
   prepareReplacement: async () => {
     throw new Error('these readers prepare nothing')
   },
+  prepareSharedReplacement: async () => {
+    throw new Error('these readers prepare nothing')
+  },
   validateRatified: async () => {},
   ...overrides
 })
@@ -420,7 +427,7 @@ describe('createApplication', () => {
       const exitCode = await runQuoterBotEntrypoint(
         createApplication(environment, { createState }),
         ['setup-check'],
-        { writeOut: () => undefined, writeError: value => stderr.push(value) }
+        { output: { writeOut: () => undefined, writeError: value => stderr.push(value) } }
       )
 
       expect(exitCode).toBe(1)
@@ -517,11 +524,25 @@ describe('createApplication', () => {
   })
 
   test.each([
-    ['interactive', 'keystorePassword: yaml-password', ['--interactive'], ' prompted-password '],
-    ['password', 'keystoreInteractive: true', ['--password', ' cli-password '], ' cli-password ']
+    [
+      'interactive',
+      {
+        yamlPasswordMode: 'keystorePassword: yaml-password',
+        cliPasswordMode: ['--interactive'],
+        expectedPassword: ' prompted-password '
+      }
+    ],
+    [
+      'password',
+      {
+        yamlPasswordMode: 'keystoreInteractive: true',
+        cliPasswordMode: ['--password', ' cli-password '],
+        expectedPassword: ' cli-password '
+      }
+    ]
   ])(
     'CLI --%s clears the opposite YAML keystore password mode',
-    async (_mode, yamlPasswordMode, cliPasswordMode, expectedPassword) => {
+    async (_mode, { yamlPasswordMode, cliPasswordMode, expectedPassword }) => {
       const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-cli-precedence-'))
       const configPath = join(directory, 'operator.yaml')
       await writeFile(
@@ -1084,17 +1105,21 @@ describe('createApplication', () => {
       controller.abort()
       return CHAIN_ID
     }
-    const application = createApplication(ladderEnvironment, {
+    const dependencies = {
       kernel: dryKernel,
+      createWorldReads: () => worldReads(),
+      createReferenceRates: () => staticRates(),
       createState: () => state,
       createLadderAdapters,
       createBootstrapAdapters
-    })
+    }
+    const application = composeApplication(ladderEnvironment, dependencies)
 
     await expect(
       application.run(['--readonly', 'start'], { signal: controller.signal })
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(createLadderAdapters).toHaveBeenCalledTimes(1)
+    expect(createLadderAdapters.mock.contexts[0]).toBe(dependencies)
     expect(createBootstrapAdapters).not.toHaveBeenCalled()
   })
 
@@ -1174,7 +1199,7 @@ describe('createApplication', () => {
     }
     const application = createApplication(readOnlyEnvironment, {
       createState: readyState,
-      kernel: () => dryHosting(config, {}, undefined, follow),
+      kernel: () => dryHosting(config, {}, { writeEvent: undefined, follow }),
       createWorldReads: fundedWorld,
       createBootstrapAdapters: () => publishingBootstrapAdapters()
     })
@@ -1474,8 +1499,12 @@ describe('startup cancellation through the kernel', () => {
     capacityBytes: 100_000_000
   }
 
-  const start = async (entries: Record<string, Entry>, cancel: readonly Hex[]) => {
-    const config = ConfigService.from(combinedEnvironment)
+  const start = async (
+    entries: Record<string, Entry>,
+    cancel: readonly Hex[],
+    limits: Record<string, string> = {}
+  ) => {
+    const config = ConfigService.from({ ...combinedEnvironment, ...limits })
     const { written, writeEvent } = recorder()
     let startup: StartupWithdrawal | undefined
     const engine = await startQuoterEngine({
@@ -1496,8 +1525,8 @@ describe('startup cancellation through the kernel', () => {
     const entries = earlierRunEntries(config)
     const run = await start(entries, [unheld])
 
-    expect(run.startup()?.notice).toBe('settled')
-    expect(run.startup()?.included).toHaveLength(1)
+    expect(run.startup()?.settled).toBe(true)
+    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(1)
     expect(run.engine.held()).toEqual([])
     const notices = run.written.filter(event => event.event === 'kernel.notice')
     expect(notices.map(event => event.notice)).toEqual(['admitted', 'settled'])
@@ -1508,8 +1537,26 @@ describe('startup cancellation through the kernel', () => {
   test('cancels only unheld groups when the ledger holds none', async () => {
     const run = await start({}, [unheld])
 
-    expect(run.startup()?.notice).toBe('settled')
-    expect(run.startup()?.included).toHaveLength(1)
+    expect(run.startup()?.settled).toBe(true)
+    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(1)
+    run.engine.stop()
+    expect((await run.engine.stopped).outcome).toBe('clean')
+  })
+
+  test('cancels unheld groups beyond one transaction in batches, each settled before the next', async () => {
+    const groups = [unheld, `0x${'98'.repeat(32)}`, `0x${'97'.repeat(32)}`] as const
+    const twoGroups = size(midnightCancellation(CHAIN_ID, maker, groups.slice(0, 2)).data as Hex)
+    const run = await start({}, groups, { MAX_BATCH_CANCELLATION_DATA_BYTES: String(twoGroups) })
+
+    expect(run.startup()?.settled).toBe(true)
+    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(2)
+    const notices = run.written.filter(event => event.event === 'kernel.notice')
+    expect(notices.map(event => event.notice)).toEqual([
+      'admitted',
+      'settled',
+      'admitted',
+      'settled'
+    ])
     run.engine.stop()
     expect((await run.engine.stopped).outcome).toBe('clean')
   })
@@ -1547,11 +1594,18 @@ describe('startup cancellation through the kernel', () => {
       config,
       clients: createReadClients(config),
       strategies: { ladder: false, bootstrap: false },
-      kernel: dryHosting(config, {}, () => operator.abort(), {
-        latest: unreachable,
-        block: unreachable,
-        safe: unreachable
-      }),
+      kernel: dryHosting(
+        config,
+        {},
+        {
+          writeEvent: () => operator.abort(),
+          follow: {
+            latest: unreachable,
+            block: unreachable,
+            safe: unreachable
+          }
+        }
+      ),
       journal: memoryJournal,
       signal: operator.signal
     }).catch((value: unknown) => value)

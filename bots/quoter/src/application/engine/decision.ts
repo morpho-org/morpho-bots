@@ -21,6 +21,11 @@ export type Decision = Readonly<{
   keep: readonly string[]
   desire?: string
   act?: Act
+  /**
+   * A result reached with nothing to cancel or publish, by component, which the acting policy
+   * accepts as settled while nothing of the market runs.
+   */
+  accept?: Data
   steady: boolean
   /** Halts the whole bot, which withdraws every commitment: for a failure no market can contain. */
   halt?: string

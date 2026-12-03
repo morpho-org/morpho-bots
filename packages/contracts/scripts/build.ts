@@ -5,14 +5,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { transformSolTemplates } from 'soltag/unplugin'
 
-// Bundles `src/{index,v2/index}.ts` to `dist/` with the soltag `sol``` templates in `src/abis.ts`
-// and `src/contracts.ts` compiled to literal ABIs (and, for contracts, bytecode + a deployless
-// factory). The narrowed `.d.ts` is emitted separately by
-// `tsc -p tsconfig.build.json --emitDeclarationOnly` (see the `build` script), which reads the
-// `.soltag/types.d.ts` augmentation cache the `soltag` CLI writes first. We bundle with esbuild
-// (rather than shell out to tsdown) to keep the toolchain to one bundler; the soltag onLoad plugin
-// is scoped to this package's `src/` so bundled deps are untouched.
-
 // This script lives in `scripts/`, so paths resolve against the package root one level up.
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -39,11 +31,8 @@ await esbuild({
         build.onLoad({ filter: INCLUDE }, async ({ path }) => {
           const source = await readFile(path, 'utf8')
           const transformed = transformSolTemplates(source, path, {
-            // Applies to EVERY contract compiled here, each a CREATE2 singleton whose address
-            // derives from its init code — so anything solc appends moves it off the deployed one.
-            // `bytecodeHash: 'none'` drops the source hash and `appendCBOR: false` the trailer
-            // beneath it, leaving only generated code to feed the address. `test/contracts.test.ts`
-            // pins the results. Keep in lockstep with `foundry.toml`.
+            // Keep compiler metadata disabled and settings in sync with `foundry.toml`. Anything solc
+            // appends to init code changes the pinned CREATE2 address.
             solc: {
               optimizer: { enabled: true, runs: 200 },
               metadata: { bytecodeHash: 'none', appendCBOR: false }
@@ -56,11 +45,8 @@ await esbuild({
   ]
 })
 
-// Emit each interface ABI as JSON under `abis/`, for tools that need ABIs on disk rather than the
-// TS `as const` exports (e.g. rindexer, which the midnight-liquidation image feeds from here). The
-// ABIs are materialized in the freshly-bundled `dist/index.js` above, so we read them back from it.
-// Interface exports are named `<Name>Abi` and hold the ABI array (contract exports are objects and
-// are skipped). Gitignored build output, like `dist/`.
+// Emit ABI-array exports from the built bundle as JSON for consumers that need files.
+// Skip contract objects; the artifacts are untracked build output.
 const ABIS_DIR = join(ROOT, 'abis')
 rmSync(ABIS_DIR, { recursive: true, force: true })
 mkdirSync(ABIS_DIR, { recursive: true })

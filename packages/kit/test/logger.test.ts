@@ -261,3 +261,71 @@ describe('createLogger BetterStack path', () => {
     }
   })
 })
+
+describe('createLogger BetterStack shipping failures', () => {
+  const SECRET = 'canary-credential-0123'
+  const LEAK_URL = 'https://rpc.example/v2/abcdef'
+
+  const leaky = (Base: new (message: string) => Error) => {
+    const name = `${LEAK_URL}${SECRET}`
+    const Leaky = { [name]: class extends Base {} }[name]
+    const error = new Leaky(`${LEAK_URL} rejected ${SECRET}`)
+    error.name = `${LEAK_URL}${SECRET}`
+    return error
+  }
+
+  const refuse = (status: number) => () =>
+    Promise.resolve(
+      new Response(`${LEAK_URL} ${SECRET}`, { status, statusText: `${LEAK_URL} ${SECRET}` })
+    )
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    [
+      'the request fails before a response',
+      () => Promise.reject(leaky(TypeError)),
+      { code: 'request_failed' }
+    ],
+    ['the request throws anything else', () => Promise.reject(leaky(Error)), { code: 'unknown' }],
+    ['the endpoint refuses the batch', refuse(500), { code: 'http_error', http_status: 500 }],
+    ['the endpoint rate-limits the batch', refuse(429), { code: 'rate_limited' }]
+  ])('logs a fixed code and no error text when %s', async (_, respond, failure) => {
+    vi.useFakeTimers()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(respond)
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const logger = createLogger('info', {
+      env: { BETTERSTACK_SOURCE_TOKEN: 'tok', BETTERSTACK_INGESTING_HOST: 's1.example.com' }
+    })
+
+    logger.info('live.flow')
+    await vi.advanceTimersByTimeAsync(10_000)
+
+    const failures = err.mock.calls
+      .map(call => parseLine(call[0]))
+      .filter(line => line.event === 'logship.error')
+    expect(failures).toContainEqual(expect.objectContaining(failure))
+    expect(JSON.stringify(failures)).not.toContain(SECRET)
+    expect(JSON.stringify(failures)).not.toContain('rpc.example')
+  })
+
+  it('logs a fixed code and none of the entry when a line is too large to ship', () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(refuse(202))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const logger = createLogger('info', {
+      env: { BETTERSTACK_SOURCE_TOKEN: 'tok', BETTERSTACK_INGESTING_HOST: 's1.example.com' }
+    })
+
+    logger.info('live.flow', { blob: `${LEAK_URL} ${SECRET}`.repeat(40_000) })
+
+    const failures = err.mock.calls
+      .map(call => parseLine(call[0]))
+      .filter(line => line.event === 'logship.error')
+    expect(failures).toMatchObject([{ code: 'oversize' }])
+    expect(JSON.stringify(failures)).not.toContain(SECRET)
+    expect(JSON.stringify(failures)).not.toContain('rpc.example')
+  })
+})

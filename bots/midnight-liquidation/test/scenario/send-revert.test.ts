@@ -1,10 +1,11 @@
+import { until } from '@repo/engine/testing'
 import { FakeChain } from '@repo/kernel/testing'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { Position } from './bot'
 
-import { positionKey, startBot, unhealthy, until } from './bot'
+import { positionKey, startBot, unhealthy } from './bot'
 
 type Bot = Awaited<ReturnType<typeof startBot>>
 

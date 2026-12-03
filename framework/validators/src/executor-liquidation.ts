@@ -237,8 +237,7 @@ const callbackApprovals = (data: Hex, callback: Callback): Address[] => {
 const readSweeps = (
   calls: readonly Hex[],
   required: readonly Address[],
-  executor: Address,
-  account: Address
+  { executor, account }: { executor: Address; account: Address }
 ): ValidatorReading => {
   const swept = new Set<Address>()
   for (const sweep of calls) {
@@ -257,8 +256,7 @@ type Context = Readonly<{ executor: Address; account: Address; chainId: number }
 const readBlue = (
   call: InnerCall,
   rest: readonly Hex[],
-  morpho: Address,
-  { executor, account }: Context
+  { morpho, context: { executor, account } }: { morpho: Address; context: Context }
 ): ValidatorReading => {
   const liquidation = decodeExact(MorphoAbi, call.callData)
   if (liquidation.functionName !== 'liquidate') return refuse('first call is not liquidate')
@@ -271,12 +269,10 @@ const readBlue = (
     loanToken: market.loanToken,
     returns: '0x'
   })
-  return readSweeps(
-    rest,
-    [market.loanToken, market.collateralToken, ...approved],
+  return readSweeps(rest, [market.loanToken, market.collateralToken, ...approved], {
     executor,
     account
-  )
+  })
 }
 
 /**
@@ -287,8 +283,7 @@ const readBlue = (
 const readMidnight = (
   call: InnerCall,
   rest: readonly Hex[],
-  midnight: Address,
-  { executor, account, chainId }: Context
+  { midnight, context: { executor, account, chainId } }: { midnight: Address; context: Context }
 ): ValidatorReading => {
   const liquidation = decodeExact(MidnightAbi, call.callData)
   if (liquidation.functionName !== 'liquidate') return refuse('first call is not liquidate')
@@ -320,7 +315,7 @@ const readMidnight = (
     loanToken: market.loanToken,
     returns: MIDNIGHT_CALLBACK_SUCCESS
   })
-  return readSweeps(rest, [market.loanToken, collateral.token, ...approved], executor, account)
+  return readSweeps(rest, [market.loanToken, collateral.token, ...approved], { executor, account })
 }
 
 const protocolAddress = (protocol: LiquidationProtocol) =>
@@ -339,8 +334,8 @@ const readExec = (data: Hex, protocol: LiquidationProtocol, context: Context): V
   )
     return refuse('first call is not a plain call to the protocol')
   return protocol.kind === 'blue'
-    ? readBlue(call, rest, protocol.morpho, context)
-    : readMidnight(call, rest, protocol.midnight, context)
+    ? readBlue(call, rest, { morpho: protocol.morpho, context })
+    : readMidnight(call, rest, { midnight: protocol.midnight, context })
 }
 
 /**

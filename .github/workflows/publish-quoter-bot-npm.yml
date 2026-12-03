@@ -114,6 +114,7 @@ jobs:
       - name: Setup
         uses: ./.github/actions/setup
         with:
+          fresh-install: 'true'
           build-contracts: 'false'
 
       # Trusted publishing requires npm >= 11.5.1; the pinned Node's bundled npm can lag behind

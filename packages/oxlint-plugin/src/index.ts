@@ -1,3 +1,4 @@
+import { boundedCommentSize } from './bounded-comment-size.ts'
 import { commentHygiene } from './comment-hygiene.ts'
 import { copyStyle } from './copy-style.ts'
 import { errorsFile } from './errors-file.ts'
@@ -14,6 +15,7 @@ import { utilsApartFromClasses } from './utils-apart-from-classes.ts'
 export default {
   meta: { name: 'repo' },
   rules: {
+    'bounded-comment-size': boundedCommentSize,
     'comment-hygiene': commentHygiene,
     'copy-style': copyStyle,
     'errors-file': errorsFile,

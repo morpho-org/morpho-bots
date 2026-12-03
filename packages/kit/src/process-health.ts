@@ -44,7 +44,7 @@ type Cost = { count: number; size: number; ms: number }
 
 const round = (ms: number) => Math.round(ms * 100) / 100
 
-const add = (costs: Map<string, Cost>, key: string, size: number, ms: number) => {
+const add = (costs: Map<string, Cost>, key: string, { size, ms }: { size: number; ms: number }) => {
   const cost = costs.get(key) ?? { count: 0, size: 0, ms: 0 }
   cost.count++
   cost.size += size
@@ -105,22 +105,22 @@ const countInto = (
   kernel: KernelIds | undefined,
   onKernelState: (state: KernelState) => void
 ): Omit<RunnerMeter, 'step' | 'finish'> => ({
-  write: (node, bytes, ms, value) => {
+  write: ({ node, bytes, ms, value }) => {
     const current = counters()
-    add(current.writes, node, bytes, ms)
+    add(current.writes, node, { size: bytes, ms })
     if (node === kernel?.input) {
       const type = typeOf(value)
       current.kernelEvents[type] = (current.kernelEvents[type] ?? 0) + 1
     } else if (node === kernel?.state && value !== undefined) onKernelState(value as KernelState)
   },
-  operator: (id, ms, inputs) => add(counters().operators, id, inputs, ms),
+  operator: (id, ms, inputs) => add(counters().operators, id, { size: inputs, ms }),
   roundTrip: (_node, bytes, ms) => {
     const { roundTrips } = counters()
     roundTrips.count++
     roundTrips.bytes += bytes
     roundTrips.ms += ms
   },
-  journal: (stage, bytes, ms, backlogBytes) => {
+  journal: ({ stage, bytes, ms, backlogBytes }) => {
     const { journal } = counters()
     journal.encodeMs += ms
     journal.backlogMaxBytes = Math.max(journal.backlogMaxBytes, backlogBytes)
@@ -141,8 +141,10 @@ const countInto = (
 const lineOf = (
   finished: Counters,
   spent: Readonly<{ intervalMs: number; cpu: NodeJS.CpuUsage; elu: number }>,
-  probe: ProcessProbe,
-  kernel: Readonly<{ ids?: KernelIds; state?: KernelState }>
+  {
+    probe,
+    kernel
+  }: { probe: ProcessProbe; kernel: Readonly<{ ids?: KernelIds; state?: KernelState }> }
 ) => {
   const reduced = kernel.ids && finished.operators.get(kernel.ids.state)
   return {
@@ -222,10 +224,17 @@ export const createHealthMeter = (deps: {
     since = { at, cpu: probe.cpu(), elu: probe.elu() }
     logger.info(
       'process.health',
-      lineOf(finished, { intervalMs, cpu, elu: elu.utilization }, probe, {
-        ...(ids && { ids }),
-        ...(kernelState && { state: kernelState })
-      })
+      lineOf(
+        finished,
+        { intervalMs, cpu, elu: elu.utilization },
+        {
+          probe,
+          kernel: {
+            ...(ids && { ids }),
+            ...(kernelState && { state: kernelState })
+          }
+        }
+      )
     )
     probe.delay.reset()
   }

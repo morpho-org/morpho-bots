@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -109,59 +118,66 @@ test('browser lifecycle uses separate bounded build, startup, body, UI, CDP, and
   assert.match(smokeSource, /panel: 'panel-ladder-string'/)
 })
 
-test('the root lint command explicitly checks the playground smoke mjs files', async () => {
+test('root JavaScript lint discovers authored modules and keeps the smoke unused-import check', async () => {
   const rootPackage = await readJson(join(root, 'package.json'))
+  assert.match(rootPackage.scripts.lint, /bun run lint:javascript/)
 
-  assert.equal(
-    rootPackage.scripts['lint:playground-smoke'],
-    'oxlint --config bots/quoter/scripts/playground-smoke.oxlintrc.json bots/quoter/scripts/playground-smoke*.mjs'
-  )
-  assert.match(rootPackage.scripts.lint, /bun run lint:playground-smoke/)
-})
-
-test('the scoped playground smoke lint config accepts clean source and rejects an injected unused import', async () => {
-  const temporaryRoot = await mkdtemp(join(tmpdir(), 'playground-smoke-lint-'))
-  const mutation = join(temporaryRoot, 'playground-smoke-unused-import.mjs')
-  const cleanSource = await readFile(
-    join(scriptsDirectory, 'playground-smoke-persistence.error.mjs')
-  )
-  await writeFile(mutation, cleanSource)
+  const cwd = await mkdtemp(join(tmpdir(), 'playground-smoke-lint-'))
+  const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' })
+  const lint = () =>
+    spawnSync('bun', ['run', 'lint:javascript'], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(cwd) }
+    })
   try {
-    const lintMutation = () =>
-      new Promise((resolve, reject) => {
-        const lint = spawn(
-          join(root, 'node_modules/.bin/oxlint'),
-          ['--config', join(scriptsDirectory, 'playground-smoke.oxlintrc.json'), mutation],
-          { cwd: root, shell: false, stdio: ['ignore', 'pipe', 'pipe'] }
-        )
-        let output = ''
-        lint.stdout.setEncoding('utf8')
-        lint.stderr.setEncoding('utf8')
-        lint.stdout.on('data', chunk => {
-          output += chunk
-        })
-        lint.stderr.on('data', chunk => {
-          output += chunk
-        })
-        lint.once('error', reject)
-        lint.once('close', (code, signal) => resolve({ code, output, signal }))
-      })
-    const cleanResult = await lintMutation()
-    assert.deepEqual(
-      { code: cleanResult.code, signal: cleanResult.signal },
-      { code: 0, signal: null },
-      cleanResult.output
+    await mkdir(join(cwd, 'packages'))
+    await symlink(
+      join(root, 'packages/oxlint-plugin'),
+      join(cwd, 'packages/oxlint-plugin'),
+      'junction'
     )
+    await writeFile(
+      join(cwd, 'package.json'),
+      JSON.stringify({ scripts: { 'lint:javascript': rootPackage.scripts['lint:javascript'] } })
+    )
+
+    assert.equal(lint().status, 128)
+    git('init', '--quiet')
+    await writeFile(join(cwd, '.gitignore'), 'ignored.mjs\n')
+    const violatesBothRules = [
+      '// First line of prose.',
+      '// Second line of prose.',
+      '// Third line of prose.',
+      '// Fourth line of prose.',
+      'export function total(a, b, c, d) { return a + b + c + d }'
+    ].join('\n')
+    await writeFile(join(cwd, 'ignored.mjs'), violatesBothRules)
+    const empty = lint()
+    assert.equal(empty.status, 0, empty.stderr)
+
+    await copyFile(join(root, '.oxlintrc.javascript.json'), join(cwd, '.oxlintrc.javascript.json'))
+    const smoke = 'playground-smoke-persistence.error.mjs'
+    const cleanSource = await readFile(join(scriptsDirectory, smoke), 'utf8')
+    await writeFile(join(cwd, smoke), cleanSource)
+    git('add', '--', smoke)
+    const clean = lint()
+    assert.equal(clean.status, 0, clean.stderr)
 
     await writeFile(
-      mutation,
+      join(cwd, smoke),
       `import { readFile as deliberatelyUnusedReadFile } from 'node:fs/promises'\n${cleanSource}`
     )
-    const result = await lintMutation()
-    assert.deepEqual({ code: result.code, signal: result.signal }, { code: 1, signal: null })
-    assert.match(result.output, /no-unused-vars[\s\S]*deliberatelyUnusedReadFile/)
+    await writeFile(join(cwd, '-new module.mjs'), violatesBothRules)
+    const invalid = lint()
+    const output = invalid.stdout + invalid.stderr
+    assert.equal(invalid.status, 1, output)
+    assert.match(output, /bounded-comment-size[\s\S]*-new module\.mjs/)
+    assert.match(output, /max-params[\s\S]*-new module\.mjs/)
+    assert.match(output, /no-unused-vars[\s\S]*deliberatelyUnusedReadFile/)
+    assert.doesNotMatch(output, /ignored\.mjs/)
   } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
+    await rm(cwd, { recursive: true, force: true })
   }
 })
 

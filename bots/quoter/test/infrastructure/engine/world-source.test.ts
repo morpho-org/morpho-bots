@@ -65,7 +65,9 @@ const poll = async (
       bootstrapGroupIds: [v0Group],
       bootstrapOffers: [],
       heldBuyGroups: [],
-      retiredGroupIds: []
+      retiredGroupIds: [],
+      ladderGroupStates: {},
+      accepted: {}
     },
     views: {},
     reads: parameters.reads ?? reads(),

@@ -90,14 +90,8 @@ const defaultsFor = (
   ...rest
 })
 
-// Chains this bot supports, with the Midnight deployment address and calibration per chain. The chain
-// map is the one place a new chain is wired (add its `chain`, `midnight`, `tuning`, and `defaults`).
-// The deployment address is genuinely per-chain — mainnet and Base are DIFFERENT addresses — though
-// the deployed bytecode is byte-identical, so the ABI, lens, and sizing math are shared. The
-// deployless lens needs no per-chain deployer (soltag bakes the CREATE2 factory + factoryData into
-// its compiled output), but that factory must exist onchain; the canonical 0x4e59… is present on
-// both chains. Onchain validation of these addresses (getCode) runs at startup in `index.ts`.
-// loadConfig fails loud for any CHAIN_ID not present here.
+// Mainnet and Base share bytecode, not their Midnight address. The soltag lens needs its baked-in
+// CREATE2 factory deployed on each chain. Startup checks the configured contracts.
 const CHAIN_MAP: Record<number, ChainConfig> = {
   [base.id]: {
     chain: base,
@@ -144,39 +138,26 @@ const DEFAULT_MAX_ROUTE_IMPACT_BPS = 500 // reject an aggregator route >5% below
 // entry (the underlying's entry isn't known until after resolution). Keep well under
 // MAX_ROUTE_IMPACT_BPS — it also haircuts the amount the downstream venue sells.
 const DEFAULT_PENDLE_SLIPPAGE_BPS = 50
-// Lower bound on swap execution cost. Skips a plan whose incentive headroom `(lif - 1)/lif` cannot
-// cover even the cheapest route, before it costs a quote, a simulation and a gas estimate. Kept LOW
-// deliberately: the floor is a pure time gate (3 bps suppresses until ~t+25s post-maturity on a
-// 438bps-maxLif tier), and blinding the earliest seconds of a maturity is far more costly than a
-// wasted quote. The 31 Jul archive implies (8.52, 15.83] for that maturity's basis regime; that is one
-// observation and deliberately NOT the default.
+// Skip before quoting or simulating if even the cheapest swap would exhaust the incentive.
+// Keep this floor low: 3 bps already delays a 438-bps tier by about 25 seconds.
 const DEFAULT_HEADROOM_FLOOR_BPS = 3
 // Pure break-even on both chains: at 0 the profitability gate compares two contract-derived
 // quantities and carries no tuned value, so it can only reject plans that would have reverted
 // onchain. Deliberately NOT a per-chain value — it does not encode gas.
 const DEFAULT_MIN_SURPLUS_BPS = 0
 
-// Market whitelist + venue-probing defaults. The markets API is Morpho's own (not a rate-limited
-// venue), so it can be refreshed briskly. The probe uses an ISOLATED rps budget (see index.ts) so its
-// bursts never queue ahead of a time-sensitive firm quote.
-// The whitelist may read MORE THAN ONE markets endpoint (comma-separated), unioned per-source — see
-// `MarketsConfig`. The default is the single public endpoint: an additional source widens what the bot
-// will touch, so it must be opted into explicitly per deployment rather than shipped in the default.
+// Additional endpoints widen the whitelist and require explicit operator opt-in.
+// Keep probe bursts on a separate rate budget so they don't delay firm quotes.
 const DEFAULT_MARKETS_API_URLS = ['https://api.morpho.org/v0/midnight/markets']
 const DEFAULT_MARKETS_REFRESH_MS = 60_000
 
-// The cached probe curve is a price LEVEL, so the route cost it yields decays with the pair's price.
-// Post-maturity liquidation incentives are ~20bps and observed route cost is of the same order, so a
-// multi-minute cache would decide candidate selection on a number that had moved further than the
-// margin being decided. Venue ORDERING is drift-immune at any age (all venues share a refresh), so
-// this bounds only the absolute cost term — see `createVenueSelector`.
+// Bound the age of the price level: prediction error can rival post-maturity incentive (~20 bps).
+// Venue ordering is less sensitive to age because all venues share the same refresh.
 const DEFAULT_PROBE_STALE_MS = 45_000
 const DEFAULT_PROBE_HTTP_RPS = 1
 
-// Decades of USD notional, converted per-collateral to base units against the token price (see
-// `createVenueSelector`). Fixed and deliberately wide rather than fitted to observed seize sizes: a
-// $0.01–$100k span brackets every real liquidation on any collateral, whereas the whole-token ladder
-// it replaces put 90% of an 8-decimal, ~$80k/token collateral's seizes below its bottom rung.
+// Size the ladder in USD, then convert per collateral. The wide range brackets small
+// and large liquidations across tokens where a whole-token ladder misses the low end.
 const DEFAULT_PROBE_LADDER = ['0.01', '0.1', '1', '10', '100', '1000', '10000', '100000']
 
 type Env = Record<string, string | undefined>
@@ -305,8 +286,7 @@ function required(env: Env, name: string): string {
 function intEnv(
   env: Env,
   name: string,
-  def: number,
-  bounds: { min?: number; max?: number } = {}
+  { def, bounds = {} }: { def: number; bounds?: { min?: number; max?: number } }
 ): number {
   const raw = env[name]?.trim()
   if (!raw) return def
@@ -336,7 +316,11 @@ function bigintEnv(env: Env, name: string, def: bigint): bigint {
 
 // Parses an optional positive decimal env var, with a default and optional min bound. Decimal form
 // only — rejects hex/exponent so it agrees with the other validators.
-function numberEnv(env: Env, name: string, def: number, bounds: { min?: number } = {}): number {
+function numberEnv(
+  env: Env,
+  name: string,
+  { def, bounds = {} }: { def: number; bounds?: { min?: number } }
+): number {
   const raw = env[name]?.trim()
   if (!raw) return def
   if (!/^\d+(\.\d+)?$/.test(raw) || Number(raw) <= 0) {
@@ -364,10 +348,8 @@ function boolEnv(env: Env, name: string, def: boolean): boolean {
   return raw === 'true'
 }
 
-// Parses an optional comma-separated list of positive decimals (whole-token probe sizes) into raw
-// string tokens, with a default. Fails loud on any empty/non-positive/malformed element rather than
-// silently dropping it (a missing ladder point would skew the size buckets). Strings are kept raw so
-// the selector converts them with `safeParseUnits` per-collateral (no lossy Number round-trip).
+// Reject invalid ladder elements rather than dropping a rung. Keep decimals as strings so
+// `safeParseUnits` converts them to collateral base units without a Number round-trip.
 function ladderEnv(env: Env, name: string, def: string[]): string[] {
   const raw = env[name]?.trim()
   if (!raw) return def
@@ -403,12 +385,8 @@ function httpsOnly(name: string, url: string): string {
   return url
 }
 
-// Parses an optional comma-separated list of endpoint URLs, with a default, de-duplicating while
-// preserving order. Fails loud on any EMPTY entry (a leading/trailing/repeated comma is usually a
-// misinterpolated env var, i.e. an intended source silently missing — a narrowed whitelist with no
-// signal at all) and on any malformed element. De-duplication is on the PARSED URL with trailing path
-// slashes canonicalized away, so trivially different spellings of one endpoint (a trailing slash, a
-// default port) collapse instead of being polled twice and counted as two independent sources.
+// Reject empty or invalid endpoint entries rather than silently narrowing coverage.
+// De-duplicate canonical URLs so alternate spellings never count as independent sources.
 function urlListEnv(env: Env, name: string, def: string[]): string[] {
   const raw = env[name]?.trim()
   if (!raw) return def
@@ -485,10 +463,8 @@ export function loadConfig(
     throw new InvalidConfigError('LIQUIDATOR_PRIVATE_KEY must be a 0x-prefixed 32-byte hex string')
   }
 
-  // The Executor singleton has a deterministic CREATE2 address (soltag bakes the canonical factory +
-  // salt into `Executor.with()`), so EXECUTOOOR_ADDRESS is optional — we default to that derived
-  // address, which the deploy script and the deployless lens also use (one source of truth). Set the
-  // env only to override (e.g. a non-standard deployment).
+  // The lens and deploy script share soltag's derived CREATE2 address. Supply
+  // `EXECUTOOOR_ADDRESS` only to use a different deployment.
   const executooorOverride = env.EXECUTOOOR_ADDRESS?.trim()
   if (executooorOverride && !isAddress(executooorOverride, { strict: false })) {
     throw new InvalidConfigError(`EXECUTOOOR_ADDRESS is not a valid address: ${executooorOverride}`)
@@ -504,17 +480,12 @@ export function loadConfig(
     )
   }
 
-  // Enabled venues are inferred from which venue API keys are present — there is no per-collateral
-  // routing file anymore. With no key present the bot can only discover positions and realize pure
-  // bad debt (which needs no swap), never actually swap-liquidate — so that degraded posture must be
-  // opted into explicitly (`ALLOW_BAD_DEBT_ONLY=true`); otherwise fail loud rather than silently run
-  // half-armed (a rotated/forgotten key must not quietly disable liquidations).
+  // Without a swap venue, the bot can discover positions and realize pure bad debt, but it
+  // can't swap-liquidate. Require `ALLOW_BAD_DEBT_ONLY=true` to accept that posture.
   const allowBadDebtOnly = boolEnv(env, 'ALLOW_BAD_DEBT_ONLY', false)
   const enabledVenues: Venue[] = []
-  // LiFi first: broadest aggregator coverage, so it is the default cold-cache order before the probe
-  // selector ranks by actual output. 0x and 1inch follow. LiFi works keyless, so it is enabled by
-  // either a present LIFI_API_KEY (which also raises rate limits) or an explicit ENABLE_LIFI opt-in;
-  // 0x/1inch have no keyless mode and are gated purely on their key.
+  // LiFi leads the cold-cache order for coverage and can run keyless by opt-in.
+  // 0x and 1inch require their own keys.
   const enableLifi = boolEnv(env, 'ENABLE_LIFI', false) || Boolean(env[LIFI_API_KEY_ENV]?.trim())
   if (enableLifi) enabledVenues.push('lifi')
   if (env[ZEROX_API_KEY_ENV]?.trim()) enabledVenues.push('0x')
@@ -538,39 +509,63 @@ export function loadConfig(
     apiUrls: urlListEnv(env, 'MARKETS_API_URL', DEFAULT_MARKETS_API_URLS).map(url =>
       httpsOnly('MARKETS_API_URL', url)
     ),
-    refreshMs: intEnv(env, 'MARKETS_REFRESH_MS', DEFAULT_MARKETS_REFRESH_MS, { min: 1 })
+    refreshMs: intEnv(env, 'MARKETS_REFRESH_MS', {
+      def: DEFAULT_MARKETS_REFRESH_MS,
+      bounds: { min: 1 }
+    })
   }
 
   const probe: ProbeConfig = {
-    staleMs: intEnv(env, 'PROBE_STALE_MS', DEFAULT_PROBE_STALE_MS, { min: 1 }),
-    httpRps: intEnv(env, 'PROBE_HTTP_RPS', DEFAULT_PROBE_HTTP_RPS, { min: 1 }),
+    staleMs: intEnv(env, 'PROBE_STALE_MS', { def: DEFAULT_PROBE_STALE_MS, bounds: { min: 1 } }),
+    httpRps: intEnv(env, 'PROBE_HTTP_RPS', { def: DEFAULT_PROBE_HTTP_RPS, bounds: { min: 1 } }),
     ladderSizes: ladderEnv(env, 'PROBE_LADDER', DEFAULT_PROBE_LADDER)
   }
 
   const quoting: QuotingConfig = {
-    quoteTimeoutMs: intEnv(env, 'QUOTE_TIMEOUT_MS', DEFAULT_QUOTE_TIMEOUT_MS, { min: 1 }),
-    httpRps: intEnv(env, 'HTTP_RPS', DEFAULT_HTTP_RPS, { min: 1 }),
-    httpBurst: intEnv(env, 'HTTP_BURST', DEFAULT_HTTP_BURST, { min: 1 }),
-    httpMaxRetries: intEnv(env, 'HTTP_MAX_RETRIES', DEFAULT_HTTP_MAX_RETRIES, { min: 0 }),
-    maxRouteImpactBps: intEnv(env, 'MAX_ROUTE_IMPACT_BPS', DEFAULT_MAX_ROUTE_IMPACT_BPS, {
-      min: 0,
-      max: 10_000
+    quoteTimeoutMs: intEnv(env, 'QUOTE_TIMEOUT_MS', {
+      def: DEFAULT_QUOTE_TIMEOUT_MS,
+      bounds: { min: 1 }
     }),
-    pendleSlippageBps: intEnv(env, 'PENDLE_SLIPPAGE_BPS', DEFAULT_PENDLE_SLIPPAGE_BPS, {
-      min: 0,
-      max: 10_000
+    httpRps: intEnv(env, 'HTTP_RPS', { def: DEFAULT_HTTP_RPS, bounds: { min: 1 } }),
+    httpBurst: intEnv(env, 'HTTP_BURST', { def: DEFAULT_HTTP_BURST, bounds: { min: 1 } }),
+    httpMaxRetries: intEnv(env, 'HTTP_MAX_RETRIES', {
+      def: DEFAULT_HTTP_MAX_RETRIES,
+      bounds: { min: 0 }
     }),
-    seizeCapMarginBps: intEnv(env, 'SEIZE_CAP_MARGIN_BPS', defaults.seizeCapMarginBps, {
-      min: 0,
-      max: 10_000
+    maxRouteImpactBps: intEnv(env, 'MAX_ROUTE_IMPACT_BPS', {
+      def: DEFAULT_MAX_ROUTE_IMPACT_BPS,
+      bounds: {
+        min: 0,
+        max: 10_000
+      }
     }),
-    minSurplusBps: intEnv(env, 'MIN_SURPLUS_BPS', DEFAULT_MIN_SURPLUS_BPS, {
-      min: 0,
-      max: 10_000
+    pendleSlippageBps: intEnv(env, 'PENDLE_SLIPPAGE_BPS', {
+      def: DEFAULT_PENDLE_SLIPPAGE_BPS,
+      bounds: {
+        min: 0,
+        max: 10_000
+      }
     }),
-    headroomFloorBps: intEnv(env, 'HEADROOM_FLOOR_BPS', DEFAULT_HEADROOM_FLOOR_BPS, {
-      min: 0,
-      max: 10_000
+    seizeCapMarginBps: intEnv(env, 'SEIZE_CAP_MARGIN_BPS', {
+      def: defaults.seizeCapMarginBps,
+      bounds: {
+        min: 0,
+        max: 10_000
+      }
+    }),
+    minSurplusBps: intEnv(env, 'MIN_SURPLUS_BPS', {
+      def: DEFAULT_MIN_SURPLUS_BPS,
+      bounds: {
+        min: 0,
+        max: 10_000
+      }
+    }),
+    headroomFloorBps: intEnv(env, 'HEADROOM_FLOOR_BPS', {
+      def: DEFAULT_HEADROOM_FLOOR_BPS,
+      bounds: {
+        min: 0,
+        max: 10_000
+      }
     }),
     backoffBaseBlocks: bigintEnv(env, 'BACKOFF_BASE_BLOCKS', defaults.backoffBaseBlocks),
     backoffMaxBlocks: bigintEnv(env, 'BACKOFF_MAX_BLOCKS', defaults.backoffMaxBlocks)
@@ -582,7 +577,10 @@ export function loadConfig(
       'LIQUIDATION_CANDIDATES_API_URL',
       urlEnv(env, 'LIQUIDATION_CANDIDATES_API_URL') ?? DEFAULT_CANDIDATES_API_URL
     ),
-    healthFactorLte: numberEnv(env, 'HEALTH_FACTOR_LTE', DEFAULT_HEALTH_FACTOR_LTE, { min: 1 })
+    healthFactorLte: numberEnv(env, 'HEALTH_FACTOR_LTE', {
+      def: DEFAULT_HEALTH_FACTOR_LTE,
+      bounds: { min: 1 }
+    })
   }
 
   if (env.POSITION_LIQUIDATION_COOLDOWN_MS?.trim()) {

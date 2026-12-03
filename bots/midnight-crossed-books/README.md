@@ -59,8 +59,12 @@ edited by hand.
   write mode. Other values are rejected.
 - `RESOLVER_ADDRESS` — optional deterministic deployment override. Startup refuses a resolver whose
   `MIDNIGHT()` is not the configured Midnight.
-- `API_BASE_URL` — Morpho API origin, default `https://api.morpho.org`.
-- `ROUTER_API_BASE_URL` — Router API origin, defaults to `API_BASE_URL` for the public gateway.
+- `API_BASE_URL` — Morpho API origin, default `https://api.morpho.org`. Must use https.
+- `ROUTER_API_BASE_URL` — Router API origin, defaults to `API_BASE_URL` for the public gateway. Must
+  use https.
+- `MORPHO_API_KEY` — optional; sent as `x-api-key` to the Morpho API, and to the Router API only when
+  it shares `API_BASE_URL`'s origin. Neither client follows a redirect, so the key never leaves that
+  origin.
 - `MIN_PROFIT_ASSETS` — raw loan-token units, default `1`; one value applies to all markets. No
   fee bound depends on profit, so set it above a resolution's expected fee, in every listed loan
   token's units.
@@ -149,7 +153,7 @@ to stop, so the kernel can settle what it has in flight.
 ### Runtime secret
 
 The ExternalSecret reads `RPC_URL`, optional `RPC_URL_FALLBACK`, `RESOLVER_PRIVATE_KEY` (unless
-readonly), and optionally `BETTERSTACK_SOURCE_TOKEN`, `BETTERSTACK_INGESTING_HOST` and
+readonly), and optionally `MORPHO_API_KEY`, `BETTERSTACK_SOURCE_TOKEN`, `BETTERSTACK_INGESTING_HOST` and
 `BETTERSTACK_HEARTBEAT_URL` from Secrets Manager `midnight-crossed-books/<env>/8453/runtime`. Dev and
 production hold distinct keys, and no other bot signs with this one: a send from it outside the kernel
 moves the nonce past its ledger.
@@ -175,7 +179,7 @@ incident, ask Platform to follow
 ## Observability
 
 Every scan logs `match.computed` (`marketId`, `units`, `profit`) for each market whose resolution
-simulates, `match.not_profitable` with the decoded revert for each that does not,
+simulates, `match.not_profitable` for each that does not,
 `books.fetch_failed` or `match.failed` for a market it could not read, and `tick.no_match` when no
 market crossed. In write mode it also logs `source.read` (`source`, `block`, `durationMs`, `coverage`) when a
 scan's read lands, `tick.end` with the crossed markets in flight or backed
@@ -184,6 +188,10 @@ kernel's `tx.*` events, `resolution.not_sent` for an act that never broadcast, a
 
 Every act and transaction event carries the **market id** as `id`. It does not join to a
 liquidator's `id`, which is `marketId:borrower`.
+
+In write mode the `live.*` lines are the live log (`declareLiveLog` in `@repo/kit`), read back by
+the live view. They name nodes, keys and statuses, and show only the values of `resolutions.phase`
+and `kernel.health`, never a resolution's calldata.
 
 ## Test
 

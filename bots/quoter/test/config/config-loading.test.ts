@@ -65,13 +65,8 @@ const loadInBoundedSubprocess = async (options: { configPath?: string; cwd: stri
       console.log(JSON.stringify({ reason: error?.reason ?? 'unexpected' }))
     }
   `
-  // `node -e` cannot import TypeScript, so tsx is registered as a loader for the inline module. That
-  // specifier resolves from the workspace root, which is why `tsx` stays a root devDependency (knip
-  // cannot see a usage inside `--import`, so the root workspace ignores it explicitly). execa's own
-  // timeout enforces the bound instead of a manual kill. The bound is what this suite is
-  // really asserting: reading a FIFO would block forever, so any finite completion proves the loader
-  // fails closed. It is 10s rather than the 1s bun used because a tsx cold start alone costs ~1.3s —
-  // well under the bound, but not under one sized for bun's interpreter startup.
+  // The inline Node process needs the workspace-root tsx loader. execa's timeout allows a
+  // cold start but still proves the read fails closed: an attempted FIFO read would hang.
   const result = await $({
     reject: false,
     timeout: 10_000
@@ -423,31 +418,44 @@ describe('ConfigService YAML and environment loading', () => {
   test.each([
     [
       'a capped maturity premium that can never reach the minimum',
-      '400',
-      '    premiumBps: -300\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "200"\n      maximumPremiumBps: "50"',
-      'bootstrap[0].requestedRateBps must be at least minimumRateBps'
+      {
+        hardcodedRateBps: '400',
+        premiumLines:
+          '    premiumBps: -300\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "200"\n      maximumPremiumBps: "50"',
+        message: 'bootstrap[0].requestedRateBps must be at least minimumRateBps'
+      }
     ],
     [
       'a base requested rate already above the maximum',
-      '900',
-      '    premiumBps: 0\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "200"',
-      'bootstrap[0].requestedRateBps must be at most maximumRateBps'
+      {
+        hardcodedRateBps: '900',
+        premiumLines:
+          '    premiumBps: 0\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "200"',
+        message: 'bootstrap[0].requestedRateBps must be at most maximumRateBps'
+      }
     ],
     [
       'an uncapped slope too shallow to reach the minimum within the protocol horizon',
-      '400',
-      '    premiumBps: -350\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "1"',
-      'bootstrap[0].requestedRateBps must be at least minimumRateBps'
+      {
+        hardcodedRateBps: '400',
+        premiumLines:
+          '    premiumBps: -350\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "1"',
+        message: 'bootstrap[0].requestedRateBps must be at least minimumRateBps'
+      }
     ],
     [
       'a slope whose integer premium steps jump over the whole rate band',
-      '400',
-      '    premiumBps: -300\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "31536000000"',
-      'bootstrap[0].requestedRateBps must be attainable between minimumRateBps and maximumRateBps'
+      {
+        hardcodedRateBps: '400',
+        premiumLines:
+          '    premiumBps: -300\n    maturityPremium:\n      shape: linear\n      premiumPerYearBps: "31536000000"',
+        message:
+          'bootstrap[0].requestedRateBps must be attainable between minimumRateBps and maximumRateBps'
+      }
     ]
   ])(
     'rejects a hardcoded rate pinned outside the bounds at every maturity: %s',
-    async (_name, hardcodedRateBps, premiumLines, message) => {
+    async (_name, { hardcodedRateBps, premiumLines, message }) => {
       const directory = await temporaryDirectory()
       const path = join(directory, 'operator.yaml')
       await writeFile(
@@ -625,24 +633,34 @@ describe('ConfigService YAML and environment loading', () => {
   })
 
   test.each([
-    ['CHAIN_ID', 'chain:\n  id: 8.453e3', 'chainId', 8453],
-    ['NATIVE_RESERVE_WEI', 'setup:\n  nativeReserveWei: 1.5', 'nativeReserve', 42n],
-    ['REQUEST_TIMEOUT_MS', 'setup:\n  requestTimeoutMs: 1e4', 'requestTimeoutMs', 1234],
+    ['CHAIN_ID', { contents: 'chain:\n  id: 8.453e3', property: 'chainId', expected: 8453 }],
+    [
+      'NATIVE_RESERVE_WEI',
+      { contents: 'setup:\n  nativeReserveWei: 1.5', property: 'nativeReserve', expected: 42n }
+    ],
+    [
+      'REQUEST_TIMEOUT_MS',
+      { contents: 'setup:\n  requestTimeoutMs: 1e4', property: 'requestTimeoutMs', expected: 1234 }
+    ],
     [
       'TRANSACTION_RECEIPT_TIMEOUT_MS',
-      'setup:\n  transactionReceiptTimeoutMs: 1e4',
-      'transactionReceiptTimeoutMs',
-      1234
+      {
+        contents: 'setup:\n  transactionReceiptTimeoutMs: 1e4',
+        property: 'transactionReceiptTimeoutMs',
+        expected: 1234
+      }
     ],
     [
       'REFERENCE_LOOKBACK_SECONDS',
-      'markets:\n  referenceLookbackSeconds: 2.592e5',
-      'referenceLookbackSeconds',
-      21_600n
+      {
+        contents: 'markets:\n  referenceLookbackSeconds: 2.592e5',
+        property: 'referenceLookbackSeconds',
+        expected: 21_600n
+      }
     ]
   ])(
     'valid %s overrides an invalid YAML scalar before semantic validation',
-    async (key, contents, property, expected) => {
+    async (key, { contents, property, expected }) => {
       const directory = await temporaryDirectory()
       const path = join(directory, 'operator.yaml')
       await writeFile(path, contents)

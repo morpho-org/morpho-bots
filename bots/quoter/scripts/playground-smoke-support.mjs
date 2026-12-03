@@ -99,7 +99,7 @@ const OUTER_READINESS_GRACE_MS = 15_000
 const BROWSER_TEST_GRACE_MS = 15_000
 const MAX_BROWSER_TEST_TIMEOUT_MS = 300_000
 
-const positiveBoundedTimeout = (name, value, defaultValue, maximum) => {
+const positiveBoundedTimeout = (name, value, { defaultValue, maximum }) => {
   if (value === undefined) return defaultValue
   if (!/^\d+$/.test(value) || Number(value) <= 0 || !Number.isSafeInteger(Number(value))) {
     throw new Error(`${name} must be a positive integer; received: ${value || 'empty'}`)
@@ -112,44 +112,37 @@ const positiveBoundedTimeout = (name, value, defaultValue, maximum) => {
 }
 
 export const readinessTimeoutMs = value =>
-  positiveBoundedTimeout(
-    'PLAYGROUND_SMOKE_READINESS_TIMEOUT_MS',
-    value,
-    DEFAULT_READINESS_TIMEOUT_MS,
-    MAX_READINESS_TIMEOUT_MS
-  )
+  positiveBoundedTimeout('PLAYGROUND_SMOKE_READINESS_TIMEOUT_MS', value, {
+    defaultValue: DEFAULT_READINESS_TIMEOUT_MS,
+    maximum: MAX_READINESS_TIMEOUT_MS
+  })
 
 export const smokeBudgets = (env = process.env) => {
   const startupTimeout = readinessTimeoutMs(env.PLAYGROUND_SMOKE_READINESS_TIMEOUT_MS)
   const buildTimeout = positiveBoundedTimeout(
     'PLAYGROUND_SMOKE_BUILD_TIMEOUT_MS',
     env.PLAYGROUND_SMOKE_BUILD_TIMEOUT_MS,
-    DEFAULT_BUILD_TIMEOUT_MS,
-    60_000
+    { defaultValue: DEFAULT_BUILD_TIMEOUT_MS, maximum: 60_000 }
   )
   const bodyTimeout = positiveBoundedTimeout(
     'PLAYGROUND_SMOKE_BODY_TIMEOUT_MS',
     env.PLAYGROUND_SMOKE_BODY_TIMEOUT_MS,
-    DEFAULT_BODY_TIMEOUT_MS,
-    120_000
+    { defaultValue: DEFAULT_BODY_TIMEOUT_MS, maximum: 120_000 }
   )
   const uiPollTimeout = positiveBoundedTimeout(
     'PLAYGROUND_SMOKE_UI_POLL_TIMEOUT_MS',
     env.PLAYGROUND_SMOKE_UI_POLL_TIMEOUT_MS,
-    DEFAULT_UI_POLL_TIMEOUT_MS,
-    30_000
+    { defaultValue: DEFAULT_UI_POLL_TIMEOUT_MS, maximum: 30_000 }
   )
   const cdpCommandTimeout = positiveBoundedTimeout(
     'PLAYGROUND_SMOKE_CDP_COMMAND_TIMEOUT_MS',
     env.PLAYGROUND_SMOKE_CDP_COMMAND_TIMEOUT_MS,
-    DEFAULT_CDP_COMMAND_TIMEOUT_MS,
-    30_000
+    { defaultValue: DEFAULT_CDP_COMMAND_TIMEOUT_MS, maximum: 30_000 }
   )
   const cleanupTimeout = positiveBoundedTimeout(
     'PLAYGROUND_SMOKE_CLEANUP_TIMEOUT_MS',
     env.PLAYGROUND_SMOKE_CLEANUP_TIMEOUT_MS,
-    DEFAULT_CLEANUP_TIMEOUT_MS,
-    30_000
+    { defaultValue: DEFAULT_CLEANUP_TIMEOUT_MS, maximum: 30_000 }
   )
   const derivedBrowserTestTimeout =
     buildTimeout + startupTimeout + bodyTimeout + cleanupTimeout + BROWSER_TEST_GRACE_MS
@@ -496,32 +489,12 @@ export const inspectProcessTree = async rootPid => {
   return processes.filter(processInfo => included.has(processInfo.pid))
 }
 
-const waitForIdentitiesGone = async (tracked, timeoutMs) => {
-  const deadline = performance.now() + timeoutMs
-  while (true) {
-    const liveIdentities = new Set((await listProcesses()).map(identity))
-    const remaining = [...tracked.values()].filter(processInfo =>
-      liveIdentities.has(identity(processInfo))
-    )
-    if (remaining.length === 0) return []
-    if (performance.now() >= deadline) return remaining
-    await delay(25)
-  }
-}
-
 const signalPid = (pid, signal) => {
   try {
     process.kill(pid, signal)
   } catch (error) {
     if (error.code !== 'ESRCH') throw error
   }
-}
-
-const remainingTracked = async tracked => {
-  const processes = new Map(
-    (await listProcesses()).map(processInfo => [identity(processInfo), processInfo])
-  )
-  return [...tracked.keys()].flatMap(key => (processes.has(key) ? [processes.get(key)] : []))
 }
 
 export const closeOwnedProcessTreeGracefully = async (
@@ -541,44 +514,6 @@ export const closeOwnedProcessTreeGracefully = async (
     const remaining = await requireStableEmptyOwnedTree(context)
     if (remaining.length === 0) return
     await sleepWithinCleanupBudget(context, 25)
-  }
-}
-
-export const terminateProcessSnapshot = async processes => {
-  const tracked = new Map(processes.map(processInfo => [identity(processInfo), processInfo]))
-  while (true) {
-    const current = await remainingTracked(tracked)
-    if (current.length === 0) return
-    const live = current.filter(({ state }) => state !== 'Z')
-    if (live.length === 0) {
-      const zombies = await waitForIdentitiesGone(tracked, 2_000)
-      if (zombies.length === 0) return
-      throw new Error(
-        `Captured process-tree zombies were not reaped: ${zombies.map(({ pid, ppid }) => `${pid}(ppid=${ppid})`).join(', ')}`
-      )
-    }
-    const livePids = new Set(live.map(({ pid }) => pid))
-    const parentPids = new Set(live.map(({ ppid }) => ppid).filter(pid => livePids.has(pid)))
-    const leaves = live.filter(({ pid }) => !parentPids.has(pid))
-    for (const leaf of leaves) signalPid(leaf.pid, 'SIGTERM')
-    let remainingLeaves = await waitForIdentitiesGone(
-      new Map(leaves.map(processInfo => [identity(processInfo), processInfo])),
-      2_000
-    )
-    if (remainingLeaves.length) {
-      for (const leaf of remainingLeaves) signalPid(leaf.pid, 'SIGKILL')
-      remainingLeaves = await waitForIdentitiesGone(
-        new Map(remainingLeaves.map(processInfo => [identity(processInfo), processInfo])),
-        2_000
-      )
-    }
-    if (remainingLeaves.length) {
-      throw new Error(
-        `Captured process-tree leaves survived bounded termination: ${remainingLeaves
-          .map(({ pid, ppid, state }) => `${pid}(ppid=${ppid},state=${state})`)
-          .join(', ')}`
-      )
-    }
   }
 }
 
@@ -629,18 +564,22 @@ const listOwnedProcesses = async (rootPid, tracked) => {
 
 const ownedTreeContext = (rootPid, options) => {
   const now = options.now ?? performance.now.bind(performance)
+  const captured = options.captured ?? []
+  const root = captured.find(({ pid }) => pid === rootPid)
   return {
     deadline: options.deadline ?? now() + 15_000,
     errors: [],
-    inspectProcesses: options.inspectProcesses,
+    inspectProcesses:
+      options.inspectProcesses ?? (options.captured === undefined ? undefined : listProcesses),
     lastRemaining: [],
     now,
     quietIntervalMs: options.quietIntervalMs ?? 25,
     rootPid,
+    rootIdentity: root && identity(root),
     signal: options.signal,
     signalProcess: options.signalProcess ?? signalPid,
     sleep: options.sleep ?? abortableDelay,
-    tracked: new Map()
+    tracked: new Map(captured.map(processInfo => [identity(processInfo), processInfo]))
   }
 }
 
@@ -686,9 +625,17 @@ const scanOwnedTree = async context => {
     ? await context.inspectProcesses()
     : await listOwnedProcesses(context.rootPid, context.tracked)
   assertCleanupBudget(context)
-  const included = new Set([context.rootPid])
+  const root = processes.find(({ pid }) => pid === context.rootPid)
+  if (root) context.rootIdentity ??= identity(root)
+  const ownsRoot = !root || identity(root) === context.rootIdentity
+  const included = new Set(ownsRoot ? [context.rootPid] : [])
   for (const processInfo of processes) {
-    if (processInfo.processGroup === context.rootPid) included.add(processInfo.pid)
+    if (
+      (ownsRoot && processInfo.processGroup === context.rootPid) ||
+      context.tracked.has(identity(processInfo))
+    ) {
+      included.add(processInfo.pid)
+    }
   }
   let changed = true
   while (changed) {
@@ -721,12 +668,20 @@ const signalForCleanup = (context, pid, signal) => {
   }
 }
 
-const waitForCleanupTargets = async (context, targets, stageDurationMs) => {
+const waitForCleanupTargets = async (
+  context,
+  targets,
+  { stageDurationMs, includeZombies = true, stopWhen }
+) => {
   const targetIdentities = new Set(targets.map(identity))
   const stageDeadline = Math.min(context.deadline, context.now() + stageDurationMs)
   while (true) {
     const current = await scanOwnedTree(context)
-    const remaining = current.filter(processInfo => targetIdentities.has(identity(processInfo)))
+    if (stopWhen?.(current)) return []
+    const remaining = current.filter(
+      processInfo =>
+        targetIdentities.has(identity(processInfo)) && (includeZombies || processInfo.state !== 'Z')
+    )
     if (remaining.length === 0 || context.now() >= stageDeadline) return remaining
     await sleepWithinCleanupBudget(context, Math.min(25, stageDeadline - context.now()))
   }
@@ -745,8 +700,10 @@ export const terminateOwnedProcessTree = async (child, options = {}) => {
   const context = ownedTreeContext(child.pid, options)
   try {
     let remaining = await scanOwnedTree(context)
-    signalForCleanup(context, child.pid, 'SIGTERM')
-    remaining = await waitForCleanupTargets(context, remaining, 2_000)
+    if (remaining.some(({ pid, state }) => pid === child.pid && state !== 'Z')) {
+      signalForCleanup(context, child.pid, 'SIGTERM')
+      remaining = await waitForCleanupTargets(context, remaining, { stageDurationMs: 2_000 })
+    }
     if (remaining.length === 0) {
       remaining = await requireStableEmptyOwnedTree(context)
       if (remaining.length === 0) return
@@ -769,11 +726,13 @@ export const terminateOwnedProcessTree = async (child, options = {}) => {
           descendants.map(({ ppid }) => ppid).filter(pid => descendantPids.has(pid))
         )
         const leaves = descendants.filter(({ pid }) => !parentPids.has(pid))
+        const waitForLiveLeaves = targets =>
+          waitForCleanupTargets(context, targets, { stageDurationMs: 2_000, includeZombies: false })
         for (const leaf of leaves) signalForCleanup(context, leaf.pid, 'SIGTERM')
-        let survivingLeaves = await waitForCleanupTargets(context, leaves, 2_000)
+        let survivingLeaves = await waitForLiveLeaves(leaves)
         if (survivingLeaves.length) {
           for (const leaf of survivingLeaves) signalForCleanup(context, leaf.pid, 'SIGKILL')
-          survivingLeaves = await waitForCleanupTargets(context, survivingLeaves, 2_000)
+          survivingLeaves = await waitForLiveLeaves(survivingLeaves)
         }
         if (survivingLeaves.length) {
           throw new AggregateError(
@@ -784,13 +743,34 @@ export const terminateOwnedProcessTree = async (child, options = {}) => {
         continue
       }
 
+      const zombies = remaining.filter(({ state }) => state === 'Z')
+      if (zombies.length) {
+        const unreaped = await waitForCleanupTargets(context, zombies, {
+          stageDurationMs: 2_000,
+          stopWhen: processes =>
+            processes.some(({ pid, state }) => pid !== context.rootPid && state !== 'Z')
+        })
+        if (unreaped.length) {
+          throw new AggregateError(
+            context.errors,
+            `Owned process tree zombies were not reaped: ${describeProcesses(unreaped)}`
+          )
+        }
+        continue
+      }
+
       const root = remaining.find(({ pid }) => pid === context.rootPid)
       if (root) {
+        const waitForRoot = () =>
+          waitForCleanupTargets(context, [root], {
+            stageDurationMs: 500,
+            stopWhen: processes => processes.some(({ pid }) => pid !== root.pid)
+          })
         signalForCleanup(context, root.pid, 'SIGTERM')
-        let survivingRoot = await waitForCleanupTargets(context, [root], 500)
+        let survivingRoot = await waitForRoot()
         if (survivingRoot.length) {
           signalForCleanup(context, root.pid, 'SIGKILL')
-          survivingRoot = await waitForCleanupTargets(context, survivingRoot, 500)
+          survivingRoot = await waitForRoot()
         }
         if (survivingRoot.length) {
           throw new AggregateError(
@@ -800,11 +780,6 @@ export const terminateOwnedProcessTree = async (child, options = {}) => {
         }
         continue
       }
-
-      throw new AggregateError(
-        context.errors,
-        `Owned process tree zombies were not reaped: ${describeProcesses(remaining)}`
-      )
     }
   } catch (error) {
     if (context.signal?.aborted || context.now() >= context.deadline) {

@@ -20,11 +20,27 @@ export class CandidatesApiRefusedError extends Error {
   }
 }
 
+/** The candidates API gave no usable answer within its retries: a 5xx, a 429 that outlasted them, or a network failure. */
+export class CandidatesApiUnavailableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('liquidation-candidates unavailable', options)
+    this.name = 'CandidatesApiUnavailableError'
+  }
+}
+
 /** A candidates API response broke the page contract, so the walk cannot tell where it ends. */
 export class CandidatesApiResponseError extends Error {
   constructor(problem: string) {
     super(`liquidation-candidates parse error: ${problem}`)
     this.name = 'CandidatesApiResponseError'
+  }
+}
+
+/** Raised when a required env var is missing or malformed, so the bot refuses to start. */
+export class InvalidConfigError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'InvalidConfigError'
   }
 }
 

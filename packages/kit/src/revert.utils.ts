@@ -13,7 +13,7 @@ const isExecutionRevert = (error: unknown): boolean => {
  * True if `error` is an onchain execution revert (the call cannot succeed) rather than a transient
  * RPC/network error, including a raw `eth_call` that reports a revert as a JSON-RPC error.
  */
-export const isCallRevert = (error: unknown): boolean =>
+export const isCallRevert = (error: unknown): error is BaseError =>
   isExecutionRevert(error) ||
   (error instanceof BaseError &&
     error.walk(e => e instanceof RpcRequestError && /execution reverted/i.test(e.details)) !== null)
@@ -63,7 +63,7 @@ const URL_PATTERN = /\b[a-z][a-z\d+.-]*:\/\/\S+/giu
 const SCHEMELESS_USERINFO_PATTERN = /[^\s:/@]*:[^\s/@]*@\S+/gu
 
 /** `text` with every URL and scheme-less `user:pass@host` redacted, so no credential is logged. */
-export const redactUrls = (text: string) =>
+const redactUrls = (text: string) =>
   text.replace(URL_PATTERN, '[redacted URL]').replace(SCHEMELESS_USERINFO_PATTERN, '[redacted URL]')
 
 const reasonOf = (error: unknown, decode: RevertDecoder): string => {

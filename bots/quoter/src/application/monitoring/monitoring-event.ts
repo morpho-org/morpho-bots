@@ -11,7 +11,7 @@ import type { OperatorAdapterOperation } from './operator-error-name.utils'
 export const MONITORING_SCHEMA_VERSION = 5
 
 /** Workflow that produced one monitoring record. */
-export type MonitoringWorkflow = 'setup-check' | 'bootstrap' | 'ladder'
+type MonitoringWorkflow = 'setup-check' | 'bootstrap' | 'ladder'
 
 /** Rate side of a ladder quote: `lower` sells accrued credit, `higher` lends fresh cash. */
 export type MonitoringSide = 'lower' | 'higher'
@@ -35,7 +35,13 @@ export type MonitoringSide = 'lower' | 'higher'
  *   `txHash` and `groupId` are unbounded trace-only correlation fields and must never be grouped on.
  *   Error text never appears — only allowlisted `errorName` classifications.
  */
-export type MonitoringEvent =
+export type MonitoringEvent = MonitoringRecord &
+  Readonly<{
+    /** The shared lend budget a ladder market's record belongs to; absent for an ordinary one. */
+    deskId?: string
+  }>
+
+type MonitoringRecord =
   | {
       event: 'bot.configured'
       bootstrapIntervalSeconds: number
@@ -68,6 +74,12 @@ export type MonitoringEvent =
       adapterOperation?: OperatorAdapterOperation
       /** A dry run's act condition. */
       condition?: string
+      /** A shared lend budget's members, and the member a failure came from. */
+      marketIds?: readonly Hex[]
+      failedMarketId?: Hex
+      /** The member whose room for new buys sets the shared budget, and that room. */
+      bindingMarketId?: Hex
+      bindingCapacityAssets?: bigint
     }
   | {
       /**
@@ -168,6 +180,8 @@ export type MonitoringEvent =
       reason: string
       strategyInvalidated: boolean
       adapterOperation?: OperatorAdapterOperation
+      /** The member market a shared ladder's halt came from. */
+      failedMarketId?: Hex
     }
   | {
       event: 'reference.observed'
@@ -276,6 +290,15 @@ export type MonitoringEvent =
       stage: number
       block: number
     }
+  | {
+      /** A market has waited `heldMs` since other markets' plans first held the book from it; `intentId` is the last of them that executed. */
+      event: 'book.held'
+      workflow: MonitoringWorkflow
+      marketId: Hex
+      deskId?: string
+      intentId: string
+      heldMs: number
+    }
   | { event: 'kernel.error'; source: string; errorName: string }
   | {
       /** Input the kernel ignored or distrusted, or the reason it entered recovery. */
@@ -363,6 +386,7 @@ const MONITORING_EVENT_NAMES = [
   'kernel.notice',
   'kernel.commitment',
   'kernel.advance',
+  'book.held',
   'kernel.error',
   'kernel.alarm',
   'kernel.retired-indexed',

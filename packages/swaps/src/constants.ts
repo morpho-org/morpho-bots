@@ -23,7 +23,7 @@ export const BPS = 10_000n
 export const ZEROX_BASE_URL = 'https://api.0x.org'
 
 /** Default 1inch API host (per-collateral `baseUrl` overrides it). */
-export const ONEINCH_BASE_URL = 'https://api.1inch.dev'
+export const ONEINCH_BASE_URL = 'https://api.1inch.com'
 
 /** Default LiFi API host (per-collateral `baseUrl` overrides it). */
 export const LIFI_BASE_URL = 'https://li.quest/v1'

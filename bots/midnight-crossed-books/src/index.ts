@@ -11,7 +11,8 @@ import {
   createDeploylessClient,
   createHeartbeatMonitor,
   createJournalFileSink,
-  createLogger
+  createLogger,
+  startupErrorLine
 } from '@repo/kit'
 import { join } from 'node:path'
 import { isAddress, isAddressEqual } from 'viem'
@@ -22,14 +23,13 @@ import type { MarketId } from './domain/order-book'
 import type { ScanDeps } from './sources'
 
 import { loadConfig } from './config'
-import { ResolverMismatchError } from './errors'
+import { InvalidConfigurationError, ResolverMismatchError } from './errors'
 import { createMorphoApiClient } from './infrastructure/morpho-api/client'
 import { MorphoApiService } from './infrastructure/morpho-api/service'
 import { createRouterApiClient } from './infrastructure/router-api/client'
 import { RouterApiService } from './infrastructure/router-api/service'
 import { resolverAccount, resolverKernel } from './kernel'
 import { runReadonly } from './readonly'
-import { revertReason } from './revert.utils'
 import { startResolver } from './run'
 import { scanBooks } from './sources'
 import { superviseKernelBot } from './supervise'
@@ -44,10 +44,12 @@ type Scan = Omit<ScanDeps, 'logger'>
 
 const scanFrom = (config: Config, client: Client, sender: Address): Scan => {
   const markets = new MorphoApiService(
-    createMorphoApiClient(config.apiBaseUrl),
+    createMorphoApiClient(config.apiBaseUrl, config.apiKey),
     config.chainId as 8453
   )
-  const books = new RouterApiService(createRouterApiClient(config.routerApiBaseUrl))
+  const books = new RouterApiService(
+    createRouterApiClient(config.routerApiBaseUrl, config.routerApiKey)
+  )
   return {
     listMarkets: () => markets.listListedActiveMarkets(),
     getBook: (marketId: MarketId) => books.getTakeableBook(marketId),
@@ -60,13 +62,11 @@ const scanFrom = (config: Config, client: Client, sender: Address): Scan => {
 
 /** The validator trusts `resolver` to be a `CrossedBooksResolver` for `midnight`: check both hold code and agree. */
 const assertDeployed = async (config: Config, client: Client) => {
-  await assertContractDeployed(client, config.midnight, 'Midnight singleton')
-  await assertContractDeployed(
-    client,
-    config.resolver,
-    'CrossedBooksResolver',
-    'deploy it with `bun run --filter @repo/contracts deploy:crossed-books-resolver`'
-  )
+  await assertContractDeployed(client, config.midnight, { label: 'Midnight singleton' })
+  await assertContractDeployed(client, config.resolver, {
+    label: 'CrossedBooksResolver',
+    hint: 'deploy it with `bun run --filter @repo/contracts deploy:crossed-books-resolver`'
+  })
   const midnight = await readContract(client, {
     address: config.resolver,
     abi: CrossedBooksResolver.abi,
@@ -174,9 +174,11 @@ const main = async () => {
 }
 
 main().catch(error => {
-  // The logger may not exist yet, so the failure is written directly and the exit is non-zero.
   console.error(
-    JSON.stringify({ level: 'error', event: 'startup.error', error: revertReason(error) })
+    startupErrorLine(error, [
+      [InvalidConfigurationError, 'invalid_config'],
+      [ResolverMismatchError, 'resolver_mismatch']
+    ])
   )
   process.exitCode = 1
 })

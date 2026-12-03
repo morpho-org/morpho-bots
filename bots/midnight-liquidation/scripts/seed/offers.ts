@@ -1,10 +1,6 @@
-// Offer construction + EcrecoverRatifier ratification for the position-seeding operator script.
-// Ports `HashLib`, `IdLib.toId`, and `EcrecoverRatifier.isRatified`
-// (morpho-org/midnight @ 336b924a — the version deployed on Base as 0xAdedD8ab…). The non-standard
-// EIP-712 domain (chainId + ratifier address only, no name/version) and the raw-root message mean we
-// hand-roll the digest rather than using viem `signTypedData`. The seeding script cross-checks this
-// against a real onchain `take` (recompute the offer's digest, recover its maker) before sending
-// anything.
+// Port the deployed Midnight hashing and ratifier rules (morpho-org/midnight @ 336b924a).
+// The domain has only chain ID and ratifier address; the message is the raw root, so viem's
+// `signTypedData` doesn't apply. The seeder verifies maker recovery before sending.
 
 import type { Address, Hex } from 'viem'
 
@@ -34,11 +30,9 @@ export type Offer = {
 
 type Signature = { v: number; r: Hex; s: Hex }
 
-// Typehashes pinned from HashLib @ morpho-org/midnight 336b924a (the deployed commit; COLLATERAL_PARAMS
-// /MARKET/OFFER typehash constants + the height-0 OfferTree typehash from HashLib.offerTreeTypeHash(0)).
-// COLLATERAL_PARAMS/MARKET are unchanged from 3836155f (those structs did not change); OFFER and the
-// OfferTree height-0 typehash changed because this deployment narrowed Offer.maxUnits/maxAssets to
-// uint128. EIP-712 domain typehash = keccak256("EIP712Domain(uint256 chainId,address verifyingContract)").
+// Use HashLib's type hashes for deployed commit 336b924a, including `offerTreeTypeHash(0)`.
+// The offer and height-zero tree types use the deployment's uint128 amount fields.
+// The domain type omits name and version.
 export const COLLATERAL_PARAMS_TYPEHASH =
   '0x39ed3f928d24fd00574b1a02aba9c2483abcf5d9a3a366118c9a5aa29885b841' as const
 export const MARKET_TYPEHASH =

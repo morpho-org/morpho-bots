@@ -14,7 +14,11 @@ import {
   discoverCandidates,
   PAGE_LIMIT
 } from '../../src/discovery/borrowers'
-import { CandidatesApiRefusedError, CandidatesApiResponseError } from '../../src/errors'
+import {
+  CandidatesApiRefusedError,
+  CandidatesApiResponseError,
+  CandidatesApiUnavailableError
+} from '../../src/errors'
 
 const MARKET: Hex = `0x${'a'.repeat(64)}`
 const MARKET_2: Hex = `0x${'b'.repeat(64)}`
@@ -229,7 +233,7 @@ describe('createApiCandidateSource', () => {
       throw new TypeError('fetch failed')
     })
     const rejected = fetchPage(null)
-    await expect(rejected).rejects.toThrow(/^liquidation-candidates request failed/)
+    await expect(rejected).rejects.toBeInstanceOf(CandidatesApiUnavailableError)
     await expect(rejected).rejects.not.toBeInstanceOf(CandidatesApiRefusedError)
   })
 
@@ -267,10 +271,10 @@ describe('createApiCandidateSource', () => {
     expect(attempts).toBe(1)
   })
 
-  it('throws a 429 that outlasts its retries as a plain error', async () => {
+  it('throws a 429 that outlasts its retries as an unavailable API', async () => {
     const fetchPage = source(async () => jsonResponse({}, 429, { 'retry-after': '0' }))
     const limited = fetchPage(null)
-    await expect(limited).rejects.toThrow(/^liquidation-candidates HTTP 429$/)
+    await expect(limited).rejects.toBeInstanceOf(CandidatesApiUnavailableError)
     await expect(limited).rejects.not.toBeInstanceOf(CandidatesApiRefusedError)
   })
 
@@ -279,6 +283,11 @@ describe('createApiCandidateSource', () => {
     const failed = fetchPage(null)
     await expect(failed).rejects.toBeInstanceOf(CandidatesApiResponseError)
     await expect(failed).rejects.toThrow('parse error: missing data')
+  })
+
+  it('throws a 200 whose body is not JSON as an invalid response, not an outage', async () => {
+    const fetchPage = source(async () => new Response('<html>maintenance</html>', { status: 200 }))
+    await expect(fetchPage(null)).rejects.toBeInstanceOf(CandidatesApiResponseError)
   })
 
   it('throws rather than reading a missing or empty cursor as the last page', async () => {

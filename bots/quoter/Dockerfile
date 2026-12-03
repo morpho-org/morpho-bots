@@ -10,7 +10,7 @@ FROM node:24.22.3-slim AS build
 ENV HOME=/home/node
 
 # Bun is the package manager of the build stage only, copied from its pinned official image.
-COPY --from=oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 /usr/local/bin/bun /usr/local/bin/bun
 RUN /usr/bin/mkdir -p /repo && /usr/bin/chown node:node /repo
 
 # Install dependencies and run workspace build scripts without root privileges. The official image
@@ -21,6 +21,7 @@ WORKDIR /repo
 # Manifests first, so the install layer is cached. package.json holds the workspaces, catalog,
 # overrides, patchedDependencies and trustedDependencies; bunfig.toml the install settings.
 COPY --chown=node:node package.json bunfig.toml bun.lock ./
+COPY --chown=node:node .github/actions/setup/check-install.mjs ./.github/actions/setup/
 # `package.json` declares patchedDependencies, so the install fails without these.
 COPY --chown=node:node patches ./patches
 
@@ -28,7 +29,8 @@ COPY --chown=node:node patches ./patches
 COPY --chown=node:node packages ./packages
 COPY --chown=node:node framework ./framework
 COPY --chown=node:node bots ./bots
-RUN bun install --frozen-lockfile
+RUN cache="$(mktemp -d)" && BUN_INSTALL_CACHE_DIR="$cache" bun install --frozen-lockfile --ignore-scripts \
+    && node .github/actions/setup/check-install.mjs && rm -rf "$cache"
 # The bundle stamps the build the journal names; pass `--build-arg BUILD_REVISION=$(git rev-parse HEAD)`.
 ARG BUILD_REVISION
 ARG BUILD_IMAGE_TAG

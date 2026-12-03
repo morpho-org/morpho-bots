@@ -217,19 +217,26 @@ export interface SetupStateService {
 
 /** Application service that evaluates every V0 quoter readiness requirement without writes. */
 export class SetupCheckService {
+  private readonly readOnly: boolean
+  private readonly referenceRequired: boolean
+
   /**
    * Creates the setup readiness gate.
    * @param state - Read-only provider port.
    * @param config - Validated setup requirements.
-   * @param readOnly - Whether signer-only readiness reads must be skipped.
-   * @param referenceRequired - Whether an active target-rate strategy requires Blue history.
+   * @remarks Read-only mode skips signer checks. Only strategies that use Blue history need the reference check.
    */
   constructor(
     private readonly state: SetupStateService,
     private readonly config: SetupCheckConfig,
-    private readonly readOnly = false,
-    private readonly referenceRequired = true
-  ) {}
+    {
+      readOnly = false,
+      referenceRequired = true
+    }: { readOnly?: boolean; referenceRequired?: boolean } = {}
+  ) {
+    this.readOnly = readOnly
+    this.referenceRequired = referenceRequired
+  }
 
   /**
    * Evaluates the complete report and enforces readiness for downstream writers.
@@ -373,12 +380,10 @@ export class SetupCheckService {
                 required: signerRequirement
               }
             : providerFailure('signer', derivedSigner.error, signerRequirement)
-          : setupResult(
-              'signer',
-              signerMatches,
-              { derived: derivedSigner.value !== undefined, matches: signerMatches },
-              signerRequirement
-            )
+          : setupResult('signer', signerMatches, {
+              observed: { derived: derivedSigner.value !== undefined, matches: signerMatches },
+              required: signerRequirement
+            })
     const signerAddress = derivedSigner?.ok ? derivedSigner.value : undefined
     const signerReads =
       signerAddress === undefined
@@ -402,12 +407,10 @@ export class SetupCheckService {
             required: 'only for AWS signing'
           }
         : signerNative === undefined
-          ? setupResult(
-              'signer-native-balance',
-              false,
-              { derived: false },
-              this.config.signerNativeReserve
-            )
+          ? setupResult('signer-native-balance', false, {
+              observed: { derived: false },
+              required: this.config.signerNativeReserve
+            })
           : !signerNative.ok
             ? providerFailure(
                 'signer-native-balance',
@@ -418,9 +421,11 @@ export class SetupCheckService {
                 'signer-native-balance',
                 this.config.signerNativeReserve !== undefined &&
                   signerNative.value >= this.config.signerNativeReserve,
-                signerNative.value,
-                this.config.signerNativeReserve,
-                `fund the AWS signer with native token to at least ${this.config.signerNativeReserve}`
+                {
+                  observed: signerNative.value,
+                  required: this.config.signerNativeReserve,
+                  remediation: `fund the AWS signer with native token to at least ${this.config.signerNativeReserve}`
+                }
               )
     const signerAuthorizationCheck =
       this.readOnly || this.config.signerMode !== 'aws'
@@ -431,16 +436,17 @@ export class SetupCheckService {
             required: 'only for AWS signing'
           }
         : signerAuthorization === undefined
-          ? setupResult('signer-authorization', false, { derived: false }, true)
+          ? setupResult('signer-authorization', false, {
+              observed: { derived: false },
+              required: true
+            })
           : !signerAuthorization.ok
             ? providerFailure('signer-authorization', signerAuthorization.error, true)
-            : setupResult(
-                'signer-authorization',
-                signerAuthorization.value,
-                signerAuthorization.value,
-                true,
-                'authorize the AWS signer for the configured maker through Midnight'
-              )
+            : setupResult('signer-authorization', signerAuthorization.value, {
+                observed: signerAuthorization.value,
+                required: true,
+                remediation: 'authorize the AWS signer for the configured maker through Midnight'
+              })
     const nativeCheck =
       nativeBalance === undefined
         ? {
@@ -450,16 +456,17 @@ export class SetupCheckService {
             required: 'not in AWS write mode'
           }
         : this.config.nativeReserve === undefined
-          ? setupResult('native-balance', false, { configured: false }, 'a configured reserve')
+          ? setupResult('native-balance', false, {
+              observed: { configured: false },
+              required: 'a configured reserve'
+            })
           : !nativeBalance.ok
             ? providerFailure('native-balance', nativeBalance.error, this.config.nativeReserve)
-            : setupResult(
-                'native-balance',
-                nativeBalance.value >= this.config.nativeReserve,
-                nativeBalance.value,
-                this.config.nativeReserve,
-                `fund the configured maker with native token to at least ${this.config.nativeReserve}`
-              )
+            : setupResult('native-balance', nativeBalance.value >= this.config.nativeReserve, {
+                observed: nativeBalance.value,
+                required: this.config.nativeReserve,
+                remediation: `fund the configured maker with native token to at least ${this.config.nativeReserve}`
+              })
     const allowanceCheck = !allowance.ok
       ? providerFailure('loan-allowance', allowance.error, { spender: this.config.midnight })
       : loanAllowanceCheck(allowance.value, this.config, startup)
@@ -479,15 +486,18 @@ export class SetupCheckService {
             ratifier.value.midnightMatches &&
             ratifier.value.surfaceMatches &&
             ratifier.value.authorized,
-          ratifier.value,
-          ratifierRequired,
-          ratifier.value.listed &&
-            ratifier.value.deployed &&
-            ratifier.value.midnightMatches &&
-            ratifier.value.surfaceMatches &&
-            !ratifier.value.authorized
-            ? 'authorize the configured maker with the selected ratifier'
-            : 'select a canonical SDK ratifier with the expected deployed surface'
+          {
+            observed: ratifier.value,
+            required: ratifierRequired,
+            remediation:
+              ratifier.value.listed &&
+              ratifier.value.deployed &&
+              ratifier.value.midnightMatches &&
+              ratifier.value.surfaceMatches &&
+              !ratifier.value.authorized
+                ? 'authorize the configured maker with the selected ratifier'
+                : 'select a canonical SDK ratifier with the expected deployed surface'
+          }
         )
     const referenceRequired = {
       marketId: this.config.referenceMarketId,
@@ -509,8 +519,7 @@ export class SetupCheckService {
               reference.value.marketId === this.config.referenceMarketId &&
                 reference.value.referenceReadable &&
                 reference.value.archiveReadable,
-              reference.value,
-              referenceRequired
+              { observed: reference.value, required: referenceRequired }
             )
     const offersRequired = { unknownMarketIds: [], invertedMarketIds: [] }
     const offersCheck = !offers.ok
@@ -523,7 +532,7 @@ export class SetupCheckService {
         }
 
     const checks: SetupCheck[] = [
-      chainCheck(this.config, chainId, midnightCode, referenceChainId),
+      chainCheck(this.config, chainId, { midnightCode, referenceChainId }),
       signerCheck,
       nativeCheck,
       signerNativeCheck,

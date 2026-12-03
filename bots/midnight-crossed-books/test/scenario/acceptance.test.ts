@@ -1,11 +1,13 @@
 import type { KernelState } from '@repo/kernel'
 
+import { until } from '@repo/engine/testing'
+import { SECRET } from '@repo/kit/testing'
 import { getAddress } from 'viem'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { MarketId } from '../../src/domain/order-book'
 
-import { crossedBook, marketAt, RESOLVER, resolutionOf, startBot, until } from './bot'
+import { crossedBook, marketAt, RESOLVER, resolutionOf, startBot } from './bot'
 
 type Bot = Awaited<ReturnType<typeof startBot>>
 
@@ -168,5 +170,22 @@ describe('the crossed-books resolver on the engine', () => {
     expect(bot.mined.map(payload => payload.data)).toStrictEqual([
       resolutionOf(crossedBook(market))
     ])
+  })
+
+  it('logs a scan that throws by its code alone', async () => {
+    const bot = await started()
+
+    bot.world.listEscapes = true
+    bot.mining(true)
+    await until(() => bot.events('tick.error').length > 0, 'the failed scan')
+
+    expect([...new Set(bot.events('tick.error').map(({ fields }) => fields.code))]).toStrictEqual([
+      'unknown'
+    ])
+    const logged = JSON.stringify(bot.lines, (_key, value: unknown) =>
+      typeof value === 'bigint' ? `${value}` : value
+    )
+    expect(logged).not.toContain(SECRET)
+    expect(logged).not.toContain('rpc.example')
   })
 })

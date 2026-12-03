@@ -204,20 +204,19 @@ export const sameAddress = (left: string, right: string) =>
   isAddress(left) && isAddress(right) && isAddressEqual(left, right)
 
 /**
- * Builds one stable setup-check result and emits remediation only for failures.
+ * Builds one setup-check result with a sanitized observed value and remediation only for failures.
  * @param name - Stable setup check name.
  * @param passed - Whether the observed requirement passed.
- * @param observed - Sanitized observed value.
- * @param required - Expected value or invariant.
- * @param remediation - Optional read-only operator instruction.
  * @returns A normalized setup-check entry.
  */
 export const setupResult = (
   name: SetupCheck['name'],
   passed: boolean,
-  observed: unknown,
-  required: unknown,
-  remediation?: SetupRemediation
+  {
+    observed,
+    required,
+    remediation
+  }: { observed: unknown; required: unknown; remediation?: SetupRemediation }
 ): SetupCheck => ({
   name,
   status: passed ? 'passed' : 'failed',
@@ -257,7 +256,7 @@ export const providerFailure = (
   name: SetupCheck['name'],
   error: SafeProviderFailure,
   required: unknown
-) => setupResult(name, false, { error }, required)
+) => setupResult(name, false, { observed: { error }, required })
 
 /**
  * Builds the signer-identity check skipped by address-only read-only operation.
@@ -376,19 +375,17 @@ const bookProblems = (requestedId: Hex, book: BookSetup, config: SetupCheckConfi
  * Evaluates chain identity and Midnight deployment bytecode without performing writes.
  * @param config - Validated setup requirements.
  * @param chainId - Captured connected-chain response.
- * @param midnightCode - Captured Midnight runtime bytecode.
- * @param referenceChainId - Captured archive-provider chain response, when a variable-rate strategy
- * makes the archive provider load-bearing; `undefined` when no such strategy is active.
  * @returns The normalized chain setup check.
- * @remarks The archive provider is gated here because nothing else observes its chain identity: a
- * stale endpoint for another chain would otherwise let the variable-rate strategy derive quotes
- * from foreign Blue state and submit them on the configured chain.
+ * @remarks Supply the archive provider's chain response when a variable-rate strategy is active.
+ * Checking that identity prevents quotes from using foreign Blue state.
  */
 export const chainCheck = (
   config: SetupCheckConfig,
   chainId: Captured<number>,
-  midnightCode: Captured<Hex | undefined>,
-  referenceChainId?: Captured<number>
+  {
+    midnightCode,
+    referenceChainId
+  }: { midnightCode: Captured<Hex | undefined>; referenceChainId?: Captured<number> }
 ) => {
   const required = { chainId: config.chainId, midnightCode: 'deployed' }
   const deployed = midnightCode.ok
@@ -414,7 +411,7 @@ export const chainCheck = (
     (referenceChainId === undefined ||
       (referenceChainId.ok && referenceChainId.value === config.chainId)) &&
     deployed === true
-  return setupResult('chain', ready, observed, required)
+  return setupResult('chain', ready, { observed, required })
 }
 
 /**
@@ -429,12 +426,10 @@ export const booksCheck = (
 ) => {
   const required = 'all configured books valid'
   if (config.marketIds.length === 0) {
-    return setupResult(
-      'books',
-      false,
-      [{ id: '(none)', reasons: ['no markets configured'] }],
+    return setupResult('books', false, {
+      observed: [{ id: '(none)', reasons: ['no markets configured'] }],
       required
-    )
+    })
   }
   const invalidBooks = books.flatMap(({ requestedId, response }) => {
     const problem = !response.ok
@@ -443,7 +438,7 @@ export const booksCheck = (
 
     return problem.reasons.length === 0 ? [] : [problem]
   })
-  return setupResult('books', invalidBooks.length === 0, invalidBooks, required)
+  return setupResult('books', invalidBooks.length === 0, { observed: invalidBooks, required })
 }
 
 /**

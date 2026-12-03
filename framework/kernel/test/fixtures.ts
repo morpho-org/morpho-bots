@@ -1,6 +1,6 @@
 import type { Source } from '@repo/engine'
 
-import { setTimeout as sleep } from 'node:timers/promises'
+import { until as untilWithin } from '@repo/engine/testing'
 
 import type {
   KernelActivity,
@@ -78,7 +78,7 @@ const transferValidator: Validator = {
 }
 
 export const transfer = (amount: bigint, tag = 't'): TxPayload =>
-  encodeCall(W.bridge, 'transfer', { amount, tag })
+  encodeCall(W.bridge, 'transfer', { args: { amount, tag } })
 
 export const makeConfig = (
   overrides: Partial<KernelConfig> & { markets?: string[] } = {}
@@ -149,24 +149,24 @@ export const signTree = (t: ModelTree, chainId = 8453n): TypedPayload => ({
 })
 
 export const publish = (t: ModelTree, signature?: string): TxPayload =>
-  encodeCall(W.mempool, 'publish', { root: treeRoot(t), ...(signature ? { signature } : {}) })
+  encodeCall(W.mempool, 'publish', {
+    args: { root: treeRoot(t), ...(signature ? { signature } : {}) }
+  })
 
 export const ratify = (root: string): TxPayload =>
-  encodeCall(W.setter, 'setIsRootRatified', { maker: W.account, root, newIsRootRatified: true })
+  encodeCall(W.setter, 'setIsRootRatified', {
+    args: { maker: W.account, root, newIsRootRatified: true }
+  })
 
 /** Consumes the whole of `group`: the neutralizer the model validator reads for its offers. */
 export const cancel = (group = 'g1'): TxPayload =>
-  encodeCall(W.midnight, 'setConsumed', { group, amount: MAX_UINT128, onBehalf: W.account })
+  encodeCall(W.midnight, 'setConsumed', {
+    args: { group, amount: MAX_UINT128, onBehalf: W.account }
+  })
 
-export const until = async (done: () => boolean, what: string) => {
-  const deadline = Date.now() + 5_000
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(5)
-  }
-}
+export const until = (done: () => boolean, what: string) => untilWithin(done, what, 5_000)
 
-const exec = (tag: string): TxPayload => encodeCall(W.executor, 'exec', { tag })
+const exec = (tag: string): TxPayload => encodeCall(W.executor, 'exec', { args: { tag } })
 
 /** Ecrecover quoting: sign the tree, then publish it with the signature (a dependent step). */
 export const ecrecoverPlan = (

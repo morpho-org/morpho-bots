@@ -20,6 +20,7 @@ import {
   operatorErrorName
 } from '../../application/monitoring/operator-error-name.utils'
 import { BootstrapAdapterError, LadderAdapterError } from '../../errors'
+import { durableLadderGroups } from '../ladder/ladder-group-ownership.utils'
 
 /** A reading's validity, in polls: a market that misses this many withdraws its book. */
 export const VALID_FOR_READS = 3
@@ -36,8 +37,16 @@ export type WorldBasis = Readonly<{
   readAt: number
 }>
 
-/** A configured market, by strategy. */
-type QuoterMarket = Readonly<{ strategy: 'ladder' | 'bootstrap'; marketId: Hex }>
+/**
+ * A configured market, by strategy; a desk quoting several markets names its key and members, and
+ * its `marketId` is its first member.
+ */
+type QuoterMarket = Readonly<{
+  strategy: 'ladder' | 'bootstrap'
+  marketId: Hex
+  key?: string
+  marketIds?: readonly Hex[]
+}>
 
 const failed = (error: unknown): Read<never> => ({
   ok: false,
@@ -73,9 +82,7 @@ const readBook = async (reads: WorldReads, marketId: Hex): Promise<BookRead> => 
 const readSetOf = (groups: readonly { id: Hex }[], ownership: WorldOwnership) => [
   ...new Set([
     ...groups.map(group => group.id),
-    ...ownership.ladderPublications.flatMap(publication =>
-      publication.groups.map(group => group.groupId)
-    ),
+    ...durableLadderGroups(ownership.ladderPublications).map(group => group.groupId),
     ...ownership.bootstrapGroupIds,
     ...ownership.bootstrapOffers.map(offer => offer.groupId),
     ...ownership.heldBuyGroups.map(group => group.groupId)
@@ -101,13 +108,19 @@ const readPositionsAt = async (
 const readConsumedAt = async (
   reads: WorldReads,
   groupIds: readonly Hex[],
-  block: WorldBlock,
-  adapterError: OperatorAdapterErrorClass
+  { block, adapterError }: { block: WorldBlock; adapterError: OperatorAdapterErrorClass }
 ): Promise<Record<string, bigint>> => {
   if (groupIds.length === 0) return {}
   const values = await reads.readConsumed(groupIds, block)
   if (values.length !== groupIds.length) throw new adapterError('group-consumption-read')
-  return Object.fromEntries(groupIds.map((groupId, index) => [groupId, values[index]!]))
+  return Object.fromEntries(
+    groupIds.map((groupId, index) => {
+      const consumed = values[index]
+      if (typeof consumed !== 'bigint' || consumed < 0n)
+        throw new adapterError('group-consumption-read')
+      return [groupId, consumed]
+    })
+  )
 }
 
 /**
@@ -135,7 +148,11 @@ export const readWorld = async (parameters: {
   const number = BigInt(at.number)
   const block: WorldBlock = { number, hash: at.hash as Hex, timestamp: at.timestamp }
   const ladderMarkets = [
-    ...new Set(parameters.markets.filter(m => m.strategy === 'ladder').map(m => m.marketId))
+    ...new Set(
+      parameters.markets
+        .filter(m => m.strategy === 'ladder')
+        .flatMap(m => m.marketIds ?? [m.marketId])
+    )
   ]
   const [groups, books] = await Promise.all([
     read(() => reads.readGroups()),
@@ -153,7 +170,7 @@ export const readWorld = async (parameters: {
       redeemBy: headExpiry > wallExpiry ? headExpiry : wallExpiry
     }),
     read(() => reads.readCash(block)),
-    read(() => readConsumedAt(reads, readSet, block, LadderAdapterError))
+    read(() => readConsumedAt(reads, readSet, { block, adapterError: LadderAdapterError }))
   ])
   const bookOf = new Map(books)
   const shared = {
@@ -164,16 +181,22 @@ export const readWorld = async (parameters: {
     consumed
   }
   const entries = Object.fromEntries(
-    parameters.markets.map(({ strategy, marketId }): [string, WorldValue] => [
-      marketKey(strategy, marketId),
-      {
-        ...shared,
-        strategy,
-        marketId,
-        view: parameters.views[marketKey(strategy, marketId)] ?? { live: [] },
-        ...(strategy === 'ladder' ? { book: bookOf.get(marketId)! } : {})
-      }
-    ])
+    parameters.markets.map(({ strategy, marketId, ...desk }): [string, WorldValue] => {
+      const key = desk.key ?? marketKey(strategy, marketId)
+      return [
+        key,
+        {
+          ...shared,
+          strategy,
+          marketId,
+          view: parameters.views[key] ?? { live: [] },
+          ...(strategy === 'ladder' ? { book: bookOf.get(marketId)! } : {}),
+          ...(desk.marketIds && {
+            books: Object.fromEntries(desk.marketIds.map(id => [id, bookOf.get(id)!]))
+          })
+        }
+      ]
+    })
   )
   const basis: WorldBasis = {
     block: at.number,
@@ -228,7 +251,7 @@ export const readPreparation = async (parameters: {
     reads.readMarket(marketId, block).catch((error: unknown) => {
       throw asStrategyError(error, adapterError)
     }),
-    readConsumedAt(reads, readSetOf(groups, ownership), block, adapterError).catch(
+    readConsumedAt(reads, readSetOf(groups, ownership), { block, adapterError }).catch(
       (error: unknown) => {
         throw error instanceof adapterError ? error : new adapterError('group-consumption-read')
       }
@@ -236,6 +259,54 @@ export const readPreparation = async (parameters: {
   ])
   if (behind(block.number)) throw new adapterError('head-behind-world')
   return { block, ownership, groups, book, market, consumed }
+}
+
+/**
+ * A shared desk's preparation read: the latest head with the maker's offer groups and every
+ * member's book, then every member's market and every known group's consumption at that head.
+ * @param parameters - The readers, ownership, members, and the oldest acceptable head.
+ * @returns The reading, every chain value pinned to one head.
+ * @throws `LadderAdapterError` `head-behind-world`, `group-consumption-read`, and any failed read.
+ */
+export const readSharedPreparation = async (parameters: {
+  reads: WorldReads
+  ownership: WorldOwnership
+  marketIds: readonly Hex[]
+  atLeastBlock: bigint
+}) => {
+  const { reads, ownership, marketIds } = parameters
+  const behind = (head: bigint) => head < parameters.atLeastBlock
+  const [block, groups, books] = await Promise.all([
+    reads.readLatestBlock(),
+    reads.readGroups(),
+    Promise.all(
+      marketIds.map(async marketId => [marketId, await reads.readBook(marketId)] as const)
+    )
+  ]).catch((error: unknown) => {
+    throw asStrategyError(error, LadderAdapterError)
+  })
+  if (behind(block.number)) throw new LadderAdapterError('head-behind-world')
+  const [markets, consumed] = await Promise.all([
+    Promise.all(
+      marketIds.map(async marketId => [marketId, await reads.readMarket(marketId, block)] as const)
+    ),
+    readConsumedAt(reads, readSetOf(groups, ownership), {
+      block,
+      adapterError: LadderAdapterError
+    }).catch((error: unknown) => {
+      throw error instanceof LadderAdapterError
+        ? error
+        : new LadderAdapterError('group-consumption-read')
+    })
+  ])
+  return {
+    block,
+    ownership,
+    groups,
+    books: Object.fromEntries(books),
+    markets: Object.fromEntries(markets),
+    consumed
+  }
 }
 
 /**

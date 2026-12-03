@@ -63,7 +63,7 @@ describe('quoteOneInch', () => {
 
     // Exact, so a stray param fails here: `origin` is 1inch's initiating EOA, which the quoting layer
     // cannot know, and a live /swap quotes fine without it (verified on Base, v6.1).
-    expect(calls[0]?.url).toContain('/swap/v6.1/8453/swap')
+    expect(calls[0]?.url).toBe('https://api.1inch.com/swap/v6.1/8453/swap')
     expect(calls[0]?.searchParams).toStrictEqual({
       src: COLLATERAL,
       dst: LOAN,
@@ -78,7 +78,7 @@ describe('quoteOneInch', () => {
   it('rejects a response whose tx.to is not the configured router', async () => {
     // A compromised/misdirected API answer points the swap (and its approval) at an arbitrary
     // contract. The adapter must fail the quote loudly (api_error) with BOTH addresses in the
-    // message — the quoting layer surfaces that as `quote.failed`'s `detail`.
+    // message.
     const { client } = fakeClient({
       dstAmount: '2000',
       tx: { to: TARGET, data: '0xdef', value: '0' }
@@ -86,7 +86,6 @@ describe('quoteOneInch', () => {
     const error = await quoteOneInch(client, {}, params).catch(e => e)
     expect(error).toBeInstanceOf(QuoteError)
     expect((error as QuoteError).reason).toBe('api_error')
-    // Both the offending target and the expected router appear in the detail.
     expect((error as QuoteError).message).toContain(TARGET)
     expect((error as QuoteError).message).toContain(ROUTER)
   })
@@ -118,7 +117,7 @@ describe('priceOneInch', () => {
 
     expect(quote.expectedAmountOut).toBe(2000n)
     // The indicative probe has no taker, so neither `from` nor `origin` belongs on it.
-    expect(calls[0]?.url).toContain('/swap/v6.1/8453/quote')
+    expect(calls[0]?.url).toBe('https://api.1inch.com/swap/v6.1/8453/quote')
     expect(calls[0]?.searchParams).toStrictEqual({ src: COLLATERAL, dst: LOAN, amount: '100' })
   })
 

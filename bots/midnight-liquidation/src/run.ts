@@ -28,17 +28,18 @@ export const startLiquidator = async (
   const now = options.now ?? Date.now
   const { journal } = options
   let runner: Runner
-  let nodes: Omit<ReturnType<typeof declareLiquidator>, 'graph'>
+  let declared: ReturnType<typeof declareLiquidator>
   try {
-    const { graph, ...declared } = declareLiquidator(settings, {
+    declared = declareLiquidator(settings, {
       ...options,
       kernel: { ...options.kernel, now },
       now
     })
-    nodes = declared
-    runner = createRunner(graph, {
+    declared.live.describe(declared.graph)
+    runner = createRunner(declared.graph, {
       now,
       journal,
+      observe: declared.live.observe,
       meter: createHealthMeter({ logger: options.logger, kernel: declared.kernel.nodes })
     })
   } catch (error) {
@@ -55,6 +56,7 @@ export const startLiquidator = async (
         )
       : error
   }
+  const { graph, ...nodes } = declared
   try {
     runner.push(nodes.start, { at: now(), markets: options.markets.initial })
     await nodes.kernel.start(runner)
@@ -68,9 +70,11 @@ export const startLiquidator = async (
       : error
   }
   return {
+    graph,
     runner,
     nodes,
     stop: () => runner.push(nodes.kernel.nodes.requests, { type: 'Stop' }),
-    stopped: runner.stopped as Promise<ReportCommand>
+    stopped: runner.stopped as Promise<ReportCommand>,
+    live: nodes.live
   }
 }

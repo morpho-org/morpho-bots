@@ -1,13 +1,15 @@
 import type { Logger } from '@repo/kit'
 
+import { GraphFailedError } from '@repo/engine'
+import { until } from '@repo/engine/testing'
 import { createJournalFileSink, readJournalFile } from '@repo/kit'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { superviseKernelBot } from '../src/supervise'
-import { startBot, until } from './scenario/bot'
+import { startBot } from './scenario/bot'
 
 const temporary: string[] = []
 afterEach(async () => {
@@ -30,6 +32,7 @@ describe('superviseKernelBot', () => {
     await until(() => bot.state().lifecycle.kind === 'running', 'the kernel running')
     const log = () => {}
     const logger: Logger = { debug: log, info: log, warn: log, error: log }
+    const flush = vi.spyOn(bot.live, 'flush')
     bot.mining(true)
 
     const exitCode = await superviseKernelBot(bot, journal.runCapReached, logger)
@@ -41,5 +44,36 @@ describe('superviseKernelBot', () => {
     expect((await Array.fromAsync(readJournalFile(journal.path))).at(-1)).toMatchObject({
       status: 'clean'
     })
+    expect(flush.mock.calls).toStrictEqual([[]])
   }, 30_000)
+
+  it('logs a fixed code and no error text when the runner fails, and drains its live log', async () => {
+    const secret = 'canary-credential-0123'
+    const url = 'https://rpc.example/v2/abcdef'
+    const Leaky = { [`Leaky${secret}`]: class extends Error {} }[`Leaky${secret}`]
+    const thrown = new Leaky(`${url} rejected ${secret}`)
+    thrown.name = `${url}${secret}`
+    const lines: unknown[] = []
+    const log = (event: string, fields?: unknown) => void lines.push({ event, fields })
+    const flush = vi.fn()
+    const logger: Logger = { debug: log, info: log, warn: log, error: log }
+
+    const exitCode = await superviseKernelBot(
+      {
+        stop: () => {},
+        live: { flush },
+        stopped: Promise.reject(new GraphFailedError('resolutions.prepare', undefined, thrown))
+      },
+      new Promise(() => {}),
+      logger
+    )
+
+    expect(exitCode).toBe(1)
+    expect(flush.mock.calls).toStrictEqual([[]])
+    expect(lines).toContainEqual(
+      expect.objectContaining({ fields: expect.objectContaining({ code: 'graph_failed' }) })
+    )
+    expect(JSON.stringify(lines)).not.toContain(secret)
+    expect(JSON.stringify(lines)).not.toContain('rpc.example')
+  })
 })

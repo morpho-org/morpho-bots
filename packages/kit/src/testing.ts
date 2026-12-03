@@ -1,18 +1,36 @@
 import type { JournalEntry, Stamp } from '@repo/engine'
-import type { KernelActivity, Notice, Refusal } from '@repo/kernel'
+import type { KernelActivity, LedgerStore, Notice, Refusal, Validator } from '@repo/kernel'
+import type { FakeChain } from '@repo/kernel/testing'
+import type { Address } from 'viem'
+
+import { BaseError, encodeErrorResult, RpcRequestError } from 'viem'
+import { base } from 'viem/chains'
 
 import type { Logger } from './logger'
+import type { TransactionKernelOptions } from './transaction-kernel'
+
+import { TRANSACTION_KERNEL_RESERVATIONS, transactionKernelConfig } from './transaction-kernel'
 
 type Level = keyof Logger
 type Line = Readonly<{ level: Level; event: string; fields: Record<string, unknown> }>
 
-/** A logger that keeps every line, level included. Test-only, as `@repo/kit/testing`. */
-export const recordLogs = () => {
+const MAX_SPEND_WEI = 10n ** 16n
+
+/**
+ * A logger that keeps every line, level included, and throws on the event `failsOn` names, as a
+ * broken transport would. Test-only, as `@repo/kit/testing`.
+ */
+export const recordLogs = (
+  failsOn: () => Readonly<{ on?: string; error?: Error }> = () => ({})
+) => {
   const lines: Line[] = []
   const at =
     (level: Level) =>
-    (event: string, fields: Record<string, unknown> = {}) =>
-      void lines.push({ level, event, fields })
+    (event: string, fields: Record<string, unknown> = {}) => {
+      const { on, error } = failsOn()
+      if (event === on) throw error ?? new Error(`the logger failed on ${event}`)
+      lines.push({ level, event, fields })
+    }
   const logger: Logger = {
     debug: at('debug'),
     info: at('info'),
@@ -20,6 +38,52 @@ export const recordLogs = () => {
     error: at('error')
   }
   return { lines, logger }
+}
+
+/** How a scenario hosts its kernel over a fake chain, for a bot whose settings carry the config. */
+export const scenarioHost = (chain: FakeChain, store: LedgerStore) => ({
+  store,
+  chain,
+  effects: chain.effects,
+  pollMs: 5,
+  effectTimeoutMs: 1_000,
+  reorgDepth: 16,
+  onError: () => {}
+})
+
+/** The kernel's native cap holds `reservations` sends, so pass the bot's `maxReservations`. */
+export const scenarioHosting = ({
+  chain,
+  store,
+  account,
+  targets,
+  validator,
+  enrollment = 'enrolling',
+  reservations = TRANSACTION_KERNEL_RESERVATIONS
+}: Readonly<{
+  chain: FakeChain
+  store: LedgerStore
+  account: Address
+  targets: readonly Address[]
+  validator: Validator
+  enrollment?: TransactionKernelOptions['enrollment']
+  reservations?: number
+}>) => {
+  const limits = {
+    chainId: base.id,
+    targets,
+    maxSpendWei: MAX_SPEND_WEI,
+    stuckMs: 10_000,
+    maxEvidenceAgeBlocks: 64
+  }
+  return {
+    ...scenarioHost(chain, store),
+    config: {
+      ...transactionKernelConfig(limits, base, { account, validator }),
+      caps: { native: BigInt(reservations) * MAX_SPEND_WEI }
+    },
+    enrollment
+  }
 }
 
 type LiveLine = Readonly<{ event: string; fields: Record<string, unknown> }>
@@ -92,9 +156,15 @@ const feesOf = (hash: string) => ({
 const sent = (
   n: number,
   hash: string,
-  nonce: number,
-  status: Extract<KernelActivity, { type: 'sent' }>['status'] = 'accepted',
-  kind: Extract<KernelActivity, { type: 'sent' }>['kind'] = 'step'
+  {
+    nonce,
+    status = 'accepted',
+    kind = 'step'
+  }: {
+    nonce: number
+    status?: Extract<KernelActivity, { type: 'sent' }>['status']
+    kind?: Extract<KernelActivity, { type: 'sent' }>['kind']
+  }
 ): KernelActivity => ({
   type: 'sent',
   intentId: intent(n),
@@ -109,8 +179,10 @@ const sent = (
 const notice = (
   n: number,
   kind: Exclude<Notice, 'refused'>,
-  included?: { hash: string; block: number; success?: boolean }[],
-  reason?: string
+  {
+    included,
+    reason
+  }: { included?: { hash: string; block: number; success?: boolean }[]; reason?: string } = {}
 ): KernelActivity => ({
   type: 'notice',
   intentId: intent(n),
@@ -142,15 +214,21 @@ const refused = (n: number, refusal: Refusal): KernelActivity => ({
  * `n` of {@link TX_KEY} ends in a different way, and one foreign intent id is not the library's.
  */
 export const TX_SCENARIO: readonly (readonly KernelActivity[])[] = [
-  [notice(0, 'admitted'), sent(0, '0xa1', 5)],
-  [sent(0, '0xa1', 5)],
-  [sent(0, '0xa2', 5), notice(0, 'compensating')],
-  [notice(0, 'settled', [{ hash: '0xa2', block: 9 }])],
-  [sent(1, '0xb1', 6, 'unknown'), sent(1, '0xb2', 6, 'accepted', 'neutralizer')],
-  [notice(1, 'compensated', [{ hash: '0xb2', block: 10 }])],
-  [sent(2, '0xc1', 7), sent(2, '0xc3', 11)],
-  [notice(2, 'abandoned', [], 'deadline passed')],
-  [sent(3, '0xd1', 8, 'withheld'), sent(3, '0xd2', 8, 'rejected', 'neutralizer')],
+  [notice(0, 'admitted'), sent(0, '0xa1', { nonce: 5 })],
+  [sent(0, '0xa1', { nonce: 5 })],
+  [sent(0, '0xa2', { nonce: 5 }), notice(0, 'compensating')],
+  [notice(0, 'settled', { included: [{ hash: '0xa2', block: 9 }] })],
+  [
+    sent(1, '0xb1', { nonce: 6, status: 'unknown' }),
+    sent(1, '0xb2', { nonce: 6, status: 'accepted', kind: 'neutralizer' })
+  ],
+  [notice(1, 'compensated', { included: [{ hash: '0xb2', block: 10 }] })],
+  [sent(2, '0xc1', { nonce: 7 }), sent(2, '0xc3', { nonce: 11 })],
+  [notice(2, 'abandoned', { included: [], reason: 'deadline passed' })],
+  [
+    sent(3, '0xd1', { nonce: 8, status: 'withheld' }),
+    sent(3, '0xd2', { nonce: 8, status: 'rejected', kind: 'neutralizer' })
+  ],
   [
     refused(3, {
       code: 'evidence_predates_own_effect',
@@ -158,13 +236,16 @@ export const TX_SCENARIO: readonly (readonly KernelActivity[])[] = [
     })
   ],
   [refused(4, { code: 'lifecycle', reason: 'stopped' })],
-  [notice(7, 'abandoned', [], 'deadline passed')],
-  [notice(5, 'settled', [{ hash: '0x99', block: 11 }])],
+  [notice(7, 'abandoned', { included: [], reason: 'deadline passed' })],
+  [notice(5, 'settled', { included: [{ hash: '0x99', block: 11 }] })],
   [
-    sent(6, '0xe1', 9),
-    notice(6, 'failed', [{ hash: '0xe1', block: 12, success: false }], 'reverted')
+    sent(6, '0xe1', { nonce: 9 }),
+    notice(6, 'failed', {
+      included: [{ hash: '0xe1', block: 12, success: false }],
+      reason: 'reverted'
+    })
   ],
-  [sent(8, '0xg1', 12), cancelled(8, 'evidence expired')],
+  [sent(8, '0xg1', { nonce: 12 }), cancelled(8, 'evidence expired')],
   [
     {
       type: 'sent',
@@ -180,3 +261,47 @@ export const TX_SCENARIO: readonly (readonly KernelActivity[])[] = [
   ],
   [{ type: 'alarm', reason: 'malformed clock reading' }]
 ]
+
+export const SECRET = 'canary-credential-0123'
+export const LEAK_URL = `https://user:${SECRET}@rpc.example/v2/${SECRET}`
+
+/** `error` disguised so its constructor name, `name` and message each carry {@link LEAK_URL}. */
+export const poisoned = <E extends Error>(error: E): E => {
+  const label = `${LEAK_URL}${SECRET}`
+  const Base = error.constructor as new (...args: never[]) => Error
+  const Poisoned = { [label]: class extends Base {} }[label]
+  Object.setPrototypeOf(error, Poisoned.prototype)
+  error.name = label
+  error.message = `${LEAK_URL} ${error.message}`
+  return error
+}
+
+/** `cause` poisoned, then wrapped in a poisoned viem error the way an action such as gas estimation wraps it. */
+export const wrapped = (cause: Error) => poisoned(new BaseError(SECRET, { cause: poisoned(cause) }))
+
+/** A value that throws on any inspection, `instanceof` included. */
+export const revoked = () => {
+  const { proxy, revoke } = Proxy.revocable({}, {})
+  revoke()
+  return proxy
+}
+
+const SOLIDITY_ERROR = [{ type: 'error', name: 'Error', inputs: [{ type: 'string' }] }] as const
+
+/** A node's poisoned revert whose `Error(string)` argument carries {@link SECRET} outside any URL. */
+export const rpcReverted = () =>
+  poisoned(
+    new RpcRequestError({
+      url: LEAK_URL,
+      body: {},
+      error: {
+        code: 3,
+        message: `execution reverted: denied ${SECRET}`,
+        data: encodeErrorResult({
+          abi: SOLIDITY_ERROR,
+          errorName: 'Error',
+          args: [`denied ${SECRET}`]
+        })
+      }
+    })
+  )

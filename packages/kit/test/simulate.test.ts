@@ -1,8 +1,20 @@
+import type { AddressInfo } from 'node:net'
 import type { Hex } from 'viem'
 
-import { createPublicClient, custom, getAddress } from 'viem'
+import { createServer } from 'node:http'
+import {
+  BaseError,
+  createPublicClient,
+  custom,
+  encodeErrorResult,
+  getAddress,
+  http,
+  HttpRequestError,
+  parseAbi,
+  TimeoutError
+} from 'viem'
 import { base } from 'viem/chains'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { simulateCall, simulateLiquidationExec } from '../src/simulate'
 
@@ -32,6 +44,40 @@ function clientThatCalls(onCall: () => string, calls: Record<string, unknown>[] 
   })
 }
 
+const servers: ReturnType<typeof createServer>[] = []
+afterEach(() => {
+  for (const server of servers.splice(0)) server.close()
+})
+
+async function clientOverHttp(answer?: (id: unknown) => { status: number; body: unknown }) {
+  const server = createServer((request, response) => {
+    if (!answer) return
+    let raw = ''
+    request.on('data', chunk => (raw += chunk))
+    request.on('end', () => {
+      const { status, body } = answer((JSON.parse(raw) as { id: unknown }).id)
+      response.writeHead(status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(body))
+    })
+  })
+  servers.push(server)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return createPublicClient({
+    chain: base,
+    transport: http(`http://127.0.0.1:${port}`, { timeout: 100, retryCount: 0 })
+  })
+}
+
+const rejectionOf = async (promise: Promise<unknown>) => {
+  const error = await promise.then(
+    () => undefined,
+    (thrown: unknown) => thrown
+  )
+  expect(error).toBeInstanceOf(BaseError)
+  return error as BaseError
+}
+
 const reverting = (message: string) =>
   clientThatCalls(() => {
     throw new Error(message)
@@ -51,6 +97,33 @@ describe('simulateCall', () => {
       status: 'revert',
       reason: 'Execution reverted with reason: InconsistentReallocation.'
     })
+  })
+
+  it('reports an EVM revert a node answers as a JSON-RPC error', async () => {
+    const data = encodeErrorResult({
+      abi: parseAbi(['error Error(string)']),
+      errorName: 'Error',
+      args: ['NotLiquidatable']
+    })
+    const client = await clientOverHttp(id => ({
+      status: 200,
+      body: { jsonrpc: '2.0', id, error: { code: 3, message: 'execution reverted', data } }
+    }))
+    expect(await simulateCall(client, { eoa: EOA, to: EXECUTOR, data: DATA })).toMatchObject({
+      status: 'revert'
+    })
+  })
+
+  it('rethrows a transport timeout instead of reporting a revert', async () => {
+    const client = await clientOverHttp()
+    const error = await rejectionOf(simulateCall(client, { eoa: EOA, to: EXECUTOR, data: DATA }))
+    expect(error.walk(e => e instanceof TimeoutError)).toBeInstanceOf(TimeoutError)
+  })
+
+  it('rethrows an RPC failure instead of reporting a revert', async () => {
+    const client = await clientOverHttp(() => ({ status: 502, body: { error: 'bad gateway' } }))
+    const error = await rejectionOf(simulateCall(client, { eoa: EOA, to: EXECUTOR, data: DATA }))
+    expect(error.walk(e => e instanceof HttpRequestError)).toBeInstanceOf(HttpRequestError)
   })
 
   it('sends the from/to/data of the would-be broadcast, with its value or zero', async () => {

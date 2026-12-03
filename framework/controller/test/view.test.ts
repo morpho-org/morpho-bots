@@ -9,7 +9,11 @@ import { configFor } from './fixtures'
 
 const config: KernelConfig = { ...configFor(undefined as never, {}), validators: [] }
 
-const entry = (id: string, intentId: string, state: Entry['state'], adopted = false): Entry => ({
+const entry = (
+  id: string,
+  intentId: string,
+  { state, adopted = false }: { state: Entry['state']; adopted?: boolean }
+): Entry => ({
   spec: {
     id,
     exposure: 'inclusion',
@@ -37,10 +41,10 @@ describe('the kernel view', () => {
       ...createKernel(config).initialState(),
       lifecycle: { kind: 'running' as const },
       entries: {
-        live: entry('live', 'l#run.0', 'live'),
-        revoking: entry('revoking', 'v#run.0', 'revoking'),
-        adopted: entry('adopted', 'a#earlier.3', 'live', true),
-        retired: entry('retired', 'r#run.0', 'retired')
+        live: entry('live', 'l#run.0', { state: 'live' }),
+        revoking: entry('revoking', 'v#run.0', { state: 'revoking' }),
+        adopted: entry('adopted', 'a#earlier.3', { state: 'live', adopted: true }),
+        retired: entry('retired', 'r#run.0', { state: 'retired' })
       }
     }
     const view = viewOf(state)
@@ -128,13 +132,19 @@ describe('the kernel view', () => {
   })
 
   it('reports how long the oldest nonce has waited, and the fee a nonce at the ceiling signed', () => {
-    const bid = (hash: string, fee: bigint, kind: Candidate['kind'], sent: Candidate['sent']) =>
-      ({ intentId: 'recovery:fill:0:1', hash, kind, sent, maxFeePerGas: fee }) as Candidate
+    const bid = (
+      hash: string,
+      fee: bigint,
+      { kind, sent }: { kind: Candidate['kind']; sent: Candidate['sent'] }
+    ) => ({ intentId: 'recovery:fill:0:1', hash, kind, sent, maxFeePerGas: fee }) as Candidate
     const waiting: NonceRecord = {
-      ...record(4, bid('0xa', 5n, 'step', 'accepted')),
+      ...record(4, bid('0xa', 5n, { kind: 'step', sent: 'accepted' })),
       openedAt: 1_000
     }
-    waiting.candidates.push(bid('0xb', 9n, 'fill', 'rejected'), bid('0xc', 12n, 'fill', 'withheld'))
+    waiting.candidates.push(
+      bid('0xb', 9n, { kind: 'fill', sent: 'rejected' }),
+      bid('0xc', 12n, { kind: 'fill', sent: 'withheld' })
+    )
     const capped = (cap: boolean) =>
       ({
         ...plan('recovery:fill:0:1'),

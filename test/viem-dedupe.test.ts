@@ -47,13 +47,9 @@ const resolvedCopy = (member: string, dependency: string): string => {
   return relative(repoRoot, require.resolve(`${dependency}/package.json`))
 }
 
-// Regression guard for the staging incident of 2026-08-12: `@repo/swaps` held zod 3 while every
-// other member held zod 4, so the package manager gave it its own peer-variation copy of viem (viem's transitive
-// `abitype` declares an optional zod peer). The two copies export two distinct `BaseError` classes,
-// so `error instanceof BaseError` in `packages/swaps/src/unwrappers/erc4626.ts` was false for every
-// error thrown by a `@repo/bot-kit` client — a plain ERC20 reverting on `asset()` was rethrown as an
-// infrastructure failure instead of being classified as "not a vault", and the midnight liquidator
-// never liquidated a post-maturity position.
+// Every workspace must resolve the same viem copy, including transitive peer variants.
+// Distinct `BaseError` classes break revert classification: an ERC-20 without `asset()`
+// looks like an infrastructure failure, blocking post-maturity liquidation.
 describe('workspace dependency deduplication', () => {
   // zod is what splits viem, so a split here is the leading indicator; viem is the actual footgun.
   it.each(['viem', 'zod'])('resolves a single copy of %s across the workspace', dependency => {

@@ -1,12 +1,13 @@
 import type { Address, Chain } from 'viem'
 
-import { ensureError, tryCatch } from '@repo/utils'
+import { tryCatch } from '@repo/utils'
 import { formatEther } from 'viem'
 
 import type { Logger } from './logger'
 
 import { createBlockSampler } from './block-cadence'
 import { blocksFor } from './block-time'
+import { rpcFailureCode } from './rpc-failure'
 
 /**
  * Default cadence for the signer-balance metric, converted to each chain's blocks, so operators see
@@ -37,7 +38,7 @@ export function createBalanceMonitor(deps: {
       if (balance.error) {
         deps.logger.warn('signer.balance_failed', {
           address: deps.address,
-          detail: ensureError(balance.error).message
+          code: rpcFailureCode(balance.error)
         })
         return
       }

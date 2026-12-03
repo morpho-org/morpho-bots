@@ -1,13 +1,14 @@
 import type { Address, Client, Hex } from 'viem'
 
 import { tryCatch } from '@repo/utils'
-import { BaseError } from 'viem'
 import { call } from 'viem/actions'
+
+import { isCallRevert } from './revert.utils'
 
 export type SimulateResult = {
   /**
-   * `ok` — the call succeeds from this EOA, safe to broadcast. `revert` — do not send. Callers gate
-   * on `ok` only; the domain meaning of a revert belongs at the call site.
+   * `ok` — the call succeeds from this EOA, safe to broadcast. `revert` — the EVM reverted it, do not
+   * send. Callers gate on `ok` only; the domain meaning of a revert belongs at the call site.
    */
   status: 'ok' | 'revert'
   reason?: string
@@ -15,9 +16,10 @@ export type SimulateResult = {
 
 /**
  * Simulates one transaction as an `eth_call` from `eoa`, byte-for-byte what would be broadcast
- * (`value` included — defaulting to 0n keeps the sim and the send in lockstep). Any revert is
- * reported as `{ status: 'revert', reason }` rather than thrown; what a revert *means* is the
- * caller's domain knowledge. No signer; never sends.
+ * (`value` included — defaulting to 0n keeps the sim and the send in lockstep). An error
+ * {@link isCallRevert} reads as an execution revert is reported as `{ status: 'revert', reason }`;
+ * what a revert *means* is the caller's domain knowledge. Any other error, such as a transport
+ * timeout, is rethrown. No signer; never sends.
  */
 export const simulateCall = async (
   client: Client,
@@ -32,10 +34,8 @@ export const simulateCall = async (
     })
   )
   if (!error) return { status: 'ok' }
-  return {
-    status: 'revert',
-    reason: error instanceof BaseError ? error.shortMessage : error.message
-  }
+  if (!isCallRevert(error)) throw error
+  return { status: 'revert', reason: error.shortMessage }
 }
 
 /**

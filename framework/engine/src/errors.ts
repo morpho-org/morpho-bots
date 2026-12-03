@@ -14,6 +14,13 @@ export class GraphDefinitionError extends Error {
   }
 }
 
+export class FrameworkInvariantError extends Error {
+  constructor(field: string) {
+    super(`framework state is missing ${field}`)
+    this.name = new.target.name
+  }
+}
+
 /**
  * An operator or effect outside the graph's recovery failed at `origin`. The recovery part ran on
  * until it stopped the runner with `stop`, which is `undefined` when it had nothing to wind down.

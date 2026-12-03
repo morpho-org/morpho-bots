@@ -1,12 +1,20 @@
-import { parseEther } from 'viem'
+import { BaseError, HttpRequestError, parseEther, TimeoutError } from 'viem'
 import { base, mainnet } from 'viem/chains'
 import { describe, expect, it } from 'vitest'
 
 import type { Logger, LogLevel } from '../src/logger'
 
 import { createBalanceMonitor } from '../src/balance'
+import { LEAK_URL, poisoned, SECRET, wrapped } from '../src/testing'
 
 const ADDRESS = `0x${'ab'.repeat(20)}` as const
+
+const throwingCause = () =>
+  Object.defineProperty(poisoned(new BaseError(SECRET)), 'cause', {
+    get: () => {
+      throw new Error(SECRET)
+    }
+  })
 
 function captureLogger() {
   const events: { level: LogLevel; event: string; fields?: Record<string, unknown> }[] = []
@@ -61,23 +69,42 @@ describe('createBalanceMonitor', () => {
     expect(events.filter(e => e.event === 'signer.balance')).toHaveLength(2)
   })
 
-  it('logs signer.balance_failed at warn when the read throws, without crashing', async () => {
-    const { logger, events } = captureLogger()
-    const monitor = createBalanceMonitor({
-      address: ADDRESS,
-      read: async () => {
-        throw new Error('rpc unavailable')
-      },
-      logger,
-      chain: base,
-      everyBlocks: 10n
-    })
-    await monitor.maybeLog(100n)
-    expect(events.some(e => e.event === 'signer.balance')).toBe(false)
-    const failed = events.find(e => e.event === 'signer.balance_failed')
-    expect(failed?.level).toBe('warn')
-    expect(failed?.fields?.address).toBe(ADDRESS)
-  })
+  it.each([
+    ['times out', poisoned(new TimeoutError({ body: {}, url: LEAK_URL })), 'rpc_timeout'],
+    [
+      'fails at the RPC',
+      poisoned(new HttpRequestError({ url: LEAK_URL, body: {}, details: SECRET, status: 500 })),
+      'rpc_failed'
+    ],
+    [
+      'is throttled',
+      wrapped(new HttpRequestError({ url: LEAK_URL, body: {}, details: SECRET, status: 429 })),
+      'rpc_throttled'
+    ],
+    ['throws any other error', poisoned(new Error(SECRET)), 'unknown'],
+    ['throws a non-error', `${LEAK_URL} ${SECRET}`, 'unknown'],
+    ['throws an RPC error whose cause throws when read', throwingCause(), 'unknown']
+  ])(
+    'logs signer.balance_failed with a fixed code and no error text when the read %s',
+    async (_, thrown, code) => {
+      const { logger, events } = captureLogger()
+      const monitor = createBalanceMonitor({
+        address: ADDRESS,
+        read: async () => {
+          throw thrown
+        },
+        logger,
+        chain: base,
+        everyBlocks: 10n
+      })
+      await monitor.maybeLog(100n)
+      expect(events).toMatchObject([
+        { level: 'warn', event: 'signer.balance_failed', fields: { address: ADDRESS, code } }
+      ])
+      expect(JSON.stringify(events)).not.toContain(SECRET)
+      expect(JSON.stringify(events)).not.toContain('rpc.example')
+    }
+  )
 
   it("defaults to a minute of the chain's blocks", async () => {
     const logged = async (chain: typeof base | typeof mainnet, at: bigint[]) => {

@@ -4,8 +4,8 @@ import type {
   EffectRequest,
   GraphBuilder,
   Keyed,
+  KeyedMapParameters,
   KeyedWrite,
-  KeyRead,
   MapInputs,
   Samples,
   State,
@@ -35,11 +35,13 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Observed, Prepared } from './application/engine/decision'
 import type { LadderCrossings } from './application/engine/ladder-decision'
 import type { PrepareAnswer } from './application/engine/market-decision'
-import type { Workflow } from './application/engine/market-report'
+import type { ReportIdentity, Workflow } from './application/engine/market-report'
 import type { ReferenceReading, SetupReading } from './application/engine/readings'
+import type { SharedPrepareAnswer } from './application/engine/shared-ladder'
 import type { WorldAccounting, WorldOwnership, WorldValue } from './application/engine/world'
 import type { SetupCheckReport, SetupCheckService } from './application/setup/setup-check.service'
 import type { ValidLadderConfig } from './domain/ladder'
+import type { LadderDesk } from './domain/ladder-desk'
 import type { ValidBootstrapConfig } from './domain/position-bootstrap'
 import type { ActEvent, Decided } from './infrastructure/engine/quoter-acts'
 import type { QuoterSigning } from './infrastructure/engine/quoter-plans'
@@ -58,11 +60,23 @@ import {
   reachesInitialTarget
 } from './application/engine/cycles'
 import { advanceCrossings } from './application/engine/ladder-decision'
-import { decideMarket, marketReading, prepareRequest } from './application/engine/market-decision'
+import {
+  decideMarket,
+  marketReading,
+  prepareRequest,
+  withMaturity
+} from './application/engine/market-decision'
+import { marketIdentity } from './application/engine/market-report'
 import { marketKey } from './application/engine/readings'
 import { redemptionOf } from './application/engine/redemption'
+import {
+  decideSharedLadder,
+  sharedLadderReading,
+  sharedPrepareRequest
+} from './application/engine/shared-ladder'
 import { operatorErrorName } from './application/monitoring/operator-error-name.utils'
 import { readinessVerdict } from './application/setup/setup-check.utils'
+import { ladderDesks } from './domain/ladder-desk'
 import { declareActs } from './infrastructure/engine/quoter-acts'
 import { quoterMaterializer } from './infrastructure/engine/quoter-plans'
 import { createPolls, NO_POLLS } from './infrastructure/engine/quoter-polls'
@@ -166,8 +180,7 @@ const workflowOf = (key: string) => key.split(':') as [Workflow, Hex]
 const referenceOf = (
   references: Keyed<ReferenceReading> | undefined,
   key: string,
-  worldReadAt: number,
-  maxAgeMs: number
+  { worldReadAt, maxAgeMs }: { worldReadAt: number; maxAgeMs: number }
 ): Observed<ReferenceReading> => {
   const fact = references === undefined ? undefined : keyRecord(references, key)
   if (fact?.status === 'failed')
@@ -285,11 +298,29 @@ const declareReadiness = (
  */
 export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
   const { timing } = options
+  const desks = ladderDesks(options.ladder)
+  const ladderConfigs = new Map(options.ladder.map(config => [config.marketId, config]))
+  const shared = new Map(desks.filter(desk => desk.shared).map(desk => [desk.key, desk]))
   const configs = new Map<string, ValidLadderConfig | ValidBootstrapConfig>([
-    ...options.ladder.map(config => [marketKey('ladder', config.marketId), config] as const),
+    ...desks
+      .filter(desk => !desk.shared)
+      .map(desk => [desk.key, ladderConfigs.get(desk.marketIds[0]!)!] as const),
     ...options.bootstrap.map(config => [marketKey('bootstrap', config.marketId), config] as const)
   ])
-  const keys = [...configs.keys()]
+  const keys = [...desks.map(desk => desk.key), ...configs.keys()].filter(
+    (key, index, all) => all.indexOf(key) === index
+  )
+  const identityOf = (key: string): ReportIdentity => {
+    const desk = shared.get(key)
+    return desk
+      ? {
+          workflow: 'ladder',
+          marketId: desk.marketIds[0]!,
+          deskId: key,
+          marketIds: desk.marketIds
+        }
+      : marketIdentity(key)
+  }
   const maxReferenceAgeMs = REFERENCE_POLLS * Math.max(timing.everyMs, timing.bootstrapEveryMs)
 
   const gate = g.occurrences<true>('quoter.gate')
@@ -377,25 +408,79 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     completed: sample(completed),
     redemptionHolds: sample(redemptionHolds)
   }
-  const decide = (
+  /** A shared desk's decision: its members read at the world block, each with its own reference. */
+  const decideShared = (
+    desk: LadderDesk,
     value: WorldValue,
-    key: string,
-    inputs: MapInputs<typeof decisionInputs>,
-    { basis }: KeyRead<WorldReadBasis>
+    { inputs, basis }: { inputs: MapInputs<typeof decisionInputs>; basis: WorldReadBasis }
   ): Decided => {
+    const memberConfigs = Object.fromEntries(
+      desk.marketIds.map(marketId => [marketId, ladderConfigs.get(marketId)!])
+    )
+    const reading = sharedLadderReading(
+      { ...value, block: basis.block, timestamp: basis.timestamp },
+      desk,
+      { configs: memberConfigs, accounting: options.accounting }
+    )
+    const references = Object.fromEntries(
+      desk.marketIds.map(marketId => [
+        marketId,
+        withMaturity(
+          referenceOf(inputs.references, marketKey('ladder', marketId), {
+            worldReadAt: basis.readAt,
+            maxAgeMs: maxReferenceAgeMs
+          }),
+          reading.members[marketId]!,
+          memberConfigs[marketId]!
+        )
+      ])
+    )
+    const base = { desk, configs: memberConfigs, reading, references, view: value.view }
+    const params = sharedPrepareRequest(base)
+    const digest =
+      params === undefined ? undefined : digestOf({ params, generation: basis.generation })
+    const answer = inputs.prepared?.[desk.key]
+    const noNewerRead = basis.generation === inputs.requested
+    const prepare: Prepared<SharedPrepareAnswer> =
+      digest === undefined
+        ? { status: 'unrequested' }
+        : answer?.digest === digest && noNewerRead
+          ? { status: 'ready', value: answer.answer as SharedPrepareAnswer }
+          : { status: 'pending' }
+    return {
+      decision: decideSharedLadder({ ...base, prepare }),
+      ...(params !== undefined &&
+        noNewerRead && { request: { digest: digest!, params: params as unknown as Data } }),
+      completes: false
+    }
+  }
+
+  const decide: KeyedMapParameters<
+    WorldValue,
+    Decided,
+    typeof decisionInputs,
+    WorldReadBasis
+  >['project'] = ({ value, key, inputs, read: { basis } }) => {
+    const desk = shared.get(key)
+    if (desk) return decideShared(desk, value, { inputs, basis })
     const config = configs.get(key)!
     const reading = marketReading(
       { ...value, block: basis.block, timestamp: basis.timestamp },
       config,
-      options.accounting,
-      (inputs.completed ?? []).includes(config.marketId)
+      {
+        accounting: options.accounting,
+        completed: (inputs.completed ?? []).includes(config.marketId)
+      }
     )
     const redemption =
       options.redeemWithdrawable && redeemsNow(inputs.redemptionHolds, key)
         ? redemptionOf(value.positions[config.marketId])
         : undefined
     const context = {
-      reference: referenceOf(inputs.references, key, basis.readAt, maxReferenceAgeMs),
+      reference: referenceOf(inputs.references, key, {
+        worldReadAt: basis.readAt,
+        maxAgeMs: maxReferenceAgeMs
+      }),
       view: value.view,
       crossings: inputs.crossings?.[key] ?? {},
       completed: (inputs.completed ?? []).includes(config.marketId),
@@ -413,7 +498,7 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
           ? { status: 'ready', value: answer.answer }
           : { status: 'pending' }
     return {
-      decision: decideMarket(reading, config, context, prepare),
+      decision: decideMarket(reading, config, { context, prepare }),
       ...(params !== undefined &&
         noNewerRead && { request: { digest: digest!, params: params as Data } }),
       completes:
@@ -422,10 +507,18 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     }
   }
 
-  const decisions = keyedMap(g, 'markets.decision', world, decide, { with: decisionInputs })
+  const decisions = keyedMap(g, 'markets.decision', {
+    over: world,
+    project: decide,
+    options: { with: decisionInputs }
+  })
+
   const domain = kernelDomain('quoter')
   const desires = domain.fact(
-    keyedMap(g, 'markets.desire', decisions, decided => decided.decision.desire)
+    keyedMap(g, 'markets.desire', {
+      over: decisions,
+      project: ({ value }) => value.decision.desire
+    })
   )
 
   const { dry: dryWorld, ...hosting } = options.kernel
@@ -459,7 +552,9 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     requests: actRequests,
     events,
     receiptTimeoutMs: timing.receiptTimeoutMs,
-    readValidityMs: VALID_FOR_READS * timing.everyMs
+    readValidityMs: VALID_FOR_READS * timing.everyMs,
+    heldReportMs: timing.everyMs,
+    identityOf
   })
   const workflow = declareWorkflow(g, 'quoter.workflow', {
     domain,
@@ -491,7 +586,7 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     })
   })
 
-  const polls = createPolls(keys, options.dry)
+  const polls = createPolls(keys, options.dry, identityOf)
   const reported = ({ state, report }: { state: Polls; report?: QuoterReport }) => ({
     state,
     ...(report && { emit: [emitTo(reports, report)] })
@@ -551,7 +646,8 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
   const holdingsNow = (samples: Samples<typeof holdings>) =>
     holdingsOf(samples.state(), Object.values(samples.acts().publications), {
       v0GroupIds: options.accounting.v0OfferGroupIds,
-      cache: decoded
+      cache: decoded,
+      accepted: samples.acts().accepted
     })
 
   const setup = declareReadiness(g, {
@@ -591,6 +687,14 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
           views: Object.fromEntries(keys.map(key => [key, liveViewOf(state, key, decoded)])),
           reads: options.reads,
           markets: keys.map(key => {
+            const desk = shared.get(key)
+            if (desk)
+              return {
+                strategy: 'ladder' as const,
+                marketId: desk.marketIds[0]!,
+                key,
+                marketIds: desk.marketIds
+              }
             const [strategy, marketId] = workflowOf(key)
             return { strategy, marketId }
           }),
@@ -684,8 +788,11 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     }
   })
 
-  const health = declareHealth(g, 'kernel.health', kernel.nodes.state, {
-    chainId: hosting.config.chainId
+  const health = declareHealth(g, 'kernel.health', {
+    state: kernel.nodes.state,
+    chain: {
+      chainId: hosting.config.chainId
+    }
   })
   const live = declareLiveLog(g, {
     on: kernel.nodes.tick,

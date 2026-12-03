@@ -172,9 +172,11 @@ describe('an untrusted plan cannot hide or understate a commitment', () => {
           {
             kind: 'tx',
             payload: encodeCall(W.midnight, 'setConsumed', {
-              group: 'g7',
-              amount: (1n << 128n) - 1n,
-              onBehalf: W.account
+              args: {
+                group: 'g7',
+                amount: (1n << 128n) - 1n,
+                onBehalf: W.account
+              }
             })
           }
         ],
@@ -487,6 +489,63 @@ describe('checks before every irreversible act', () => {
     expect(h.notices('liq')).toEqual(['admitted'])
   })
 
+  it.each(['hash', 'raw', 'bid', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas'] as const)(
+    'refuses a signer completion missing %s before recording a nonce or dispatching bytes',
+    field => {
+      const h = new Harness().start()
+      h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+      h.simulate()
+      const [sign] = h.pending('sign')
+      if (!sign || !('nonce' in sign)) throw new TypeError('expected a transaction to sign')
+      const result = { hash: '0xexec', raw: 'raw(0xexec)', bid: bidOf(sign) }
+      Reflect.deleteProperty(field in result ? result : result.bid, field)
+      h.send({ type: 'Signed', request: sign.request, ...result })
+      h.flush()
+      expect(h.lastReason('liq')).toBe('malformed signed transaction')
+      expect(h.state.nextNonce).toBe(0)
+      expect(h.state.nonces).toEqual({})
+      expect(h.commands('broadcast')).toHaveLength(0)
+    }
+  )
+
+  it('refuses a typed signer completion with no signature and never materializes its dependent step', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: ecrecoverPlan('q', T) })
+    const [sign] = h.pending('sign')
+    if (!sign) throw new TypeError('expected typed data to sign')
+    h.send({ type: 'Signed', request: sign.request })
+    expect(h.lastReason('q')).toBe('malformed typed signature')
+    expect(h.state.entries).toEqual({})
+    expect(h.commands('materialize')).toHaveLength(0)
+    expect(h.commands('release')).toHaveLength(0)
+  })
+
+  it('refuses a signer completion when its step lacks a validator reading', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    const step = h.state.plans.liq?.steps[0]
+    if (!step) throw new TypeError('expected a transaction step')
+    delete step.reading
+    h.sign()
+    expect(h.lastReason('liq')).toBe('no validated step for the signature')
+    expect(h.state.nonces).toEqual({})
+    expect(h.commands('broadcast')).toHaveLength(0)
+  })
+
+  it('withholds dispatch when a committed step lacks its materialized payload', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    h.sign()
+    const step = h.state.plans.liq?.steps[0]
+    if (!step) throw new TypeError('expected a committed step')
+    delete step.payload
+    h.flush()
+    expect(h.lastReason('liq')).toBe('withheld: no materialized action to authorize')
+    expect(h.commands('broadcast')).toHaveLength(0)
+  })
+
   it('the acknowledgement of an earlier flush does not release a later exposure', () => {
     const h = new Harness().start()
     h.send({ type: 'Submit', plan: liquidationPlan('liq') })
@@ -656,7 +715,7 @@ describe('checks before every irreversible act', () => {
           { kind: 'tx', payload: cancel() },
           {
             kind: 'tx',
-            payload: encodeCall(W.executor, 'exec', { tag: 'x' })
+            payload: encodeCall(W.executor, 'exec', { args: { tag: 'x' } })
           }
         ],
         notAfter: 1_000_000,
@@ -676,7 +735,7 @@ describe('checks before every irreversible act', () => {
 
   it('a halt that lands while a later step is being signed stops it at the final check', () => {
     const h = withLiveOffer()
-    const exec: TxPayload = encodeCall(W.executor, 'exec', { tag: 'x' })
+    const exec: TxPayload = encodeCall(W.executor, 'exec', { args: { tag: 'x' } })
     h.send({
       type: 'Submit',
       plan: {
@@ -732,9 +791,11 @@ describe('what a plan read and what its own effect changed', () => {
   const resting = (
     h: Harness,
     intentId: string,
-    position: string,
-    block: number,
-    conflicts: PlanInput['conflicts']
+    {
+      position,
+      block,
+      conflicts
+    }: { position: string; block: number; conflicts: PlanInput['conflicts'] }
   ) => {
     const fact = {
       id: `liquidatable/${position}`,
@@ -750,26 +811,34 @@ describe('what a plan read and what its own effect changed', () => {
 
   it('an inclusion raises the ids its plan writes, so a fact read before it is refused', () => {
     const h = new Harness().start()
-    resting(h, 'a', 'x', h.block, { writes: ['position:x'] })
+    resting(h, 'a', { position: 'x', block: h.block, conflicts: { writes: ['position:x'] } })
     h.drive()
     h.head()
     h.head()
     h.mine(h.candidate('0xexec').hash)
     const included = h.block
-    resting(h, 'stale', 'x', included - 1, { reads: ['position:x'] })
+    resting(h, 'stale', {
+      position: 'x',
+      block: included - 1,
+      conflicts: { reads: ['position:x'] }
+    })
     expect(h.lastReason('stale')).toBe(
       'evidence liquidatable/x predates our own effect on position:x'
     )
-    resting(h, 'other', 'y', included - 1, { reads: ['position:y'] })
+    resting(h, 'other', {
+      position: 'y',
+      block: included - 1,
+      conflicts: { reads: ['position:y'] }
+    })
     expect(h.notices('other')).toEqual(['admitted'])
-    resting(h, 'fresh', 'x', included, { reads: ['position:x'] })
+    resting(h, 'fresh', { position: 'x', block: included, conflicts: { reads: ['position:x'] } })
     expect(h.notices('fresh')).toEqual(['admitted'])
   })
 
   /** An inclusion on `position:x` at the returned block, flushed, then a restart. */
   const includedThenRestarted = (final: boolean, writes = ['position:x']) => {
     const h = new Harness().start()
-    resting(h, 'a', 'x', h.block, { writes })
+    resting(h, 'a', { position: 'x', block: h.block, conflicts: { writes } })
     h.drive()
     h.head()
     h.head()
@@ -792,18 +861,22 @@ describe('what a plan read and what its own effect changed', () => {
   it('a restart keeps the ids an inclusion marked, so a fact read before it is still refused', () => {
     const { h, included } = includedThenRestarted(false)
     expect(h.state.conflictMarks['position:x']).toBe(included)
-    resting(h, 'stale', 'x', included - 1, { reads: ['position:x'] })
+    resting(h, 'stale', {
+      position: 'x',
+      block: included - 1,
+      conflicts: { reads: ['position:x'] }
+    })
     expect(h.lastReason('stale')).toBe(
       'evidence liquidatable/x predates our own effect on position:x'
     )
-    resting(h, 'fresh', 'x', included, { reads: ['position:x'] })
+    resting(h, 'fresh', { position: 'x', block: included, conflicts: { reads: ['position:x'] } })
     expect(h.notices('fresh')).toEqual(['admitted'])
   })
 
   it('carries any admitted conflict id through the ledger, a codec tag included', () => {
     const { h, included } = includedThenRestarted(false, ['$bigint', 'toString()'])
     expect(h.state.conflictMarks).toEqual({ $bigint: included, 'toString()': included })
-    resting(h, 'stale', 'x', included - 1, { reads: ['$bigint'] })
+    resting(h, 'stale', { position: 'x', block: included - 1, conflicts: { reads: ['$bigint'] } })
     expect(h.lastReason('stale')).toBe('evidence liquidatable/x predates our own effect on $bigint')
   })
 
@@ -819,7 +892,7 @@ describe('what a plan read and what its own effect changed', () => {
     ['reads that are not a list', { reads: 'position:x' }, 'conflicts are not reads and writes']
   ])('refuses at admission a conflict id that is %s', (_, conflicts, reason) => {
     const h = new Harness().start()
-    resting(h, 'odd', 'x', h.block, conflicts as never)
+    resting(h, 'odd', { position: 'x', block: h.block, conflicts: conflicts as never })
     expect(h.notices('odd')).toEqual(['refused'])
     expect(h.lastReason('odd')).toContain(reason)
     h.flush()
@@ -893,11 +966,19 @@ describe('what a plan read and what its own effect changed', () => {
   it('a mark outlives finality and a restart, and binds only the id it marks', () => {
     const { h, included } = includedThenRestarted(true)
     expect(h.state.conflictMarks['position:x']).toBe(included)
-    resting(h, 'stale', 'x', included - 1, { reads: ['position:x'] })
+    resting(h, 'stale', {
+      position: 'x',
+      block: included - 1,
+      conflicts: { reads: ['position:x'] }
+    })
     expect(h.lastReason('stale')).toBe(
       'evidence liquidatable/x predates our own effect on position:x'
     )
-    resting(h, 'other', 'y', included - 1, { reads: ['position:y'] })
+    resting(h, 'other', {
+      position: 'y',
+      block: included - 1,
+      conflicts: { reads: ['position:y'] }
+    })
     expect(h.notices('other')).toEqual(['admitted'])
   })
 
@@ -939,9 +1020,9 @@ describe('what a plan read and what its own effect changed', () => {
     expect(h.notices('quote')).toEqual(['admitted', 'settled'])
     const releasedAt = h.block
     h.head()
-    resting(h, 'stale', 'x', releasedAt, { reads: ['book'] })
+    resting(h, 'stale', { position: 'x', block: releasedAt, conflicts: { reads: ['book'] } })
     expect(h.lastReason('stale')).toBe('evidence liquidatable/x predates our own effect on book')
-    resting(h, 'fresh', 'x', releasedAt + 1, { reads: ['book'] })
+    resting(h, 'fresh', { position: 'x', block: releasedAt + 1, conflicts: { reads: ['book'] } })
     expect(h.notices('fresh')).toEqual(['admitted'])
   })
 
@@ -1022,7 +1103,7 @@ describe('what a plan read and what its own effect changed', () => {
 
   it('a step that lands again after a shallow reorg raises its mark to the block it lands in', () => {
     const h = new Harness().start()
-    resting(h, 'a', 'x', h.block, { writes: ['position:x'] })
+    resting(h, 'a', { position: 'x', block: h.block, conflicts: { writes: ['position:x'] } })
     h.drive()
     h.head()
     h.head()
@@ -1034,7 +1115,7 @@ describe('what a plan read and what its own effect changed', () => {
     h.head()
     h.mine(sent)
     expect(h.state.conflictMarks['position:x']).toBe(first + 1)
-    resting(h, 'stale', 'x', first, { reads: ['position:x'] })
+    resting(h, 'stale', { position: 'x', block: first, conflicts: { reads: ['position:x'] } })
     expect(h.lastReason('stale')).toBe(
       'evidence liquidatable/x predates our own effect on position:x'
     )
@@ -1042,7 +1123,7 @@ describe('what a plan read and what its own effect changed', () => {
 
   it('a step that lands after a restart raises the marks of the plan that issued it', () => {
     const h = new Harness().start()
-    resting(h, 'a', 'x', h.block, { writes: ['position:x'] })
+    resting(h, 'a', { position: 'x', block: h.block, conflicts: { writes: ['position:x'] } })
     h.drive()
     const sent = h.candidate('0xexec').hash
     h.crash()

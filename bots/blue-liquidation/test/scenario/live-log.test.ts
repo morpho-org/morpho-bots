@@ -4,13 +4,14 @@ import type { Hex } from 'viem'
 
 import { describeGraph } from '@repo/engine'
 import { replay } from '@repo/engine/replay'
+import { until } from '@repo/engine/testing'
 import { FakeChain } from '@repo/kernel/testing'
 import { LIVE_PART_BYTES } from '@repo/kit'
 import { journaledSteps, liveGraph, liveSteps } from '@repo/kit/testing'
 import { privateKeyToAccount } from 'viem/accounts'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { borrowerAt, startBot, until } from './bot'
+import { borrowerAt, startBot } from './bot'
 
 type Bot = Awaited<ReturnType<typeof startBot>>
 

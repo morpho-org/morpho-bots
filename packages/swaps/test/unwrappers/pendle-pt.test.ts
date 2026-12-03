@@ -6,6 +6,7 @@ import type { QuoteLogger } from '../../src/quoting'
 
 import { QuoteError } from '../../src/errors'
 import { createPendlePtUnwrapper } from '../../src/unwrappers/pendle-pt'
+import { carriesPoison, logText, poisoned } from '../poisoned'
 
 const NOOP_LOGGER: QuoteLogger = { info: () => {}, warn: () => {} }
 
@@ -237,5 +238,34 @@ describe('createPendlePtUnwrapper', () => {
     await expect(
       badAmount.unwrapper.resolve({ token: PT, amountIn: 1n, executor: EXECUTOR })
     ).rejects.toThrow(/malformed amountOut/)
+  })
+})
+
+describe('pendle failure logs', () => {
+  it('logs pendle.markets_stale with a fixed code and no error text', async () => {
+    let clock = T0
+    let marketsCalls = 0
+    const client: RateLimitedClient = {
+      async getJson<T>(args: Call) {
+        if (!args.url.includes('/v1/markets/all')) return convertBody as T
+        marketsCalls += 1
+        if (marketsCalls === 1) return marketsBody(FUTURE) as T
+        throw poisoned()
+      }
+    }
+    const { logger, events } = spyLogger()
+    const unwrapper = createPendlePtUnwrapper({
+      client,
+      chainId: CHAIN_ID,
+      slippageBps: 50,
+      baseUrl: 'https://pendle.test/core',
+      logger,
+      now: () => clock
+    })
+    await unwrapper.resolve({ token: PT, amountIn: 5000n, executor: EXECUTOR })
+    clock = T0 + 7 * 60 * 60 * 1000
+    await unwrapper.resolve({ token: PT, amountIn: 5000n, executor: EXECUTOR })
+    expect(logText(events)).toContain('"api_error"')
+    expect(carriesPoison(events)).toBe(false)
   })
 })

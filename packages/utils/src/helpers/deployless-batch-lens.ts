@@ -1,11 +1,5 @@
-// Runs a per-item deployless "lens" contract through viem-dlc's paginated envelope and collects the
-// results into a Map keyed by a caller-supplied key. Both liquidation bots' `state/lens.sol.ts`
-// fetchers and both vault bots' delegate here.
-//
-// PORTED from prime-monorepo (packages/resolvers/src/rpc/read-deployless-batch-lens.ts), which is
-// the same helper and was migrated to the 0.0.17+ envelope first. Keep the two in step rather than
-// diverging: the dense-result realignment and the `declined` contract below are subtle, and prime
-// carries the spec that pins them.
+// Match the upstream deployless-batch reader in prime-monorepo: dense result realignment
+// and the `declined` contract are pinned there.
 
 import { arrayifiedAbi, omit, policy } from '@morpho-org/viem-dlc'
 import {
@@ -227,10 +221,8 @@ export async function readDeploylessBatchLens<
   const wireAbiItem = arrayifiedAbi(abiItem)
 
   const gas = resolveBatchGas(batch?.gas, client.chain?.id)
-  // Chunks ride in the `eth_call` state override rather than the envelope's initcode, so a chunk is
-  // bounded by the provider's request size and the frame's gas — never by EIP-3860. A provider that
-  // ignores overrides is detected on the opening wave and its range re-fetched as initcode, which
-  // the chain's own initcode limit bounds.
+  // State overrides carry the chunk outside initcode, so request size and gas bound it.
+  // If the provider ignores overrides, refetch that range under the chain's initcode limit.
   const lensBatch = {
     compress: false as const,
     envelope: 'override' as const,

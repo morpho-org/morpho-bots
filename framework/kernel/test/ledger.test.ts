@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { DurableLedger, Validator } from '../src'
 
-import { decodeLedger, LEDGER_FORMAT } from '../src'
+import { createKernel, decodeLedger, LEDGER_FORMAT } from '../src'
 import { encodeLedger } from '../src/testing'
 import { encodeCall } from './codec'
 import { ecrecoverPlan, liquidationPlan, makeConfig, offer, publish, T, tree, W } from './fixtures'
@@ -25,6 +25,79 @@ describe('the durable ledger', () => {
     h.boot('enrolled', null)
     expect(h.state.lifecycle).toMatchObject({ kind: 'stopped', outcome: 'refused' })
     expect(refusal(h)?.reason).toMatch(/ledger missing/)
+  })
+
+  it('stops unsafe without committing or broadcasting when a held entry loses its origin', () => {
+    const h = withLiveOffer()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    const nextNonce = h.state.nextNonce
+    const broadcastCount = h.commands('broadcast').length
+    const entry = h.state.entries[G1]
+    if (!entry) throw new TypeError('expected a held entry')
+    delete entry.origin
+    h.sign()
+    h.flush()
+    expect(h.reports().at(-1)).toMatchObject({
+      outcome: 'unsafe',
+      reason: expect.stringContaining('origin')
+    })
+    expect(h.state.nextNonce).toBe(nextNonce)
+    expect(h.commands('broadcast')).toHaveLength(broadcastCount)
+  })
+
+  it('stops unsafe before dispatch when a committed plan lacks pending bytes', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    h.sign()
+    const plan = h.state.plans.liq
+    if (!plan?.pending) throw new TypeError('expected pending bytes')
+    delete plan.pending
+    h.flush()
+    expect(refusal(h)).toMatchObject({
+      outcome: 'unsafe',
+      reason: expect.stringContaining('pending transaction bytes')
+    })
+    expect(h.commands('broadcast')).toHaveLength(0)
+  })
+
+  it('discards a queued broadcast when a flush acknowledgement stops unsafe', () => {
+    const h = withLiveOffer()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    h.sign()
+    const plan = h.state.plans.liq
+    const entry = h.state.entries[G1]
+    if (plan?.phase !== 'commit' || !plan.flushSeq || !entry)
+      throw new TypeError('expected a committed plan and held entry')
+    const nonces = structuredClone(h.state.nonces)
+    const committed = structuredClone(plan)
+    delete entry.origin
+
+    const commands = h.send({ type: 'Flushed', seq: plan.flushSeq })
+    expect(commands).toMatchObject([
+      { type: 'report', outcome: 'unsafe', reason: expect.stringContaining('origin') }
+    ])
+    expect(h.state.plans.liq).toEqual(committed)
+    expect(h.state.nonces).toEqual(nonces)
+  })
+
+  it('denies a previously authorized recovery signature once the kernel stops', () => {
+    const h = withLiveOffer()
+    h.send({ type: 'Stop' })
+    h.simulate()
+    const sign = h
+      .pending('sign')
+      .find(command => 'nonce' in command && command.kind === 'neutralizer')
+    const entry = h.state.entries[G1]
+    if (!sign || !entry) throw new TypeError('expected a recovery signature and held entry')
+    const kernel = createKernel(h.config)
+    expect(kernel.signRefusal(h.state, sign.request, h.now)).toBeUndefined()
+    delete entry.origin
+    h.send({ type: 'Tick', now: h.now })
+    expect(refusal(h)?.outcome).toBe('unsafe')
+    expect(kernel.signRefusal(h.state, sign.request, h.now)).toBe('kernel stopped')
   })
 
   it.each([

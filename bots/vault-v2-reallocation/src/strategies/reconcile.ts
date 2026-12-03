@@ -99,11 +99,8 @@ export const createReconciler = (options: ReconcilerOptions): Strategy => {
       const targetUtilization = min(verdict.targetUtilization, MAX_TARGET_UTILIZATION)
       const utilization = getUtilization(marketData.state)
       const side = verdict.intent
-      // An empty-or-backwards move is no move. The clamp can pull the target to the near side of
-      // current utilization, and sizing the opposite leg would invert what the classifier asked
-      // for; this generalizes the at-target skip to the whole wrong-side span. Deliberately NOT a
-      // market-level policy skip — a dead cold market is still exited whenever it sits below the
-      // clamped target.
+      // Clamping can move the target across current utilization. Skip an empty or reversed leg.
+      // This doesn't veto a cold market exit when utilization is below the clamped target.
       if (
         side === 'deallocate' ? utilization >= targetUtilization : utilization <= targetUtilization
       ) {
@@ -134,12 +131,10 @@ export const createReconciler = (options: ReconcilerOptions): Strategy => {
       const amount = takeFromPools(
         sizingPools,
         marketData.params.collateralToken,
-        getDepositableAmount(
-          marketData,
-          vaultData.totalAssets,
-          target.targetUtilization,
-          options.capBufferWad
-        )
+        getDepositableAmount(marketData, vaultData.totalAssets, {
+          targetUtilization: target.targetUtilization,
+          capBufferWad: options.capBufferWad
+        })
       )
       totalAmountToAllocate += amount
       if (amount > 0n) {
@@ -187,11 +182,9 @@ export const createReconciler = (options: ReconcilerOptions): Strategy => {
     }
 
     if (!options.allowIdleParking) {
-      // The deallocation budget trim can keep a leg whose planned counterpart allocation was then
-      // clamped away by the cap pools — the sides no longer match, and the mismatch would park in
-      // idle against the operator's setting. Shrink deallocations in reverse by credits no
-      // allocation consumed: each reduction is bounded by the leg's own collateral leftover and
-      // the shared adapter leftover, so every emitted allocation keeps its onchain funding.
+      // Cap trimming can strand idle assets by removing the matching allocation. Reclaim only
+      // unspent credits within both the leg's collateral pool and the shared adapter pool,
+      // preserving funding for every surviving allocation.
       const allocated = emittedAllocations.reduce((acc, leg) => acc + leg.assets, 0n)
       let surplus = emittedDeallocations.reduce((acc, leg) => acc + leg.assets, 0n) - allocated
       for (let i = emittedDeallocations.length - 1; i >= 0 && surplus > 0n; i--) {

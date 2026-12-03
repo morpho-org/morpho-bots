@@ -195,9 +195,7 @@ const errorCode = (error: unknown) =>
 const pruneOldRuns = async (
   directory: string,
   runCapBytes: number,
-  fs: JournalFileSystem,
-  files: CreationFiles,
-  signal: AbortSignal
+  { fs, files, signal }: { fs: JournalFileSystem; files: CreationFiles; signal: AbortSignal }
 ): Promise<JournalPruned> => {
   let names: string[]
   try {
@@ -301,7 +299,11 @@ export const createJournalFileSink = async (
   const creating = (async () => {
     let pruned: JournalPruned
     try {
-      pruned = await pruneOldRuns(options.directory, runCapBytes, fs, files, controller.signal)
+      pruned = await pruneOldRuns(options.directory, runCapBytes, {
+        fs,
+        files,
+        signal: controller.signal
+      })
     } catch (error) {
       throw new JournalFileError('prune old runs', error)
     }

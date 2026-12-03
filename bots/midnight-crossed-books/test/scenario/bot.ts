@@ -1,16 +1,19 @@
 import type { BackoffPolicy } from '@repo/controller'
-import type { KernelConfig, KernelEffects, TxPayload } from '@repo/kernel'
-import type { Logger } from '@repo/kit'
+import type { KernelEffects, TxPayload } from '@repo/kernel'
 import type { Hex } from 'viem'
 
+import { discardingJournal } from '@repo/engine/testing'
 import { FakeChain, MemoryStore } from '@repo/kernel/testing'
-import { transactionKernelConfig } from '@repo/kit'
+import { poisoned, recordLogs, scenarioHosting, SECRET } from '@repo/kit/testing'
 import { crossedBooksValidator } from '@repo/validators'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { BaseError, encodeAbiParameters, getAddress, pad } from 'viem'
-import { base } from 'viem/chains'
 
-import type { MarketId, TakeableBook, TakeableOffer } from '../../src/domain/order-book'
+import type {
+  ListedMarket,
+  MarketId,
+  TakeableBook,
+  TakeableOffer
+} from '../../src/domain/order-book'
 
 import { MatchingService } from '../../src/domain/matching.service'
 import { ViemResolverEncoder } from '../../src/infrastructure/resolver/resolver.encoder'
@@ -21,8 +24,6 @@ export const RESOLVER = getAddress('0x1111111111111111111111111111111111111111')
 /** The Midnight the offer fixtures name. */
 const MIDNIGHT = getAddress('0x3333333333333333333333333333333333333333')
 const ACCOUNT = getAddress('0x9999999999999999999999999999999999999999')
-const BLOCK_MS = 40
-const MAX_SPEND_WEI = 10n ** 16n
 const MINIMUM_PROFIT = 1n
 
 export const marketAt = (index: number): MarketId => pad(`0x${(index + 0x100).toString(16)}`)
@@ -38,8 +39,8 @@ const offerIn = (marketId: MarketId, offer: TakeableOffer, midnight: Hex): Takea
 
 /** Books that cross by two ticks, on this bot's Midnight unless `midnight` says otherwise. */
 export const crossedBook = (marketId: MarketId, midnight: Hex = MIDNIGHT): TakeableBook => ({
-  asks: [offerIn(marketId, makeOffer('ask', 10n, 3n), midnight)],
-  bids: [offerIn(marketId, makeOffer('bid', 12n, 3n), midnight)]
+  asks: [offerIn(marketId, makeOffer('ask', 10n, { units: 3n }), midnight)],
+  bids: [offerIn(marketId, makeOffer('bid', 12n, { units: 3n }), midnight)]
 })
 
 const matching = new MatchingService()
@@ -48,44 +49,6 @@ const encoder = new ViemResolverEncoder()
 /** The calldata the bot computes for `book`. */
 export const resolutionOf = (book: TakeableBook) =>
   encoder.encode(matching.match({ ...book, maxMatches: 10 }), MINIMUM_PROFIT)
-
-type Line = Readonly<{ event: string; fields: Record<string, unknown> }>
-
-const recordingLogger = (lines: Line[]): Logger => {
-  const log = (event: string, fields: Record<string, unknown> = {}) => {
-    lines.push({ event, fields })
-  }
-  return { debug: log, info: log, warn: log, error: log }
-}
-
-const kernelConfig = (): KernelConfig => ({
-  ...transactionKernelConfig(
-    {
-      chainId: 8453,
-      targets: [RESOLVER],
-      maxSpendWei: MAX_SPEND_WEI,
-      stuckMs: 10_000,
-      maxEvidenceAgeBlocks: 64
-    },
-    base,
-    ACCOUNT,
-    crossedBooksValidator({ resolver: RESOLVER, midnight: MIDNIGHT })
-  ),
-  caps: { native: 4n * MAX_SPEND_WEI }
-})
-
-export const until = async (done: () => boolean, what: string, ms = 20_000) => {
-  const deadline = Date.now() + ms
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(5)
-  }
-}
-
-const discardingJournal = {
-  sink: { append: async () => {}, finalize: async () => {} },
-  capacityBytes: 1_000_000
-}
 
 /**
  * The resolver against a fake chain and fake APIs: `books` are the listed markets and their takeable
@@ -106,8 +69,8 @@ export const startBot = async (
   const books = new Map<MarketId, TakeableBook>()
   const reverts = new Set<MarketId>()
   const mined: TxPayload[] = []
-  const lines: Line[] = []
-  const world = { listFails: false }
+  const { lines, logger } = recordLogs()
+  const world = { listFails: false, listEscapes: false }
   const marketOf = (data: Hex) =>
     [...books].find(([, book]) => resolutionOf(book) === data.toLowerCase())?.[0]
   chain.onMined = payload => {
@@ -120,19 +83,24 @@ export const startBot = async (
   const bot = await startResolver({
     journal: parameters.journal ?? discardingJournal,
     kernel: {
-      config: kernelConfig(),
-      store,
-      chain,
-      effects: parameters.effects?.(chain) ?? chain.effects,
-      enrollment: 'enrolling',
-      pollMs: 5,
-      effectTimeoutMs: 1_000,
-      reorgDepth: 16,
-      onError: () => {}
+      ...scenarioHosting({
+        chain,
+        store,
+        account: ACCOUNT,
+        targets: [RESOLVER],
+        validator: crossedBooksValidator({ resolver: RESOLVER, midnight: MIDNIGHT })
+      }),
+      ...(parameters.effects && { effects: parameters.effects(chain) })
     },
     scan: {
       listMarkets: async () => {
         if (world.listFails) throw new Error('the markets API is down')
+        if (world.listEscapes)
+          return {
+            [Symbol.iterator]: () => {
+              throw poisoned(new Error(`refused ${SECRET}`))
+            }
+          } as unknown as readonly ListedMarket[]
         return [...books.keys()].map(marketId => ({ marketId }))
       },
       getBook: async marketId => books.get(marketId) ?? { asks: [], bids: [] },
@@ -152,14 +120,9 @@ export const startBot = async (
     backoff: parameters.backoff ?? { baseBlocks: 1, maxBlocks: 4 },
     runId: 'run',
     maxReservations: parameters.reservations ?? 1,
-    logger: recordingLogger(lines)
+    logger
   })
   const state = () => bot.runner.read(bot.nodes.kernel.nodes.state)!
-  let miner: ReturnType<typeof setInterval> | undefined
-  const mining = (on: boolean, include = true) => {
-    clearInterval(miner)
-    miner = on ? setInterval(() => chain.mine(include), BLOCK_MS) : undefined
-  }
   return {
     ...bot,
     chain,
@@ -169,10 +132,10 @@ export const startBot = async (
     world,
     lines,
     state,
-    mining,
+    mining: (on: boolean, include = true) => chain.mining(on, { include }),
     events: (event: string) => lines.filter(line => line.event === event),
     shutdown: async () => {
-      mining(false)
+      chain.mining(false)
       await bot.runner.abandon()
     }
   }

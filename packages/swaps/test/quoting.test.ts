@@ -10,13 +10,14 @@ import type { Unwrapper } from '../src/unwrappers/resolve'
 
 import { ONEINCH_ROUTER, ZEROX_ALLOWANCE_HOLDER } from '../src/constants'
 import { routeCostBps } from '../src/cost-bps.utils'
-import { QuoteError } from '../src/errors'
+import { InvalidProbeLadderError, QuoteError } from '../src/errors'
 import {
   clearsFloor,
   composeMultiVenueQuoting,
   passesRouteQuality,
   priceByVenue
 } from '../src/quoting'
+import { carriesPoison, logText, poisoned } from './poisoned'
 
 const ROUTER = getAddress('0x5555555555555555555555555555555555555555')
 const LOAN = getAddress('0x6666666666666666666666666666666666666666')
@@ -175,15 +176,20 @@ function multiHttp(bodies: Partial<Record<HttpVenue, unknown>>): RateLimitedClie
 function composeMulti(
   venues: Venue[],
   order: { venue: Venue; expectedOut: bigint }[],
-  httpClient: RateLimitedClient,
-  options: {
-    unwrappers?: readonly Unwrapper[]
-    clamped?: boolean
-    ageMs?: number
-    swapFreeWithoutVenues?: boolean
-    /** Runs after the pair is recorded, so a suite can hang, reject, or throw the sweep itself. */
-    refresh?: (pair: { collateral: Address; loan: Address }) => Promise<void>
-  } = {}
+  {
+    httpClient,
+    options = {}
+  }: {
+    httpClient: RateLimitedClient
+    options?: {
+      unwrappers?: readonly Unwrapper[]
+      clamped?: boolean
+      ageMs?: number
+      swapFreeWithoutVenues?: boolean
+      /** Runs after the pair is recorded, so a suite can hang, reject, or throw the sweep itself. */
+      refresh?: (pair: { collateral: Address; loan: Address }) => Promise<void>
+    }
+  }
 ) {
   const refreshed: { collateral: Address; loan: Address }[] = []
   const selected: {
@@ -232,7 +238,7 @@ function composeMulti(
 
 describe('composeMultiVenueQuoting', () => {
   it('returns no_config (no API call) when no venues are enabled', async () => {
-    const { quoteFor } = composeMulti([], [], multiHttp({}))
+    const { quoteFor } = composeMulti([], [], { httpClient: multiHttp({}) })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'no_config', firmCalls: 0 })
   })
 
@@ -243,7 +249,7 @@ describe('composeMultiVenueQuoting', () => {
         { venue: '0x', expectedOut: 1000n },
         { venue: '1inch', expectedOut: 980n }
       ],
-      multiHttp({ '0x': zeroxBody('1000'), '1inch': oneInchBody('980') })
+      { httpClient: multiHttp({ '0x': zeroxBody('1000'), '1inch': oneInchBody('980') }) }
     )
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
@@ -261,9 +267,11 @@ describe('composeMultiVenueQuoting', () => {
       // 0x quotes 900 (< floor 950) → fall through; lifi quotes 990 (≥ 950) → win. The runner-up is
       // lifi rather than 1inch because 1inch only RECONSTRUCTS its min-out, so it can never satisfy an
       // enforced economic floor (see Swap.minOutSource).
-      multiHttp({ '0x': zeroxBody('900'), lifi: lifiBody('990') }),
-      // Clamped, so the ranking is untrustworthy and the walk keeps its full fall-through.
-      { clamped: true }
+      {
+        httpClient: multiHttp({ '0x': zeroxBody('900'), lifi: lifiBody('990') }),
+        // Clamped, so the ranking is untrustworthy and the walk keeps its full fall-through.
+        options: { clamped: true }
+      }
     )
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
@@ -271,7 +279,9 @@ describe('composeMultiVenueQuoting', () => {
   })
 
   it('uses the deterministic enabled-venue order when the pair is not yet probed (cold cache)', async () => {
-    const { quoteFor } = composeMulti(['0x', '1inch'], [], multiHttp({ '0x': zeroxBody('1000') }))
+    const { quoteFor } = composeMulti(['0x', '1inch'], [], {
+      httpClient: multiHttp({ '0x': zeroxBody('1000') })
+    })
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
     expect(finalSpender(outcome)).toBe(ZEROX_ALLOWANCE_HOLDER)
@@ -281,18 +291,18 @@ describe('composeMultiVenueQuoting', () => {
     // 0x is enabled but absent from the ranking (its probe transiently failed); the ranked venue
     // (1inch) firm-quotes below the floor → the fall-through must reach 0x anyway, not stop at the
     // ranking's edge for a full staleMs window.
-    const { quoteFor } = composeMulti(
-      ['0x', '1inch'],
-      [{ venue: '1inch', expectedOut: 990n }],
-      multiHttp({ '1inch': oneInchBody('900'), '0x': zeroxBody('1000') })
-    )
+    const { quoteFor } = composeMulti(['0x', '1inch'], [{ venue: '1inch', expectedOut: 990n }], {
+      httpClient: multiHttp({ '1inch': oneInchBody('900'), '0x': zeroxBody('1000') })
+    })
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
     expect(finalSpender(outcome)).toBe(ZEROX_ALLOWANCE_HOLDER)
   })
 
   it('maps an adapter QuoteError to a failed outcome with its reason', async () => {
-    const { quoteFor } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], throwingHttp)
+    const { quoteFor } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], {
+      httpClient: throwingHttp
+    })
     expect(await quoteFor(REQUEST)).toEqual({
       kind: 'failed',
       reason: 'rate_limited',
@@ -307,14 +317,20 @@ describe('composeMultiVenueQuoting', () => {
         throw new QuoteError('api_error', 'probe exploded')
       }
     }
-    const { quoteFor } = composeMulti(['0x'], [], multiHttp({}), { unwrappers: [broken] })
+    const { quoteFor } = composeMulti(['0x'], [], {
+      httpClient: multiHttp({}),
+      options: { unwrappers: [broken] }
+    })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'failed', reason: 'api_error', firmCalls: 0 })
   })
 
   it('route-quality-checks an unwrap-only plan (chain ends in the loan token)', async () => {
     // Output 900 < floor 950 → the oracle check applies to unwrap-only plans too.
     const bad = fakeUnwrapper({ from: COLLATERAL, to: LOAN, out: 900n })
-    const { quoteFor } = composeMulti(['0x'], [], multiHttp({}), { unwrappers: [bad] })
+    const { quoteFor } = composeMulti(['0x'], [], {
+      httpClient: multiHttp({}),
+      options: { unwrappers: [bad] }
+    })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'failed', reason: 'bad_route', firmCalls: 0 })
   })
 
@@ -324,7 +340,10 @@ describe('composeMultiVenueQuoting', () => {
   it('holds an unwrap-only plan to the economic floor, not just route quality', async () => {
     // Reference 1000, route-quality floor 950, unwrap worst case 970 — passes route quality.
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: LOAN, out: 970n })
-    const { quoteFor } = composeMulti(['0x'], [], multiHttp({}), { unwrappers: [unwrapper] })
+    const { quoteFor } = composeMulti(['0x'], [], {
+      httpClient: multiHttp({}),
+      options: { unwrappers: [unwrapper] }
+    })
 
     // Break-even 960: the chain clears it.
     expect(await quoteFor({ ...REQUEST, minAcceptableAmountOut: 960n })).toMatchObject({
@@ -347,8 +366,10 @@ describe('composeMultiVenueQuoting', () => {
     const { quoteFor } = composeMulti(
       ['liquidswap'],
       [{ venue: 'liquidswap', expectedOut: 1000n }],
-      multiHttp({ liquidswap: liquidSwapBody('1000') }),
-      { unwrappers: [unwrapper] }
+      {
+        httpClient: multiHttp({ liquidswap: liquidSwapBody('1000') }),
+        options: { unwrappers: [unwrapper] }
+      }
     )
     expect(await quoteFor({ ...REQUEST, tokenInDecimals: 18 })).toEqual({
       kind: 'failed',
@@ -364,7 +385,7 @@ describe('composeMultiVenueQuoting', () => {
         { venue: 'lifi', expectedOut: 1000n },
         { venue: '0x', expectedOut: 980n }
       ],
-      multiHttp({ lifi: lifiBody('1000'), '0x': zeroxBody('980') })
+      { httpClient: multiHttp({ lifi: lifiBody('1000'), '0x': zeroxBody('980') }) }
     )
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
@@ -379,7 +400,7 @@ describe('composeMultiVenueQuoting', () => {
         { venue: 'liquidswap', expectedOut: 1000n },
         { venue: '0x', expectedOut: 980n }
       ],
-      multiHttp({ liquidswap: liquidSwapBody('1000'), '0x': zeroxBody('980') })
+      { httpClient: multiHttp({ liquidswap: liquidSwapBody('1000'), '0x': zeroxBody('980') }) }
     )
     // tokenInDecimals is required for liquidswap to denominate amountIn.
     const outcome = await quoteFor({ ...REQUEST, tokenInDecimals: 6 })
@@ -394,8 +415,10 @@ describe('composeMultiVenueQuoting', () => {
         { venue: 'liquidswap', expectedOut: 1000n },
         { venue: '0x', expectedOut: 1000n }
       ],
-      multiHttp({ liquidswap: liquidSwapBody('1000'), '0x': zeroxBody('1000') }),
-      { clamped: true }
+      {
+        httpClient: multiHttp({ liquidswap: liquidSwapBody('1000'), '0x': zeroxBody('1000') }),
+        options: { clamped: true }
+      }
     )
     // No tokenInDecimals → liquidswap throws api_error → coverage-first fall-through to 0x.
     const outcome = await quoteFor(REQUEST)
@@ -404,11 +427,9 @@ describe('composeMultiVenueQuoting', () => {
   })
 
   it('fails with the last reason when every ranked venue fails', async () => {
-    const { quoteFor } = composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: 1000n }],
-      multiHttp({ '0x': { liquidityAvailable: false } })
-    )
+    const { quoteFor } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], {
+      httpClient: multiHttp({ '0x': { liquidityAvailable: false } })
+    })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'failed', reason: 'no_route', firmCalls: 1 })
   })
 
@@ -417,8 +438,7 @@ describe('composeMultiVenueQuoting', () => {
     const { quoteFor, refreshed, selected } = composeMulti(
       ['0x'],
       [{ venue: '0x', expectedOut: 1000n }],
-      multiHttp({ '0x': zeroxBody('990') }),
-      { unwrappers: [unwrapper] }
+      { httpClient: multiHttp({ '0x': zeroxBody('990') }), options: { unwrappers: [unwrapper] } }
     )
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
@@ -437,12 +457,10 @@ describe('composeMultiVenueQuoting', () => {
     // A sweep that never settles: awaiting it would hang the tick, which is what a cold pair cost
     // before the refresh moved off the critical path. An empty ranking makes the pair genuinely cold,
     // so this also pins the fall-through it degrades to.
-    const { quoteFor, refreshed, events } = composeMulti(
-      ['0x', '1inch'],
-      [],
-      multiHttp({ '0x': zeroxBody('990') }),
-      { refresh: () => new Promise<void>(() => {}) }
-    )
+    const { quoteFor, refreshed, events } = composeMulti(['0x', '1inch'], [], {
+      httpClient: multiHttp({ '0x': zeroxBody('990') }),
+      options: { refresh: () => new Promise<void>(() => {}) }
+    })
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
     expect(finalSpender(outcome)).toBe(ZEROX_ALLOWANCE_HOLDER)
@@ -453,9 +471,12 @@ describe('composeMultiVenueQuoting', () => {
   })
 
   it('reports a sweep that throws synchronously as probe.error', async () => {
-    const { quoteFor, events } = composeMulti(['0x'], [], multiHttp({ '0x': zeroxBody('990') }), {
-      refresh: () => {
-        throw new Error('invalid probe ladder size')
+    const { quoteFor, events } = composeMulti(['0x'], [], {
+      httpClient: multiHttp({ '0x': zeroxBody('990') }),
+      options: {
+        refresh: () => {
+          throw new Error('invalid probe ladder size')
+        }
       }
     })
     expect((await quoteFor(REQUEST)).kind).toBe('swap')
@@ -463,26 +484,28 @@ describe('composeMultiVenueQuoting', () => {
   })
 
   it('reports a rejected sweep as probe.error without failing the quote', async () => {
-    const { quoteFor, events } = composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: 1000n }],
-      multiHttp({ '0x': zeroxBody('990') }),
-      { refresh: () => Promise.reject(new Error('invalid probe ladder size')) }
-    )
+    const { quoteFor, events } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], {
+      httpClient: multiHttp({ '0x': zeroxBody('990') }),
+      options: { refresh: () => Promise.reject(new InvalidProbeLadderError(poisoned().message)) }
+    })
     expect((await quoteFor(REQUEST)).kind).toBe('swap')
     await vi.waitFor(() =>
       expect(events.find(({ event }) => event === 'probe.error')?.fields).toMatchObject({
         collateral: COLLATERAL,
         loan: LOAN,
-        detail: 'invalid probe ladder size'
+        reason: 'invalid_probe_ladder'
       })
     )
+    expect(carriesPoison(events)).toBe(false)
   })
 
   it('returns an unwrap-only plan without probing when the chain ends in the loan token', async () => {
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: LOAN, out: 990n })
-    const { quoteFor, refreshed } = composeMulti(['0x'], [], multiHttp({}), {
-      unwrappers: [unwrapper]
+    const { quoteFor, refreshed } = composeMulti(['0x'], [], {
+      httpClient: multiHttp({}),
+      options: {
+        unwrappers: [unwrapper]
+      }
     })
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
@@ -494,7 +517,10 @@ describe('composeMultiVenueQuoting', () => {
     // The refusal must come BEFORE the unwrap chain: a caller with no swap-free path cannot act on
     // any outcome, so resolving first would spend reads that provably cannot lead to a broadcast.
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: UNDERLYING, out: 970n })
-    const { quoteFor } = composeMulti([], [], multiHttp({}), { unwrappers: [unwrapper] })
+    const { quoteFor } = composeMulti([], [], {
+      httpClient: multiHttp({}),
+      options: { unwrappers: [unwrapper] }
+    })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'no_config', firmCalls: 0 })
     expect(unwrapper.probed).toHaveLength(0)
   })
@@ -503,7 +529,10 @@ describe('composeMultiVenueQuoting', () => {
     // `failed` arms per-position backoff where `no_config` does not, so a transient read failure must
     // not push a deliberately unarmed deployment into a suppression state machine it never enters.
     const unwrapper = throwingUnwrapper()
-    const { quoteFor } = composeMulti([], [], multiHttp({}), { unwrappers: [unwrapper] })
+    const { quoteFor } = composeMulti([], [], {
+      httpClient: multiHttp({}),
+      options: { unwrappers: [unwrapper] }
+    })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'no_config', firmCalls: 0 })
     // The throw never runs: refusing first is what makes it unreachable, which is the fix.
     expect(unwrapper.probed).toHaveLength(0)
@@ -514,9 +543,12 @@ describe('composeMultiVenueQuoting', () => {
     // bad-debt-only deployment resolves it. A chain ending elsewhere than the loan token still needs
     // a venue, so the outcome is unchanged; only the probing is.
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: UNDERLYING, out: 970n })
-    const { quoteFor } = composeMulti([], [], multiHttp({}), {
-      unwrappers: [unwrapper],
-      swapFreeWithoutVenues: true
+    const { quoteFor } = composeMulti([], [], {
+      httpClient: multiHttp({}),
+      options: {
+        unwrappers: [unwrapper],
+        swapFreeWithoutVenues: true
+      }
     })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'no_config', firmCalls: 0 })
     expect(unwrapper.probed.length).toBeGreaterThan(0)
@@ -527,9 +559,12 @@ describe('composeMultiVenueQuoting', () => {
     // (a PT-USDC or vault-share collateral in a USDC market) still moves assets, which is more than
     // an ALLOW_BAD_DEBT_ONLY posture promises — and `kind: 'swap'` goes straight to simulate+submit.
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: LOAN, out: 1000n })
-    const { quoteFor } = composeMulti([], [], throwingHttp, {
-      unwrappers: [unwrapper],
-      swapFreeWithoutVenues: true
+    const { quoteFor } = composeMulti([], [], {
+      httpClient: throwingHttp,
+      options: {
+        unwrappers: [unwrapper],
+        swapFreeWithoutVenues: true
+      }
     })
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'no_config', firmCalls: 0 })
   })
@@ -538,7 +573,10 @@ describe('composeMultiVenueQuoting', () => {
     // The other half of the pin: only the venue-less case narrowed. An armed deployment keeps the
     // unwrap-only plan it always built, without spending a venue call on a path with nothing to sell.
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: LOAN, out: 1000n })
-    const { quoteFor } = composeMulti(['0x'], [], throwingHttp, { unwrappers: [unwrapper] })
+    const { quoteFor } = composeMulti(['0x'], [], {
+      httpClient: throwingHttp,
+      options: { unwrappers: [unwrapper] }
+    })
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
     if (outcome.kind === 'swap') expect(outcome.plan.steps).toHaveLength(1)
@@ -553,7 +591,7 @@ describe('composeMultiVenueQuoting', () => {
       const { quoteFor, refreshed, selected } = composeMulti(
         ['0x', '1inch'],
         [{ venue: '0x', expectedOut: 1000n }],
-        throwingHttp // any venue call at all would surface as a rate_limited failure
+        { httpClient: throwingHttp } // any venue call at all would surface as a rate_limited failure
       )
       const outcome = await quoteFor(SELF)
       expect(outcome).toEqual({
@@ -567,7 +605,10 @@ describe('composeMultiVenueQuoting', () => {
 
     it('resolves with NO venues enabled when the caller opted into a swap-free path', async () => {
       // The point of moving the gate: a keyless / bad-debt-only deployment must still clear these.
-      const { quoteFor } = composeMulti([], [], throwingHttp, { swapFreeWithoutVenues: true })
+      const { quoteFor } = composeMulti([], [], {
+        httpClient: throwingHttp,
+        options: { swapFreeWithoutVenues: true }
+      })
       const outcome = await quoteFor(SELF)
       expect(outcome.kind).toBe('swap')
       if (outcome.kind === 'swap') expect(outcome.plan.steps).toHaveLength(0)
@@ -577,13 +618,16 @@ describe('composeMultiVenueQuoting', () => {
       // The safety invariant behind a detection-only deployment: with the venues gone it must hand
       // back nothing actionable, because its caller takes `kind: 'swap'` straight to simulate+submit.
       // Opting in is what arms this path, so the default must never produce a broadcastable plan.
-      const { quoteFor } = composeMulti([], [], throwingHttp)
+      const { quoteFor } = composeMulti([], [], { httpClient: throwingHttp })
       expect(await quoteFor(SELF)).toEqual({ kind: 'no_config', firmCalls: 0 })
     })
 
     it('does not consult the unwrappers — the sell path is already over', async () => {
       const unwrapper = fakeUnwrapper({ from: LOAN, to: UNDERLYING, out: 1000n })
-      const { quoteFor } = composeMulti(['0x'], [], throwingHttp, { unwrappers: [unwrapper] })
+      const { quoteFor } = composeMulti(['0x'], [], {
+        httpClient: throwingHttp,
+        options: { unwrappers: [unwrapper] }
+      })
       expect((await quoteFor(SELF)).kind).toBe('swap')
       expect(unwrapper.probed).toHaveLength(0)
     })
@@ -591,7 +635,7 @@ describe('composeMultiVenueQuoting', () => {
     it('fails closed on an oracle that is not 1:1 (route quality)', async () => {
       // The only way a zero-step plan can be a bad route: the identity oracle disagrees with itself.
       // floor = 950, so a reference of 1100 puts the seize 13.6% under its own oracle value.
-      const { quoteFor } = composeMulti(['0x'], [], throwingHttp)
+      const { quoteFor } = composeMulti(['0x'], [], { httpClient: throwingHttp })
       expect(await quoteFor({ ...SELF, referenceAmountOut: 1100n })).toEqual({
         kind: 'failed',
         reason: 'bad_route',
@@ -600,7 +644,7 @@ describe('composeMultiVenueQuoting', () => {
     })
 
     it('fails closed when the seize cannot cover its own break-even repay', async () => {
-      const { quoteFor } = composeMulti(['0x'], [], throwingHttp)
+      const { quoteFor } = composeMulti(['0x'], [], { httpClient: throwingHttp })
       expect(await quoteFor({ ...SELF, minAcceptableAmountOut: 1001n })).toEqual({
         kind: 'failed',
         reason: 'floor_unmet',
@@ -611,7 +655,7 @@ describe('composeMultiVenueQuoting', () => {
     it('passes at exact break-even, the near-maturity rounding case', async () => {
       // Post-maturity the two ceil divisions can make impliedRepaidUnits === seizedAssets exactly.
       // The floor is `>=`, so break-even passes and the liquidation is attempted for zero surplus.
-      const { quoteFor } = composeMulti(['0x'], [], throwingHttp)
+      const { quoteFor } = composeMulti(['0x'], [], { httpClient: throwingHttp })
       expect((await quoteFor({ ...SELF, minAcceptableAmountOut: 1000n })).kind).toBe('swap')
     })
   })
@@ -630,11 +674,9 @@ describe('correlation fields', () => {
   }
 
   it('spreads the candidate discriminator beside the id on every quote event', async () => {
-    const { quoteFor, events } = composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: 1000n }],
-      multiHttp({ '0x': zeroxBody('1000') })
-    )
+    const { quoteFor, events } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], {
+      httpClient: multiHttp({ '0x': zeroxBody('1000') })
+    })
     await quoteFor(correlated)
     const selectOk = events.find(e => e.event === 'select.ok')
     expect(selectOk?.fields).toMatchObject({
@@ -647,11 +689,9 @@ describe('correlation fields', () => {
   it('never lets the discriminator shadow the join key', async () => {
     // The discriminator is caller-supplied, so a key collision must not be able to rewrite `id` —
     // that would resurrect exactly the split this field set exists to remove.
-    const { quoteFor, events } = composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: 1000n }],
-      multiHttp({ '0x': zeroxBody('1000') })
-    )
+    const { quoteFor, events } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], {
+      httpClient: multiHttp({ '0x': zeroxBody('1000') })
+    })
     await quoteFor({ ...correlated, candidate: { ...correlated.candidate, id: 'spoofed' } })
     expect(events.find(e => e.event === 'select.ok')?.fields?.id).toBe(correlated.id)
   })
@@ -665,12 +705,10 @@ describe('correlation fields', () => {
         return null
       }
     }
-    const { quoteFor } = composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: 1000n }],
-      multiHttp({ '0x': zeroxBody('1000') }),
-      { unwrappers: [probe] }
-    )
+    const { quoteFor } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], {
+      httpClient: multiHttp({ '0x': zeroxBody('1000') }),
+      options: { unwrappers: [probe] }
+    })
     await quoteFor(correlated)
     expect(seen[0]).toEqual({
       collateralIndex: 2,
@@ -697,8 +735,11 @@ describe('economic min-out floor', () => {
   // produces. 1inch takes an absolute `minReturn` and so never exercises it.
   const quoteWith = async (request: QuoteRequest, body: unknown) => {
     const { client, calls } = capturingHttp(body)
-    const { quoteFor } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], client, {
-      clamped: true
+    const { quoteFor } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 1000n }], {
+      httpClient: client,
+      options: {
+        clamped: true
+      }
     })
     await quoteFor(request)
     return { calls }
@@ -753,11 +794,8 @@ describe('economic min-out floor', () => {
   })
 })
 
-// The defect these cover: the aggregators apply the slippage percentage to THEIR OWN quote, which sits
-// under the oracle reference by the execution cost. A percentage derived against the reference lands
-// their min-out BELOW break-even, so a drifted fill clears the router and then reverts at the
-// protocol's repay pull — the exact failure the floor exists to prevent. The earlier tests asserted
-// only the percentage sent, which is why this escaped them.
+// Aggregators use their own output as the slippage denominator. Deriving against the oracle
+// can encode a minimum below break-even even if the percentage sent matches expectations.
 describe('aggregator min-out actually clears break-even', () => {
   const REFERENCE = 10_000n
   const FLOOR = 9_580n
@@ -765,7 +803,10 @@ describe('aggregator min-out actually clears break-even', () => {
   // Clamped: these pin the two-pass fallback, where the first pass can only guess the venue's own
   // output from the oracle reference. The one-call path a trustworthy curve unlocks is its own suite.
   const quoteVia = async (client: RateLimitedClient, expectedOut: bigint) =>
-    composeMulti(['0x'], [{ venue: '0x', expectedOut }], client, { clamped: true }).quoteFor({
+    composeMulti(['0x'], [{ venue: '0x', expectedOut }], {
+      httpClient: client,
+      options: { clamped: true }
+    }).quoteFor({
       ...REQUEST,
       referenceAmountOut: REFERENCE,
       minAcceptableAmountOut: FLOOR
@@ -817,8 +858,11 @@ describe('aggregator min-out actually clears break-even', () => {
   it('spends the second call only when the first floor is short', async () => {
     // Break-even equal to the reference asks zero slippage, so the first minimum already clears it.
     const { client, sent } = aggregator(['10000'])
-    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: 10_000n }], client, {
-      clamped: true
+    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: 10_000n }], {
+      httpClient: client,
+      options: {
+        clamped: true
+      }
     }).quoteFor({
       ...REQUEST,
       referenceAmountOut: REFERENCE,
@@ -850,11 +894,8 @@ describe('aggregator min-out actually clears break-even', () => {
   })
 })
 
-// A trustworthy curve predicts the venue's own quoted output, which is the denominator the second pass
-// above exists to discover. The prediction is biased DOWN by design, and these cases pin BOTH bounds on
-// how far the encoded floor may then sit from break-even: too high a prediction is refused by
-// `clearsFloor`, too low an one is refused past `MAX_FLOOR_OVERSHOOT_BPS`, and each costs the second
-// pass back.
+// A trustworthy curve estimates the venue's output with a downward bias. These cases
+// require re-quoting both under-floor calldata and excessive overshoot.
 describe('curve-predicted min-out denominator', () => {
   const REFERENCE = 10_000n
   const FLOOR = 9_580n
@@ -862,11 +903,9 @@ describe('curve-predicted min-out denominator', () => {
   // `estimatedOut` is what the curve interpolated; `quotes` is what the venue really answers.
   const quoteWithCurve = async (estimatedOut: bigint, quotes: string[]) => {
     const { client, sent } = aggregator(quotes)
-    const outcome = await composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: estimatedOut }],
-      client
-    ).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: FLOOR })
+    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: estimatedOut }], {
+      httpClient: client
+    }).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: FLOOR })
     return { outcome, sent }
   }
 
@@ -898,10 +937,8 @@ describe('curve-predicted min-out denominator', () => {
   })
 
   it('spends the second pass on an UNDER-estimate too, when the overshoot exceeds the bound', async () => {
-    // Curve 9650 → prediction 9640, venue quotes 9700. A denominator under the real quote asks for LESS
-    // slippage than break-even needs, so the first pass encodes 9639 — 61.6 bps ABOVE break-even, three
-    // times the whole post-maturity incentive. Every fill in that band would revert at send although
-    // the repay covered it, so the bound spends the second pass and lands the floor back on break-even.
+    // Prediction 9640 against output 9700 encodes a floor 61.6 bps above break-even.
+    // The second pass must recover fundable fills that the inflated floor would reject.
     const { outcome, sent } = await quoteWithCurve(9_650n, ['9700', '9700'])
 
     expect(sent).toHaveLength(2)
@@ -948,11 +985,9 @@ describe('curve-predicted min-out denominator', () => {
         return zeroxBody('9700', '9639') as T
       }
     }
-    const outcome = await composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: 9_650n }],
-      client
-    ).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: FLOOR })
+    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: 9_650n }], {
+      httpClient: client
+    }).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: FLOOR })
 
     expect(call).toBe(2)
     expect(outcome.kind).toBe('swap')
@@ -964,8 +999,11 @@ describe('curve-predicted min-out denominator', () => {
     // Ordering survives any cache age, but a min-out denominator consumes the absolute level. A bot
     // whose probe TTL is minutes (blue's is ten) must not thereby encode a minutes-old denominator.
     const { client, sent } = aggregator(['9700', '9700'])
-    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: 9_700n }], client, {
-      ageMs: 60_001
+    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: 9_700n }], {
+      httpClient: client,
+      options: {
+        ageMs: 60_001
+      }
     }).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: FLOOR })
 
     // 420bps against the reference, exactly as before the curve existed.
@@ -976,8 +1014,11 @@ describe('curve-predicted min-out denominator', () => {
 
   it('ignores a clamped estimate, restoring the pre-curve two-pass derivation', async () => {
     const { client, sent } = aggregator(['9700', '9700'])
-    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: 9_700n }], client, {
-      clamped: true
+    const outcome = await composeMulti(['0x'], [{ venue: '0x', expectedOut: 9_700n }], {
+      httpClient: client,
+      options: {
+        clamped: true
+      }
     }).quoteFor({ ...REQUEST, referenceAmountOut: REFERENCE, minAcceptableAmountOut: FLOOR })
 
     // 420bps against the reference, exactly as before the curve existed.
@@ -998,7 +1039,7 @@ describe('venue fall-through cap', () => {
         { venue: '0x', expectedOut: 900n },
         { venue: 'lifi', expectedOut: 990n }
       ],
-      multiHttp({ '0x': zeroxBody('900'), lifi: lifiBody('990') })
+      { httpClient: multiHttp({ '0x': zeroxBody('900'), lifi: lifiBody('990') }) }
     )
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'failed', reason: 'bad_route', firmCalls: 1 })
   })
@@ -1015,7 +1056,7 @@ describe('venue fall-through cap', () => {
       ],
       // The runner-up's own minimum lands on break-even, as a real venue's does for the slippage it
       // was asked for, so its quote costs exactly one call.
-      multiHttp({ lifi: lifiBody('990', '900') })
+      { httpClient: multiHttp({ lifi: lifiBody('990', '900') }) }
     )
     const outcome = await quoteFor(REQUEST)
     expect(outcome.kind).toBe('swap')
@@ -1025,10 +1066,8 @@ describe('venue fall-through cap', () => {
   })
 
   it('still falls through when the min-out RE-QUOTE fails on a trusted curve', async () => {
-    // The winner's own quote never said it misses the floor: the request that would have asked it in
-    // its own terms failed. Classifying that as `floor_unmet` let a transient 429 on the SECOND pass
-    // stop the walk and lose a liquidation the runner-up could have filled — the one thing the curve
-    // was never allowed to cost.
+    // A failed second request doesn't prove the winner misses the floor. Keep the runner-up
+    // eligible instead of stopping on an economic verdict the venue never returned.
     let zeroxCalls = 0
     const client: RateLimitedClient = {
       getJson: async <T>(args: { venue: HttpVenue }) => {
@@ -1044,7 +1083,7 @@ describe('venue fall-through cap', () => {
         { venue: '0x', expectedOut: 9_900n },
         { venue: 'lifi', expectedOut: 9_700n }
       ],
-      client
+      { httpClient: client }
     )
     const outcome = await quoteFor({
       ...REQUEST,
@@ -1064,18 +1103,18 @@ describe('venue fall-through cap', () => {
         { venue: '0x', expectedOut: 900n },
         { venue: 'lifi', expectedOut: 900n }
       ],
-      multiHttp({ '0x': zeroxBody('900'), lifi: lifiBody('900') }),
-      { clamped: true }
+      {
+        httpClient: multiHttp({ '0x': zeroxBody('900'), lifi: lifiBody('900') }),
+        options: { clamped: true }
+      }
     )
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'failed', reason: 'bad_route', firmCalls: 2 })
   })
 
   it('reports the probe-fidelity pair and the call count on select.ok', async () => {
-    const { quoteFor, events } = composeMulti(
-      ['0x'],
-      [{ venue: '0x', expectedOut: 9_700n }],
-      multiHttp({ '0x': zeroxBody('9600') })
-    )
+    const { quoteFor, events } = composeMulti(['0x'], [{ venue: '0x', expectedOut: 9_700n }], {
+      httpClient: multiHttp({ '0x': zeroxBody('9600') })
+    })
     const outcome = await quoteFor({
       ...REQUEST,
       referenceAmountOut: 10_000n,
@@ -1124,5 +1163,66 @@ describe('priceByVenue', () => {
     }).catch(() => undefined)
     expect(urls).toHaveLength(1)
     expect(urls[0]?.startsWith(`${baseUrl}/`)).toBe(true)
+  })
+})
+
+describe('quoting failure logs', () => {
+  const poisonedQuoteError = () => {
+    const { name, message } = poisoned()
+    const Leaky = Object.defineProperty(class extends QuoteError {}, 'name', { value: name })
+    return Object.assign(new Leaky('timeout', message), { name })
+  }
+
+  it.each([
+    ['an unexpected error', poisoned, 'api_error'],
+    ['a QuoteError', poisonedQuoteError, 'timeout']
+  ] as const)(
+    'logs quote.failed with a fixed code and no text from %s',
+    async (_, error, reason) => {
+      const { quoteFor, events } = composeMulti(['0x'], [], {
+        httpClient: {
+          getJson: async () => {
+            throw error()
+          }
+        }
+      })
+      expect((await quoteFor(REQUEST)).kind).toBe('failed')
+      expect(logText(events)).toContain(JSON.stringify(reason))
+      expect(carriesPoison(events)).toBe(false)
+    }
+  )
+
+  it('logs unwrap.failed with a fixed code and no error text', async () => {
+    const unwrapper: Unwrapper = {
+      kind: 'poisoned',
+      resolve: async () => {
+        throw poisoned()
+      }
+    }
+    const { quoteFor, events } = composeMulti(['0x'], [], {
+      httpClient: multiHttp({}),
+      options: {
+        unwrappers: [unwrapper]
+      }
+    })
+    expect(await quoteFor(REQUEST)).toStrictEqual({
+      kind: 'failed',
+      reason: 'api_error',
+      firmCalls: 0
+    })
+    expect(logText(events)).toContain('"api_error"')
+    expect(carriesPoison(events)).toBe(false)
+  })
+
+  it('logs probe.error with a fixed code and no error text', async () => {
+    const { quoteFor, events } = composeMulti(['0x'], [], {
+      httpClient: multiHttp({ '0x': zeroxBody('990') }),
+      options: {
+        refresh: () => Promise.reject(poisoned())
+      }
+    })
+    expect((await quoteFor(REQUEST)).kind).toBe('swap')
+    await vi.waitFor(() => expect(logText(events)).toContain('"refresh_failed"'))
+    expect(carriesPoison(events)).toBe(false)
   })
 })

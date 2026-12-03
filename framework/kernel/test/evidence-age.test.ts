@@ -15,8 +15,10 @@ const aged = () => new Harness(makeConfig({ maxEvidenceAgeBlocks: K })).start()
 const resting = (
   h: Harness,
   intentId: string,
-  block: number,
-  conflicts: PlanInput['conflicts'] = { reads: [POSITION] }
+  {
+    block,
+    conflicts = { reads: [POSITION] }
+  }: { block: number; conflicts?: PlanInput['conflicts'] }
 ) =>
   h.send({
     type: 'Submit',
@@ -29,7 +31,7 @@ const resting = (
 
 /** Lands an act writing the position; its mark is the block it lands in. */
 const landed = (h: Harness) => {
-  resting(h, 'writer', h.block, { writes: [POSITION] })
+  resting(h, 'writer', { block: h.block, conflicts: { writes: [POSITION] } })
   h.drive()
   h.head()
   h.mine(h.candidate('0xexec:writer').hash)
@@ -53,12 +55,12 @@ describe('the evidence age bound', () => {
   it('refuses a fact read more than its bound below head, and admits one read at it', () => {
     const h = aged()
     for (let i = 0; i < 2 * K; i++) h.head()
-    resting(h, 'old', h.block - K - 1)
+    resting(h, 'old', { block: h.block - K - 1 })
     expect(h.refusal('old')).toEqual({
       code: 'evidence_too_old',
       reason: `evidence ${FACT} read below block ${h.block - K}`
     })
-    resting(h, 'edge', h.block - K)
+    resting(h, 'edge', { block: h.block - K })
     expect(h.notices('edge')).toEqual(['admitted'])
   })
 })
@@ -85,9 +87,9 @@ describe('a conflict mark the evidence floor reaches', () => {
     expect(h.state.conflictMarks).toEqual({})
     h.head(mark)
     running(h, 1)
-    resting(h, 'before', mark - 1)
+    resting(h, 'before', { block: mark - 1 })
     expect(h.refusal('before')?.code).toBe('evidence_too_old')
-    resting(h, 'after', mark)
+    resting(h, 'after', { block: mark })
     expect(h.notices('after')).toEqual(['admitted'])
   })
 
@@ -97,7 +99,7 @@ describe('a conflict mark the evidence floor reaches', () => {
     pruneTo(h, mark)
     h.reorg(h.block - 1)
     h.head()
-    resting(h, 'before', mark - 1)
+    resting(h, 'before', { block: mark - 1 })
     expect(h.refusal('before')?.code).toBe('evidence_too_old')
   })
 })
@@ -115,7 +117,7 @@ describe('a restart', () => {
     expect(h.state.conflictMarks[POSITION]).toBe(mark)
     h.head(mark - 1)
     running(h, 1)
-    resting(h, 'before', mark - 1)
+    resting(h, 'before', { block: mark - 1 })
     expect(h.refusal('before')?.code).toBe('evidence_predates_own_effect')
   })
 

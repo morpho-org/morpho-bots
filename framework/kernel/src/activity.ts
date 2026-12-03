@@ -86,10 +86,17 @@ const entries = (before: KernelState, after: KernelState): KernelActivity[] => {
 export const activityOf = (
   before: KernelState,
   event: KernelEvent,
-  after: KernelState,
-  commands: readonly Command[],
-  pruned: Pruned,
-  alarms: readonly string[] = []
+  {
+    after,
+    commands,
+    pruned,
+    alarms = []
+  }: {
+    after: KernelState
+    commands: readonly Command[]
+    pruned: Pruned
+    alarms?: readonly string[]
+  }
 ): KernelActivity[] => {
   const restored = event.type === 'Start'
   const records = [...Object.values(after.nonces), ...pruned.nonces]

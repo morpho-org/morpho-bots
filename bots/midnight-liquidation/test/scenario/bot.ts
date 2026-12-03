@@ -1,6 +1,5 @@
 import type { Budget, JournalEntry, Keyed, RunnerOptions } from '@repo/engine'
 import type { TxPayload } from '@repo/kernel'
-import type { Logger } from '@repo/kit'
 import type { PairCurve, QuoteOutcome, SwapPlan } from '@repo/swaps'
 import type { Address, Hex } from 'viem'
 
@@ -9,6 +8,7 @@ import { decode, encode } from '@repo/engine'
 import { createReplayer, replay } from '@repo/engine/replay'
 import { FakeChain, MemoryStore } from '@repo/kernel/testing'
 import { blocksFor, createJournalFileSink, readJournalFile } from '@repo/kit'
+import { recordLogs, scenarioHost } from '@repo/kit/testing'
 import { MAX_COST_LEVEL_AGE_MS, venuePairKey } from '@repo/swaps'
 import { lensKey } from '@repo/utils'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -41,7 +41,6 @@ const ORACLE = getAddress('0x5555555555555555555555555555555555555555')
 export const LOAN = getAddress('0x6666666666666666666666666666666666666666')
 /** The chain's wrapped native token, which the default prices leave unpriced. */
 export const NATIVE = getAddress('0x7777777777777777777777777777777777777777')
-const BLOCK_MS = 40
 const MARKETS_REFRESH_MS = 50
 const JOURNAL_CAPACITY_BYTES = 10_000_000
 const JOURNAL_RUN_CAP_BYTES = 2 ** 40
@@ -214,16 +213,6 @@ const liquidated = (payload: TxPayload, executor: Address) => {
   return { key: positionKey(tag, borrower), slot: Number(index) }
 }
 
-type Line = Readonly<{ event: string; fields: Record<string, unknown> }>
-
-const recordingLogger = (lines: Line[], failsOn: () => string | undefined): Logger => {
-  const log = (event: string, fields: Record<string, unknown> = {}) => {
-    if (event === failsOn()) throw new Error(`the logger failed on ${event}`)
-    lines.push({ event, fields })
-  }
-  return { debug: log, info: log, warn: log, error: log }
-}
-
 /** A Base liquidator's settings, as a live run would record them, for the fake chain's accounts. */
 export const testSettings = (): LiquidatorSettings => ({
   runId: 'run',
@@ -250,14 +239,6 @@ export const testSettings = (): LiquidatorSettings => ({
   maxReservations: 4,
   backoff: { baseBlocks: 1, maxBlocks: 4 }
 })
-
-export const until = async (done: () => boolean, what: string, ms = 20_000) => {
-  const deadline = Date.now() + ms
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(5)
-  }
-}
 
 const replayed = (header: Parameters<typeof replayGraph>[0], entries: readonly JournalEntry[]) => {
   const report = replay(replayGraph(header), entries)
@@ -407,7 +388,6 @@ export const startBot = async (
     : parameters.inMemory
       ? memoryJournal(parseLiquidatorSettings(settings))
       : await fileJournal(parseLiquidatorSettings(settings))
-  const lines: Line[] = []
   const world: {
     maturity: bigint
     listed: Set<number>
@@ -420,10 +400,14 @@ export const startBot = async (
     /** While set, a prices refresh fails and the source keeps its last table, as the API source does. */
     pricesDown: boolean
     logFailsOn?: string
+    /** What the logger throws on `logFailsOn`. */
+    logError?: Error
     /** While set, a markets refresh fails and the whitelist keeps its last good sources. */
     marketsDown: boolean
     /** While set, a markets refresh throws. */
     marketsThrow: boolean
+    /** What a markets refresh throws while `marketsThrow` is set. */
+    marketsError?: Error
     quotes: number
     /** The position of every firm quote asked for, in order. */
     quotedBy: string[]
@@ -448,6 +432,7 @@ export const startBot = async (
     quotedBy: [],
     routeResolves: 0
   }
+  const { lines, logger } = recordLogs(() => ({ on: world.logFailsOn, error: world.logError }))
   const minedInBlock = new Map<number, number>()
   chain.onMined = (payload, block) => {
     const target = liquidated(payload, settings.executor)
@@ -470,15 +455,7 @@ export const startBot = async (
     return lastGood
   }
   const bot = await startLiquidator(settings, {
-    kernel: {
-      store,
-      chain,
-      effects: chain.effects,
-      pollMs: 5,
-      effectTimeoutMs: 1_000,
-      reorgDepth: 16,
-      onError: () => {}
-    },
+    kernel: scenarioHost(chain, store),
     world: {
       discover: async () => {
         if (world.discoverFails) throw new Error('the discovery API is down')
@@ -506,7 +483,7 @@ export const startBot = async (
     },
     markets: { initial: sources() },
     refreshMarkets: async () => {
-      if (world.marketsThrow) throw new Error('the markets API is down')
+      if (world.marketsThrow) throw world.marketsError ?? new Error('the markets API is down')
       return sources()
     },
     refreshPrices: async () => {
@@ -547,16 +524,13 @@ export const startBot = async (
     readFees: async () => ({ estimatedGas: 100_000n, baseFeePerGas: 1n, l1Data: 0n }),
     stats: createTickStats(),
     planSkipLog: createPlanSkipLog(),
-    logger: recordingLogger(lines, () => world.logFailsOn),
+    logger,
     now,
     journal: parameters.journal ?? recorded!.journal
   })
   const state = () => bot.runner.read(bot.nodes.kernel.nodes.state)!
-  let miner: ReturnType<typeof setInterval> | undefined
-  const mining = (on: boolean) => {
-    clearInterval(miner)
-    miner = on ? setInterval(() => chain.mine(), parameters.blockMs ?? BLOCK_MS) : undefined
-  }
+  const mining = (on: boolean) =>
+    chain.mining(on, parameters.blockMs === undefined ? {} : { blockMs: parameters.blockMs })
   return {
     ...bot,
     settings,

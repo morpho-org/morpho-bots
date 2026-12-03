@@ -1,6 +1,7 @@
 import type { LogLayerTransport, LogLayerTransportParams } from 'loglayer'
 
 import { BetterStackTransport } from '@loglayer/transport-betterstack'
+import { HttpTransportError, LogSizeError, RateLimitError } from '@loglayer/transport-http'
 import { BlankTransport, LogLayer } from 'loglayer'
 
 import { classifyShippingConfig } from './shipping-config'
@@ -33,11 +34,8 @@ export type CreateLoggerOptions = {
   env?: Record<string, string | undefined>
 }
 
-// The event keys carry bigints (nonce, gas, block number, seized/repaid amounts) and downstream
-// serialization — the stderr line AND the BetterStack transport's own JSON.stringify — throws on a
-// raw bigint. Round-trip through JSON with a bigint→decimal-string replacer BEFORE anything reaches
-// loglayer: this yields a plain, JSON-safe object (bigints flattened to bare strings at any depth,
-// exactly as the old logger emitted) that both sinks can serialize losslessly.
+// Convert bigint fields to decimal strings at any depth before passing data to loglayer.
+// Both stderr and Better Stack JSON serialization reject raw bigints.
 function toJsonSafe(fields: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(
     JSON.stringify(fields, (_key, value) => (typeof value === 'bigint' ? value.toString() : value))
@@ -54,11 +52,8 @@ function formatTime(date: Date) {
   return `${iso.slice(5, 10)} ${iso.slice(11, 19)}`
 }
 
-// The stderr sink: one `{ level, time, event, ...fields }` JSON line per call, ALL levels to stderr
-// (so log capture can never silently miss a level and stdout stays reserved for program output).
-// loglayer's built-in console transport reshapes the line, so this custom BlankTransport keeps the
-// legacy shape (plus `time`). `data` already carries context + the (bigint-flattened) fields,
-// merged by loglayer.
+// Send all levels to stderr in the existing JSON envelope. Keep stdout for program output;
+// the built-in console transport would reshape the event.
 function stderrTransport(): LogLayerTransport {
   return new BlankTransport({
     id: 'stderr',
@@ -72,22 +67,16 @@ function stderrTransport(): LogLayerTransport {
   })
 }
 
-// The BetterStack sink, attached ONLY when both opt-in vars are set (else null → zero network
-// activity, no transport, byte-identical stderr behavior). The host is bare
-// (e.g. `s1234.eu.betterstackdata.com`), so prepend the scheme the transport's `url` param requires.
-// onError writes a single PLAIN stderr line (NOT through loglayer — that would recurse back through
-// this same transport). Batches ship every BATCH_SEND_TIMEOUT_MS or 100 lines; maxRetries 3, and
-// respectRateLimit true are all accepted: after retries are exhausted the batch is DROPPED — shipping
-// is in-process best-effort and off the tick path, so it must never throw into or block the loop (the
-// transport try/catches its own send). There is no public flush() seam, so a few batched lines may be
-// lost on process exit — accepted loss.
-//
-// Opt-in contract: BOTH vars unset ⇒ fully inert (the opt-out).
-// But EXACTLY ONE set is a provisioning mistake — a half-configured shipper would silently drop
-// external observability while the bot looks healthy — so it FAILS LOUD: a single structured stderr
-// line names the missing var. We still return null (ship nothing) rather than throw: the bot must
-// never crash over observability config. The warning is written plainly via console.error, like the
-// transport's own onError, to avoid recursing back through loglayer.
+const logshipFailure = (error: unknown) => {
+  if (error instanceof HttpTransportError) return { code: 'http_error', http_status: error.status }
+  if (error instanceof RateLimitError) return { code: 'rate_limited' }
+  if (error instanceof LogSizeError) return { code: 'oversize' }
+  return { code: error instanceof TypeError ? 'request_failed' : 'unknown' }
+}
+
+// Shipping requires both opt-in variables. With only one set, log the missing name but
+// don't ship or stop the bot. Write transport errors directly to stderr to avoid recursion.
+// Batches may be dropped after retries or on exit; shipping stays off the tick path.
 function betterStackTransport(
   env: Record<string, string | undefined>
 ): BetterStackTransport | null {
@@ -113,13 +102,12 @@ function betterStackTransport(
     url,
     batchSendTimeout: BATCH_SEND_TIMEOUT_MS,
     onError: error => {
-      const detail = error instanceof Error ? error.message : String(error)
       console.error(
         JSON.stringify({
           level: 'error',
           time: formatTime(new Date()),
           event: 'logship.error',
-          detail
+          ...logshipFailure(error)
         })
       )
     }

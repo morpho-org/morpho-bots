@@ -1,7 +1,7 @@
 import type { KernelConfig, KernelEffects, LedgerStore, Validator } from '@repo/kernel'
 
+import { until as untilWithin } from '@repo/engine/testing'
 import { FakeChain } from '@repo/kernel/testing'
-import { setTimeout as sleep } from 'node:timers/promises'
 
 export const EXECUTOR = '0xexecutor'
 export const FEE = 10n ** 15n
@@ -55,10 +55,4 @@ export const dryHosting = (config: KernelConfig) => ({
   now: () => 0
 })
 
-export const until = async (done: () => boolean, what: string) => {
-  const deadline = Date.now() + 5_000
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(5)
-  }
-}
+export const until = (done: () => boolean, what: string) => untilWithin(done, what, 5_000)

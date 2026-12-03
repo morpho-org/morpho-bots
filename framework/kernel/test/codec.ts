@@ -17,8 +17,7 @@ const reviver = (_key: string, value: unknown) =>
 export const encodeCall = (
   to: string,
   fn: string,
-  args: Readonly<Record<string, unknown>> = {},
-  value = 0n
+  { args = {}, value = 0n }: { args?: Readonly<Record<string, unknown>>; value?: bigint } = {}
 ): TxPayload => ({
   kind: 'tx',
   to,

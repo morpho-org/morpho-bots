@@ -3,6 +3,7 @@ import type { Logger } from '@repo/kit'
 import type { QuoteOutcome, SwapPlan } from '@repo/swaps'
 
 import { firstBid } from '@repo/kit'
+import { LEAK_URL, recordLogs, SECRET } from '@repo/kit/testing'
 import { parseGwei } from 'viem'
 import { describe, expect, it } from 'vitest'
 
@@ -74,7 +75,7 @@ const harness = (
     sizing: { seizeCapMarginBps: 0, headroomFloorBps: 0 },
     minSurplusBps: 0,
     quoteFor: async plan => overrides.quotes?.(plan) ?? { kind: 'swap', plan: swap, firmCalls: 1 },
-    encode: (_market, _borrower, plan) => {
+    encode: ({ plan }) => {
       last = plan
       attempted.push(plan.collateralIndex)
       return '0xabcd'
@@ -104,6 +105,17 @@ describe('preparing a Midnight liquidation', () => {
     expect(stats.flush()).toMatchObject({ candidates: 2, ok: 1, firmCalls: 1, unpriced: 0 })
   })
 
+  it('counts the firm quote and tries no other alternative when a simulation throws', async () => {
+    const { deps, stats, attempted } = harness({
+      simulate: async () => {
+        throw new Error('the provider timed out')
+      }
+    })
+    await expect(preparePosition(request(), pricingFor(), deps)).rejects.toThrow()
+    expect(attempted).toStrictEqual([0])
+    expect(stats.flush()).toMatchObject({ firmCalls: 1, firmCallsUnknown: 0, reverted: 0 })
+  })
+
   it('tries the loan-token slot first once the swap slot is charged its route cost', async () => {
     const { deps, attempted } = harness()
     await preparePosition(request(), pricingFor({ bps: 5_000 }), deps)
@@ -125,25 +137,55 @@ describe('preparing a Midnight liquidation', () => {
   it.each([
     [
       'a failed quote',
-      { quotes: () => ({ kind: 'failed', reason: 'api_error' }) as const },
-      'failed',
-      true
+      {
+        overrides: { quotes: () => ({ kind: 'failed', reason: 'api_error' }) as const },
+        reason: 'failed',
+        backoff: true
+      }
     ],
     [
       'a route short of its repay',
-      { quotes: () => ({ kind: 'failed', reason: 'floor_unmet' }) as const },
-      'unprofitable',
-      false
+      {
+        overrides: { quotes: () => ({ kind: 'failed', reason: 'floor_unmet' }) as const },
+        reason: 'unprofitable',
+        backoff: false
+      }
     ],
-    ['no route', { quotes: () => ({ kind: 'no_config' }) as const }, 'no_swap_path', false],
-    ['a reverted simulation', { simulates: () => 'revert' as const }, 'failed', true]
-  ])('declines on %s, backing off only on a failure', async (_, overrides, reason, backoff) => {
+    [
+      'no route',
+      {
+        overrides: { quotes: () => ({ kind: 'no_config' }) as const },
+        reason: 'no_swap_path',
+        backoff: false
+      }
+    ],
+    [
+      'a reverted simulation',
+      { overrides: { simulates: () => 'revert' as const }, reason: 'failed', backoff: true }
+    ]
+  ])('declines on %s, backing off only on a failure', async (_, { overrides, reason, backoff }) => {
     const { deps } = harness(overrides)
     expect(await preparePosition(request([0]), pricingFor(), deps)).toStrictEqual({
       ok: false,
       reason,
       backoff
     })
+  })
+
+  it('logs no revert reason, which can carry what the RPC answered', async () => {
+    const { lines, logger } = recordLogs()
+    const { deps, stats } = harness({
+      simulate: async () => ({ status: 'revert', reason: `${LEAK_URL} ${SECRET}` }),
+      logger
+    })
+    await preparePosition(request([0]), pricingFor(), deps)
+    expect(stats.flush()).toMatchObject({ reverted: 1 })
+    expect(lines.some(line => line.event === 'simulate.revert')).toBe(true)
+    const logged = JSON.stringify(lines, (_, value) =>
+      typeof value === 'bigint' ? value.toString() : value
+    )
+    expect(logged).not.toContain(SECRET)
+    expect(logged).not.toContain('rpc.example')
   })
 
   it('declines a route short of the repay before simulating it, without backing off', async () => {

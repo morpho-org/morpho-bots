@@ -92,29 +92,35 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, { settings, deps }: Declared) =>
     return quote.status === 'present' && quote.value.kind === 'route' ? quote : undefined
   }
   const routed = { with: { routes: latest(quotes) } }
-  const liquidatable = b.fact('positions.liquidatable', positions, ({ marketId, borrower }) => ({
-    marketId,
-    borrower
-  }))
-  const route = b.fact('quotes.route', quotes, quote =>
-    quote.kind === 'route' ? quote : undefined
-  )
-  const sizing = b.derive('positions.sizing', positions, r => sizePosition(r.out))
-  const inputs = b.derive(
-    'liquidations.inputs',
-    positions,
-    (reading, key, { routes }) => {
+  const liquidatable = b.fact('positions.liquidatable', {
+    over: positions,
+    project: ({ value: { marketId, borrower } }) => ({ marketId, borrower })
+  })
+  const route = b.fact('quotes.route', {
+    over: quotes,
+    project: ({ value: quote }) => (quote.kind === 'route' ? quote : undefined)
+  })
+  const sizing = b.derive('positions.sizing', {
+    over: positions,
+    project: ({ value: { out } }) => sizePosition(out)
+  })
+  const inputs = b.derive('liquidations.inputs', {
+    over: positions,
+    project: ({ value: reading, key, inputs: { routes } }) => {
       const quoted = routeOf(key, routes)
       if (!quoted) return undefined
       const { plan } = sizePosition(reading.out)
       if (plan && !covers(quoted.value, plan.seizedAssets)) return undefined
       return { reading, quote: quoted.value as RouteQuote }
     },
-    routed
-  )
-  const candidates = b.derive('liquidations.candidates', inputs, ({ reading }) => {
-    const { plan } = sizePosition(reading.out)
-    return plan ? { bid: unhealthiness(reading.out) } : undefined
+    options: routed
+  })
+  const candidates = b.derive('liquidations.candidates', {
+    over: inputs,
+    project: ({ value: { reading } }) => {
+      const { plan } = sizePosition(reading.out)
+      return plan ? { bid: unhealthiness(reading.out) } : undefined
+    }
   })
   const liquidations = tasks.each(b, 'liquidations', {
     kernel,
@@ -130,14 +136,14 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, { settings, deps }: Declared) =>
       timeoutMs: PREPARE_TIMEOUT_MS,
       handle: createPositionPreparer({
         executor: settings.executor,
-        encode: (market, borrower, seizedAssets, plan) =>
+        encode: ({ market, borrower, seizedAssets, swap }) =>
           encodeLiquidationExec({
             executor: settings.executor,
             morpho: settings.morpho,
             market,
             seizedAssets,
             borrower,
-            plan,
+            plan: swap,
             recipient: settings.account
           }),
         simulate: deps.simulate,

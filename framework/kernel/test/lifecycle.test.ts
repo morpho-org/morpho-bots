@@ -25,9 +25,11 @@ const cancelAll = (h: Harness): PlanInput => ({
     {
       kind: 'tx',
       payload: encodeCall(W.midnight, 'setConsumed', {
-        group: 'g1',
-        amount: (1n << 128n) - 1n,
-        onBehalf: W.account
+        args: {
+          group: 'g1',
+          amount: (1n << 128n) - 1n,
+          onBehalf: W.account
+        }
       })
     }
   ],

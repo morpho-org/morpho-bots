@@ -79,11 +79,9 @@ const OFFER_START_BACKDATE = 300n
 const OFFER_EXPIRY_AHEAD = 7n * 24n * 60n * 60n
 // Offer price ~0.99 (must be ≤ 1 WAD for priceToTick); health uses the ORACLE price, not this.
 const TARGET_OFFER_PRICE = 990_000_000_000_000_000n
-// Distinct, health-neutral `rcfThreshold` per market. Large ⇒ the slot is RCF-exempt, so the bot
-// repays up to the full (post-writeoff) debt in one liquidation rather than a tiny RCF-capped
-// partial — a cleaner test. Safe because `plan()` bounds the repay by the debt before seizing the
-// whole slot (src/sizing/plan.ts); without that guard an exempt over-collateralized position
-// over-derives repaidUnits > debt and the liquidation reverts with a 0x11 underflow.
+// Use distinct, health-neutral thresholds high enough to exempt each slot from the RCF cap.
+// `plan()` still bounds repay by post-writeoff debt; a whole-slot seize above that debt
+// would revert for an over-collateralized position.
 const RCF_THRESHOLD_BASE = 10n ** 30n
 // Extra WETH wallet A swaps beyond the oracle estimate, to absorb DEX slippage + oracle/pool drift.
 const SWAP_INPUT_BUFFER_BPS = 1500n
@@ -210,8 +208,7 @@ type Sample = {
 async function loadTakeSample(
   publicClient: PublicClient,
   hash: Hex,
-  collateral: Address,
-  loan: Address
+  { collateral, loan }: { collateral: Address; loan: Address }
 ): Promise<Sample | null> {
   const tx = await tryCatch(publicClient.getTransaction({ hash }))
   if (tx.error || !tx.data.input) return null
@@ -340,7 +337,10 @@ async function findRatifier({
       const h = log.transactionHash
       if (!h || seen.has(h)) continue
       seen.add(h)
-      const sample = await loadTakeSample(publicClient, h, collateral.address, loan.address)
+      const sample = await loadTakeSample(publicClient, h, {
+        collateral: collateral.address,
+        loan: loan.address
+      })
       if (!sample) continue
       if (
         !isLeaf({
@@ -595,7 +595,7 @@ async function main() {
     dryRun: args.dryRun
   })
 
-  await assertContractDeployed(publicClient, MIDNIGHT, 'Midnight')
+  await assertContractDeployed(publicClient, MIDNIGHT, { label: 'Midnight' })
 
   const { collateral, loan } = resolvePair(args.pair)
   const swapConfig = parseSwapConfig(JSON.parse(readFileSync(args.config, 'utf8')))
@@ -614,7 +614,7 @@ async function main() {
   }
 
   const { cp, ratifier } = await resolveReference({ publicClient, args, collateral, loan, logger })
-  await assertContractDeployed(publicClient, ratifier, 'EcrecoverRatifier')
+  await assertContractDeployed(publicClient, ratifier, { label: 'EcrecoverRatifier' })
 
   const price = await publicClient.readContract({
     address: cp.oracle,
@@ -646,10 +646,8 @@ async function main() {
     keyA
   })
 
-  // Validate the toId port before spending. The contract no longer exposes `toId`, so instead
-  // reconstruct a real, known market from `toMarket(referenceMarket)` and assert our local `toId`
-  // re-derives its id. A match proves MARKET_TUPLE + the id hashing (incl. the new chainId/midnight
-  // fields and liquidationCursor) are correct, hence the seeded positions' ids are too.
+  // Before spending, rederive a known Market ID from `toMarket`. The deployed contract
+  // doesn't expose `toId`; the comparison checks our tuple layout and ID hashing together.
   if (args.referenceMarket) {
     const refMarket = await publicClient.readContract({
       address: MIDNIGHT,
@@ -871,11 +869,11 @@ async function main() {
   }
 
   const pairs = positions.map(p => ({ id: p.id, borrower: accountB.address, caller: zeroAddress }))
-  let lensOut = await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, pairs)
+  let lensOut = await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, { pairs })
   for (let attempt = 1; attempt < SIMULATE_RETRIES; attempt++) {
     if (!positions.some(p => !lensOut.get(lensKey(p.id, accountB.address))?.hasDebt)) break
     await sleep(RETRY_DELAY_MS)
-    lensOut = await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, pairs)
+    lensOut = await readMidnightLiquidationLens(deploylessClient, MIDNIGHT, { pairs })
   }
   let healthy = 0
   for (const p of positions) {

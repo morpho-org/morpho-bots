@@ -5,6 +5,7 @@ import { createPublicClient } from 'viem'
 import { getCode } from 'viem/actions'
 
 import { withDlcFacts } from './chain-facts'
+import { ContractNotDeployedError, InvalidBatchSizeError } from './errors'
 import { createDeploylessTransport } from './transport'
 
 /**
@@ -19,12 +20,9 @@ import { createDeploylessTransport } from './transport'
 function maxBatchSize(env: Record<string, string | undefined>): number | undefined {
   const raw = env.MAX_DEPLOYLESS_BATCH_SIZE?.trim()
   if (!raw) return undefined
-  if (!/^\d+$/.test(raw)) {
-    throw new Error(`MAX_DEPLOYLESS_BATCH_SIZE must be a positive integer, got: ${raw}`)
-  }
   const value = Number(raw)
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error(`MAX_DEPLOYLESS_BATCH_SIZE must be a positive safe integer, got: ${raw}`)
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value <= 0) {
+    throw new InvalidBatchSizeError()
   }
   return value
 }
@@ -69,15 +67,12 @@ export function createDeploylessClient(options: {
 export async function assertContractDeployed(
   client: Client,
   address: Address,
-  label: string,
-  hint?: string
+  { label, hint }: { label: string; hint?: string }
 ): Promise<void> {
   const code = await getCode(client, { address })
   // viem's getCode maps '0x' → undefined; the explicit '0x' check is belt-and-suspenders against a
   // non-standard transport that returns the bare empty value.
   if (code === undefined || code === '0x') {
-    throw new Error(
-      `${label} (${address}) holds no contract code on this chain${hint ? ` — ${hint}` : ''}`
-    )
+    throw new ContractNotDeployedError(label, address, hint)
   }
 }

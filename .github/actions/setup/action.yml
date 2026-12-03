@@ -2,9 +2,13 @@ name: 'Setup'
 description: 'Sets up the repository (Bun + Node) and builds dist-emitting workspace packages'
 inputs:
   install:
-    description: 'Whether to install dependencies'
+    description: 'Install the workspace (true), only @repo/ci-scripts (ci-scripts), or neither (false)'
     required: false
     default: 'true'
+  fresh-install:
+    description: 'Require a clean checkout and use an empty Bun package cache for a release install'
+    required: false
+    default: 'false'
   build-contracts:
     description: 'Whether to build @repo/contracts (skip for jobs that do not need its ABIs)'
     required: false
@@ -14,20 +18,45 @@ runs:
   steps:
     # Bun owns installs, workspace resolution, and script running; the version comes from
     # package.json#packageManager, so it is not repeated here. Node runs the code.
+    # Neither restores a cache: Depot's cache is not branch-scoped, so a pull request could plant a
+    # binary that main and the merge queue would then run.
     - name: Set up Bun
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       with:
         bun-version-file: package.json
+        no-cache: true
 
     - name: Install Node.js
       uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
       with:
         node-version-file: .nvmrc
+        package-manager-cache: false
 
     - name: Install dependencies
       if: ${{ inputs.install == 'true' }}
       shell: bash
-      run: bun install --frozen-lockfile
+      env:
+        FRESH_INSTALL: ${{ inputs.fresh-install }}
+      run: |
+        if [[ "$FRESH_INSTALL" == 'true' ]]; then
+          existing="$(find . -name node_modules -print -quit)"
+          if [[ -n "$existing" ]]; then
+            echo "::error::Release install requires a clean checkout with no node_modules"
+            exit 1
+          fi
+          BUN_INSTALL_CACHE_DIR="$(mktemp -d)"
+          export BUN_INSTALL_CACHE_DIR
+          trap 'rm -rf -- "$BUN_INSTALL_CACHE_DIR"' EXIT
+        fi
+        bun install --frozen-lockfile --ignore-scripts
+        node .github/actions/setup/check-install.mjs
+
+    - name: Install CI tooling
+      if: ${{ inputs.install == 'ci-scripts' }}
+      shell: bash
+      run: |
+        bun install --filter @repo/ci-scripts --frozen-lockfile --ignore-scripts
+        node .github/actions/setup/check-install.mjs --ci-scripts
 
     - name: Build @repo/contracts
       if: ${{ inputs.build-contracts == 'true' }}

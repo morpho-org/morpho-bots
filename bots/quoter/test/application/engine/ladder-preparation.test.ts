@@ -1,11 +1,13 @@
+import type { Hex } from 'viem'
+
 import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk'
 import { describe, expect, test } from 'vitest'
 
 import type { OwnedOverlapBookOffer } from '../../../src/domain/intentional-overlap'
-import type { OwnedLadderPublication } from '../../../src/infrastructure/ladder/ladder-group-ownership.utils'
 
 import { prepareLadder } from '../../../src/application/engine/ladder-preparation'
 import { validateLadderConfig } from '../../../src/domain/ladder'
+import { ownedPublication } from '../../infrastructure/ladder/ladder-publication.fixtures'
 import {
   groupId,
   indexedGroup,
@@ -56,15 +58,14 @@ const quote = {
   higher: [{ index: 0, rateBps: 600n, assets: 400n }]
 }
 
-const publication: OwnedLadderPublication = {
-  marketId,
+const publication = ownedPublication({
   status: 'confirmed',
   quote,
   groups: [
     { groupId: ladderLow, side: 'lower', rungIndexes: [0], ticks: [4_520n] },
     { groupId: ladderHigh, side: 'higher', rungIndexes: [0], ticks: [4_440n] }
   ]
-}
+})
 
 /** The resting ladder: a sell at 4520 and a buy at 4440, indexed and on the takeable book. */
 const resting = (book: readonly OwnedOverlapBookOffer[] = []) => ({
@@ -73,8 +74,8 @@ const resting = (book: readonly OwnedOverlapBookOffer[] = []) => ({
     ...indexedGroup(ladderHigh, { buy: true, tick: 4_440n, maxUnits: 400n })
   ],
   book: [
-    row(false, 4_520n, ladderLow, maker, 400n),
-    row(true, 4_440n, ladderHigh, maker, 400n),
+    row(false, 4_520n, { group: ladderLow, owner: maker, units: 400n }),
+    row(true, 4_440n, { group: ladderHigh, owner: maker, units: 400n }),
     ...book
   ],
   ownership: { ladderPublications: [publication] }
@@ -82,7 +83,8 @@ const resting = (book: readonly OwnedOverlapBookOffer[] = []) => ({
 
 const prepare = (
   value: ReturnType<typeof reading>,
-  request: Partial<Parameters<typeof prepareLadder>[0]['request']> = {}
+  request: Partial<Parameters<typeof prepareLadder>[0]['request']> = {},
+  overrides: Partial<Parameters<typeof prepareLadder>[0]> = {}
 ) =>
   prepareLadder({
     reading: value,
@@ -90,7 +92,9 @@ const prepare = (
     config,
     maker,
     ratifier,
-    v0OfferGroupIds: []
+    v0OfferGroupIds: [],
+    cancellationFits: () => true,
+    ...overrides
   })
 
 const notCrossed = { crossed: false, clearable: true }
@@ -127,7 +131,7 @@ describe('prepareLadder', () => {
 
   test('clears a third-party bid through the resting sells on the lower side', () => {
     const prepared = prepare(
-      reading(resting([row(true, 4_560n, bidder, thirdParty, 900n)])),
+      reading(resting([row(true, 4_560n, { group: bidder, owner: thirdParty, units: 900n })])),
       crossedLower
     )
 
@@ -145,10 +149,13 @@ describe('prepareLadder', () => {
   })
 
   test('clears a third-party ask through the resting buys on the higher side', () => {
-    const prepared = prepare(reading(resting([row(false, 4_420n, asker, thirdParty, 900n)])), {
-      reason: 'book-crossed',
-      bookCrossedSides: ['higher']
-    })
+    const prepared = prepare(
+      reading(resting([row(false, 4_420n, { group: asker, owner: thirdParty, units: 900n })])),
+      {
+        reason: 'book-crossed',
+        bookCrossedSides: ['higher']
+      }
+    )
 
     expect(prepared).toMatchObject({
       reconciliation: { bookCrossing: { lower: notCrossed, higher: { crossed: true } } },
@@ -162,7 +169,10 @@ describe('prepareLadder', () => {
 
   test('mutates nothing for a crossing the rate window cannot clear', () => {
     expect(
-      prepare(reading(resting([row(true, 4_900n, bidder, thirdParty, 900n)])), crossedLower)
+      prepare(
+        reading(resting([row(true, 4_900n, { group: bidder, owner: thirdParty, units: 900n })])),
+        crossedLower
+      )
     ).toEqual({
       reconciliation: {
         preparedAtTimestamp: NOW,
@@ -174,7 +184,10 @@ describe('prepareLadder', () => {
 
   test('ignores a third-party dust bid', () => {
     expect(
-      prepare(reading(resting([row(true, 4_560n, bidder, thirdParty, 0n)])), crossedLower)
+      prepare(
+        reading(resting([row(true, 4_560n, { group: bidder, owner: thirdParty, units: 0n })])),
+        crossedLower
+      )
     ).toEqual({
       reconciliation: {
         preparedAtTimestamp: NOW,
@@ -188,7 +201,7 @@ describe('prepareLadder', () => {
     const prepared = prepare(
       reading({
         ownership: { ladderPublications: [publication] },
-        book: [row(true, 4_560n, bidder, thirdParty, 900n)]
+        book: [row(true, 4_560n, { group: bidder, owner: thirdParty, units: 900n })]
       }),
       crossedLower
     )
@@ -209,7 +222,7 @@ describe('prepareLadder', () => {
       prepare(
         reading({
           ownership: { ladderPublications: [publication] },
-          book: [row(true, 4_560n, bidder, thirdParty, 900n)],
+          book: [row(true, 4_560n, { group: bidder, owner: thirdParty, units: 900n })],
           consumed: { [ladderLow]: 400n }
         }),
         crossedLower
@@ -231,7 +244,7 @@ describe('prepareLadder', () => {
           consumed: 400n
         }),
         ownership: { ladderPublications: [publication] },
-        book: [row(true, 4_560n, bidder, thirdParty, 900n)],
+        book: [row(true, 4_560n, { group: bidder, owner: thirdParty, units: 900n })],
         consumed: { [ladderLow]: 0n }
       }),
       crossedLower
@@ -311,7 +324,7 @@ describe('prepareLadder', () => {
       prepare(
         reading({
           groups: indexedGroup(ownBuy, { buy: true, tick: 4_900n, maxUnits: 100n }),
-          book: [row(true, 4_900n, ownBuy, maker, 100n)]
+          book: [row(true, 4_900n, { group: ownBuy, owner: maker, units: 100n })]
         })
       )
     ).toThrow(expect.objectContaining({ operation: 'negative-spread' }))
@@ -341,6 +354,19 @@ describe('prepareLadder', () => {
     })
   })
 
+  test('refuses a tree one transaction could not cancel, counting only what the desk keeps', () => {
+    const asked: (readonly Hex[])[] = []
+    const fits = (groupIds: readonly Hex[]) => {
+      asked.push(groupIds)
+      return groupIds.length <= 2
+    }
+    const replacing = prepare(reading(resting()), {}, { cancellationFits: fits })
+    expect(asked.at(-1)).toEqual(replacing.publication?.groups.map(group => group.groupId))
+    expect(() => prepare(reading(), {}, { cancellationFits: () => false })).toThrow(
+      expect.objectContaining({ operation: 'oversized-cancellation' })
+    )
+  })
+
   test('refuses a matured market', () => {
     expect(() => prepare(reading({ timestamp: maturity + 10n }))).toThrow(
       expect.objectContaining({ operation: 'market-matured' })
@@ -362,7 +388,8 @@ describe('prepareLadder', () => {
         config: borrowingConfig,
         maker,
         ratifier,
-        v0OfferGroupIds: []
+        v0OfferGroupIds: [],
+        cancellationFits: () => true
       })
 
     test('publishes borrowing sells expiring at the cutoff while its own block is open', () => {

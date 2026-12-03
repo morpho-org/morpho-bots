@@ -5,6 +5,8 @@ import type { PreparationReading, WorldOwnership } from '../../../src/applicatio
 import type { OwnedOverlapBookOffer } from '../../../src/domain/intentional-overlap'
 import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils'
 
+import { groupStates } from '../../infrastructure/ladder/ladder-publication.fixtures'
+
 export const maker: Address = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A'
 export const thirdParty: Address = '0x00000000000000000000000000000000000000AA'
 export const ratifier: Address = '0x800B5F12A61B8198a5a6EfD794Cac6699B294d63'
@@ -77,9 +79,7 @@ export const indexedGroup = (
 export const row = (
   buy: boolean,
   tick: bigint,
-  group: Hex,
-  owner: Address,
-  units: bigint
+  { group, owner, units }: { group: Hex; owner: Address; units: bigint }
 ): OwnedOverlapBookOffer => ({ groupId: group, marketId, maker: owner, units, buy, tick })
 
 /** One preparation read at block 100, every known group's consumption zero unless given. */
@@ -99,6 +99,8 @@ export const reading = (
     bootstrapOffers: [],
     heldBuyGroups: [],
     retiredGroupIds: [],
+    ladderGroupStates: groupStates(parameters.ownership?.ladderPublications ?? []),
+    accepted: {},
     ...parameters.ownership
   }
   const groups = parameters.groups ?? []
@@ -107,7 +109,9 @@ export const reading = (
     ...ownership.bootstrapGroupIds,
     ...ownership.bootstrapOffers.map(offer => offer.groupId),
     ...ownership.ladderPublications.flatMap(publication =>
-      publication.groups.map(group => group.groupId)
+      Object.values(publication.components).flatMap(component =>
+        component.funded.map(group => group.groupId)
+      )
     )
   ]
   return {

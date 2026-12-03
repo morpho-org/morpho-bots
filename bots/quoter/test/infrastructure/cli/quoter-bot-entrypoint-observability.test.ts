@@ -22,9 +22,11 @@ describe('runQuoterBotEntrypoint observability', () => {
         }
       },
       ['ladder', '--monitor'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
-      {},
-      { record, unexpected: vi.fn(() => undefined) }
+      {
+        output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
+        runtime: {},
+        observability: { record, unexpected: vi.fn(() => undefined) }
+      }
     )
 
     expect(exitCode).toBe(0)
@@ -46,9 +48,11 @@ describe('runQuoterBotEntrypoint observability', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(error) },
       ['start'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
-      {},
-      { record: vi.fn(() => undefined), unexpected }
+      {
+        output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
+        runtime: {},
+        observability: { record: vi.fn(() => undefined), unexpected }
+      }
     )
 
     expect(exitCode).toBe(1)
@@ -68,9 +72,11 @@ describe('runQuoterBotEntrypoint observability', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(error) },
       ['setup-check'],
-      { writeOut: () => undefined, writeError: value => stderr.push(value) },
-      {},
-      { record, unexpected }
+      {
+        output: { writeOut: () => undefined, writeError: value => stderr.push(value) },
+        runtime: {},
+        observability: { record, unexpected }
+      }
     )
 
     expect(exitCode).toBe(1)
@@ -95,9 +101,11 @@ describe('runQuoterBotEntrypoint observability', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(error) },
       ['start'],
-      { writeOut: () => undefined, writeError: value => stderr.push(value) },
-      {},
-      { record, unexpected }
+      {
+        output: { writeOut: () => undefined, writeError: value => stderr.push(value) },
+        runtime: {},
+        observability: { record, unexpected }
+      }
     )
 
     expect(exitCode).toBe(1)
@@ -126,9 +134,11 @@ describe('runQuoterBotEntrypoint observability', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(error) },
       ['start'],
-      { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
-      {},
-      { record: vi.fn(() => undefined), unexpected }
+      {
+        output: { writeOut: value => stdout.push(value), writeError: value => stderr.push(value) },
+        runtime: {},
+        observability: { record: vi.fn(() => undefined), unexpected }
+      }
     )
 
     expect(exitCode).toBe(1)
@@ -145,9 +155,11 @@ describe('runQuoterBotEntrypoint observability', () => {
     const exitCode = await runQuoterBotEntrypoint(
       { run: async () => Promise.reject(new ConfigFileError('malformed')) },
       ['start'],
-      { writeOut: () => undefined, writeError: value => stderr.push(value) },
-      {},
-      { record: vi.fn(() => undefined), unexpected }
+      {
+        output: { writeOut: () => undefined, writeError: value => stderr.push(value) },
+        runtime: {},
+        observability: { record: vi.fn(() => undefined), unexpected }
+      }
     )
 
     expect(exitCode).toBe(1)

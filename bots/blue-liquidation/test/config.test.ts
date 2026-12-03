@@ -190,7 +190,7 @@ describe('loadConfig', () => {
   ])('never echoes a credentialed %s without a scheme', name => {
     for (const value of ['user:s3cret@rpc.example/v2', 's3cret@rpc.example/v2/k3y']) {
       const { error } = tryCatch(() => loadConfig(baseEnv({ [name]: value })))
-      expect(String(error)).toBe(`Error: ${name} is not a valid http(s) URL`)
+      expect(String(error)).toBe(`InvalidConfigError: ${name} is not a valid http(s) URL`)
     }
   })
 
