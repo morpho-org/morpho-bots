@@ -36,7 +36,6 @@ export type CreateLoggerOptions = {
   env?: Record<string, string | undefined>
 }
 
-// Convert bigint fields to decimal strings at any depth before passing data to loglayer.
 // Both stderr and Better Stack JSON serialization reject raw bigints.
 function toJsonSafe(fields: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(
@@ -54,6 +53,9 @@ function formatTime(date: Date) {
   return `${iso.slice(5, 10)} ${iso.slice(11, 19)}`
 }
 
+/** The live log's lines: only `tools/realtime-app` reads them, and from Better Stack. */
+const LIVE_PREFIX = 'live.'
+
 // Send all levels to stderr in the existing JSON envelope. Keep stdout for program output;
 // the built-in console transport would reshape the event.
 function stderrTransport(): LogLayerTransport {
@@ -61,9 +63,10 @@ function stderrTransport(): LogLayerTransport {
     id: 'stderr',
     shipToLogger: ({ logLevel, messages, data }: LogLayerTransportParams) => {
       const event = messages.map(part => String(part)).join(' ')
-      console.error(
-        JSON.stringify({ level: logLevel, time: formatTime(new Date()), event, ...data })
-      )
+      if (!event.startsWith(LIVE_PREFIX))
+        console.error(
+          JSON.stringify({ level: logLevel, time: formatTime(new Date()), event, ...data })
+        )
       return messages
     }
   })
@@ -117,13 +120,13 @@ function betterStackTransport(
 }
 
 /**
- * JSON-line structured logger. Each call emits a single
- * `{ level, time, event, ...context, ...fields }` line to stderr (`time` is `MM-DD HH:MM:SS` UTC);
- * `event` is one of the stable keys documented in the bot's observability table.
+ * JSON-line structured logger. Each operator event emits a single
+ * `{ level, time, event, ...context, ...fields }` line to stderr (`time` is `MM-DD HH:MM:SS` UTC).
  * Lines below `minLevel` are dropped before they reach any sink. When both `BETTERSTACK_SOURCE_TOKEN`
- * and `BETTERSTACK_INGESTING_HOST` are set, the same records are ALSO shipped to BetterStack
- * in-process (best-effort, off the critical path); unset ⇒ no transport, no network. Bind wide-log
- * context (e.g. `{ bot, chainId }`) via `options.context` so every line carries it.
+ * and `BETTERSTACK_INGESTING_HOST` are set, every line is ALSO shipped to BetterStack in-process
+ * (best-effort, off the critical path); unset ⇒ no transport, no network. A live log's `live.*` line
+ * goes to BetterStack only, so nowhere when shipping is off. Bind wide-log context (e.g.
+ * `{ bot, chainId }`) via `options.context` so every line carries it.
  */
 export function createLogger(
   minLevel: LogLevel = 'info',
@@ -142,7 +145,7 @@ export function createLogger(
     errorFieldName: 'code',
     errorSerializer: rpcFailureCode,
     // viem-dlc's failover records each failed branch's error name and message, which carry the
-    // endpoint's URL and its response (APPS-2582).
+    // endpoint's URL and its response.
     plugins: [
       {
         onContextCalled: context =>
@@ -162,7 +165,6 @@ export function createLogger(
     (level: LogLevel) =>
     (event: string, fields: Record<string, unknown> = {}) => {
       if (LEVEL_RANK[level] < threshold) return
-      // Flatten bigints BEFORE loglayer so both the stderr line and the BetterStack payload serialize.
       layer.withMetadata(toJsonSafe(fields))[level](event)
     }
 

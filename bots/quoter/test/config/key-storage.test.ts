@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { inspect } from 'node:util'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { loadConfigurationSources } from '../../src/config/config-source.utils'
 import { ConfigService } from '../../src/config/config.service'
 import { ConfigValidationError } from '../../src/errors'
 
@@ -206,11 +207,14 @@ describe('signer key storage configuration', () => {
     ).toThrow(expect.objectContaining({ field, reason: 'out-of-range' }))
   })
 
-  test('rejects the removed middleware signing method', () => {
-    expect(() =>
-      ConfigService.from({ ...baseEnvironment, KEY_STORAGE_METHOD: 'middleware' })
-    ).toThrow(expect.objectContaining({ field: 'KEY_STORAGE_METHOD', reason: 'unsupported' }))
-  })
+  test.each([false, true])(
+    'rejects the removed middleware signing method (read-only: %s)',
+    readOnly => {
+      expect(() =>
+        ConfigService.from({ ...baseEnvironment, KEY_STORAGE_METHOD: 'middleware' }, { readOnly })
+      ).toThrow(expect.objectContaining({ field: 'KEY_STORAGE_METHOD', reason: 'unsupported' }))
+    }
+  )
 
   test('ignores ambient AWS region and blank companion sentinels outside KMS mode', () => {
     const config = ConfigService.from({
@@ -223,6 +227,38 @@ describe('signer key storage configuration', () => {
 
     expect(config.identity).toMatchObject({ method: 'private-key', privateKey })
   })
+
+  test.each([
+    ['YAML alone', {}],
+    ['an environment KMS key', { AWS_KMS_KEY_ID: 'alias/environment-maker' }]
+  ])(
+    'read-only mode keeps a YAML AWS method over %s, without key material, and drops the maker reserve',
+    async (_source, environment) => {
+      const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-key-storage-read-only-'))
+      directories.push(directory)
+      const path = join(directory, 'operator.yaml')
+      await writeFile(
+        path,
+        configurationYaml(
+          `  makerAddress: ${baseEnvironment.MAKER_ADDRESS}\n  keyStorageMethod: aws\n  awsKmsKeyId: alias/yaml-maker\n  awsRegion: eu-west-1`
+        )
+      )
+
+      const source = await loadConfigurationSources(environment, {
+        configPath: path,
+        readOnly: true
+      })
+      const config = await ConfigService.load(environment, { configPath: path, readOnly: true })
+
+      expect(source.values.KEY_STORAGE_METHOD).toBe('aws')
+      expect(source.values).not.toHaveProperty('AWS_KMS_KEY_ID')
+      expect(source.values).not.toHaveProperty('AWS_REGION')
+      expect(config.identity).toEqual({ readOnly: true, maker: baseEnvironment.MAKER_ADDRESS })
+      expect(config.setup.signerMode).toBe('read-only')
+      expect(config.setup.declaredSignerMode).toBe('aws')
+      expect(config.setup.nativeReserve).toBeUndefined()
+    }
+  )
 
   test('read-only mode ignores conflicting ambient environment signer sources', () => {
     const config = ConfigService.from(

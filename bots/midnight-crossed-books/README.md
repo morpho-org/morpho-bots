@@ -6,10 +6,12 @@ a profitable one.
 
 ## How it works
 
-The bot runs on the bot framework: the engine, the transaction kernel and the controller's task
-family ([`docs/framework/AUTHORING.md`](../../docs/framework/AUTHORING.md)). Its key is used only
+The bot runs on the bot framework: the [engine](../../framework/engine/SPEC.md), the
+[transaction kernel](../../framework/kernel/SPEC.md) and the [controller](../../framework/controller/SPEC.md)'s
+task family. Its key is used only
 through the kernel, and the `crossed-books` validator in `@repo/validators` reads every transaction
-before the kernel signs it.
+before the kernel signs it. [`GRAPH.md`](./GRAPH.md) lists every node, read and effect in the graph,
+generated from its listing fixture.
 
 - **Scan.** Every `SCAN_INTERVAL_MS`, at the kernel's head, the bot reads every listed market's book
   sides, matches them (`MatchingService`), encodes `resolve` with `MIN_PROFIT_ASSETS` as its floor,
@@ -85,8 +87,10 @@ Write mode also requires these, with no defaults:
 - `KERNEL_ENROLLMENT` — `enrolling` for the first start of an account, `enrolled` after.
 - `JOURNAL_RUN_CAP_BYTES` — the size at which a run's journal stops the bot cleanly.
 - `BUILD_REVISION` and `BUILD_IMAGE_TAG` — the build the journal names; the image sets them.
-- `CPU_PROFILE` — optional; `on` adds a bounded CPU profile, logged as `process.profile`, every
-  15 minutes and when the event loop stalls. `process.health` logs every minute regardless.
+
+Write mode also reads the optional `CPU_PROFILE`: `on` adds a bounded CPU profile, logged as
+`process.profile`, every 15 minutes and when the event loop stalls, at most once per 5 minutes.
+`process.health` logs every minute regardless.
 
 Readonly mode needs `SIMULATION_CALLER_ADDRESS` instead: the non-zero public EOA that would execute
 resolutions in write mode, so `msg.sender`, profit transfers and reverts match execution without
@@ -117,11 +121,9 @@ To send profitable resolutions instead, run write mode with the variables above,
 
 ## Deploy
 
-The bot is not deployed yet. It will run on the AWS `tools` EKS cluster, deployed by Argo CD from the
-chart at [`helm/midnight-crossed-books`](./helm/midnight-crossed-books); the Argo CD applications
-live in `morpho-org/morpho-infra` under `gitops/tools`. ECR `bots/midnight-crossed-books` images are
-published by `.github/workflows/publish-liquidation-ecr.yml`, and a merged PR whose description says
-`Releases crossed-books` adds its release tag to that image.
+No instance of the bot runs yet. The chart at [`helm/midnight-crossed-books`](./helm/midnight-crossed-books)
+runs it as a StatefulSet. Morpho's own deployment of the bot, with its cluster, release pins, secret names, access and
+journal retrieval, is documented in `deploy/README.md`, which is not published.
 
 ### Release values
 
@@ -154,7 +156,7 @@ to stop, so the kernel can settle what it has in flight.
 
 The ExternalSecret reads `RPC_URL`, optional `RPC_URL_FALLBACK`, `RESOLVER_PRIVATE_KEY` (unless
 readonly), and optionally `MORPHO_API_KEY`, `BETTERSTACK_SOURCE_TOKEN`, `BETTERSTACK_INGESTING_HOST` and
-`BETTERSTACK_HEARTBEAT_URL` from Secrets Manager `midnight-crossed-books/<env>/8453/runtime`. Dev and
+`BETTERSTACK_HEARTBEAT_URL` from the AWS Secrets Manager secret named by `runtimeSecret.key`. Dev and
 production hold distinct keys, and no other bot signs with this one: a send from it outside the kernel
 moves the nonce past its ledger.
 
@@ -175,9 +177,7 @@ the current window with no operator step.
 
 ### Journal
 
-The journal is one file per run under `$KERNEL_STATE_DIR/journal`. To get a run's journal after an
-incident, ask Platform to follow
-[Copy a run's journal off a bot pod](../../docs/JOURNAL-RETRIEVAL.md).
+The journal is one file per run under `$KERNEL_STATE_DIR/journal`.
 
 ## Observability
 
@@ -194,7 +194,8 @@ liquidator's `id`, which is `marketId:borrower`.
 
 In write mode the `live.*` lines are the live log (`declareLiveLog` in `@repo/kit`), read back by
 the live view. They name nodes, keys and statuses, and show only the values of `resolutions.phase`
-and `kernel.health`, never a resolution's calldata.
+and `kernel.health`, never a resolution's calldata. They go to Better Stack only, and nowhere when
+shipping is off.
 
 ## Test
 

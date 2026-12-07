@@ -41,7 +41,7 @@ type OwnedState = Readonly<{
   entries: Readonly<
     Record<
       string,
-      Pick<Entry, 'spec' | 'state' | 'intentId' | 'origin' | 'compensate' | 'retireEvidence'>
+      Pick<Entry, 'spec' | 'state' | 'intentId' | 'origin' | 'compensate' | 'neutralizedAt'>
     >
   >
   plans: KernelState['plans']
@@ -78,7 +78,7 @@ const retiredUnitsCapped = (group: KernelGroup) => {
 const ladderGroupState = (state: OwnedState | undefined, groupId: Hex): LadderGroupState => {
   const entry = state?.entries[midnightCommitmentId(groupId)]
   if (entry?.state === 'revoking')
-    return entry.retireEvidence === undefined ? 'withdrawing' : 'cancelled'
+    return entry.neutralizedAt === undefined ? 'withdrawing' : 'cancelled'
   if (entry?.state === 'exposed' || entry?.state === 'live')
     return entry.compensate ? 'withdrawing' : 'live'
   return 'pending'

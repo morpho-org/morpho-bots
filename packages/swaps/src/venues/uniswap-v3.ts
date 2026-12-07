@@ -6,7 +6,6 @@ import type { QuoteParameters, Swap } from '../types'
 
 import { BPS } from '../constants'
 
-/** The Uniswap-V3 arm of the per-collateral swap config. */
 type UniswapV3Entry = { router: Address; fee: number }
 
 // Uniswap `SwapRouter02` (`IV3SwapRouter`) `exactInputSingle`. NOTE: SwapRouter02 dropped the
@@ -42,9 +41,10 @@ export const SWAP_AMOUNT_IN_OFFSET = 132n
 /**
  * Builds the Uniswap-V3 single-hop {@link Swap} locally — no API, no key. `amountIn` is left at `0n`
  * and bound to the Executor's live collateral balance at exec time (`source: 'balance'`), so it
- * tolerates any onchain seize derivation or dust. The `amountOutMinimum` is the operator's slippage
- * tolerance applied to the lens's fresh oracle price; it fails closed — if the pool can't fill it the
- * swap reverts mid-liquidation and the whole tx rolls back (a missed liquidation, never a loss).
+ * tolerates any onchain seize derivation or dust. The `amountOutMinimum` is `slippageBps` applied
+ * to the oracle reference; it fails closed — if the pool can't fill it the swap reverts
+ * mid-liquidation and the whole tx rolls back (a missed liquidation; a mined revert still incurs
+ * transaction fees).
  */
 export function quoteUniswapV3(entry: UniswapV3Entry, params: QuoteParameters): Swap {
   const amountOutMinimum = (params.referenceAmountOut * (BPS - BigInt(params.slippageBps))) / BPS

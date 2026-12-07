@@ -639,7 +639,7 @@ describe('kernel recovery under a base-fee spike', () => {
     const waitingFrom = chain.height
     await until(() => chain.height >= waitingFrom + 4 * config.stuckBlocks, 'more heads')
     expect(refused.length).toBeGreaterThan(1)
-    expect(state().entries[QUOTE]).toMatchObject({ recoveryAttempts: 1, stuck: false })
+    expect(state().entries[QUOTE]).toMatchObject({ recoveryAttempts: 1, exhausted: false })
     expect(atCeiling()).toBe(true)
   }, 15_000)
 })

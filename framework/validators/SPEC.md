@@ -13,6 +13,7 @@ section below is that validator's whole claim.
   (`RECORD_READINGS=1` adds a version or case and never rewrites one).
 - Run them with `bun run --cwd framework/validators test` and
   `bun run --cwd framework/validators typecheck`.
+- The [framework glossary](../kernel/GLOSSARY.md) defines the terms the framework's packages share.
 
 ## 1. What every validator here guarantees
 
@@ -28,7 +29,7 @@ section below is that validator's whole claim.
 
 Both validators below claim a vault's own reallocation call, and share two properties:
 
-- **Nothing is committed.** An allowed call reads as creating, exposing, carrying, retiring and
+- **It creates no commitment.** An allowed call reads as creating, exposing, carrying, retiring and
   consuming nothing. A reallocation moves the vault's own assets, so the account holds nothing a
   later crash could leave exposed, and `confirm` accepts any successful receipt ("reads a
   reallocation within the vault configuration as creating no commitment", "reads a reallocation
@@ -148,14 +149,14 @@ needs this validator and not the reference model's.
 - every trailing call sweeps a distinct token, the Executor's whole balance of it, to the account,
   and together they cover the loan token, the collateral token and every token the callback
   approved ("reads as recorded under");
-- or, on Midnight only, the liquidation is a bad-debt write-off: nothing seized or repaid, paid to
-  the account, no callback, no trailing call ("reads as recorded under").
+- or, on Midnight only, the liquidation is a bad-debt write-off: nothing seized or repaid, the
+  account as receiver, no callback, no trailing call ("reads as recorded under").
 
 The recorded readings pin, for each protocol, a liquidation that sweeps both tokens and a refusal
 for most bullets above. The limits on a single callback step (its value and context, its
 placeholders, a vault exit's receiver) are not recorded (untested). `confirm`
-accepts any receipt, since nothing is committed ("treats every receipt as confirming, since a
-liquidation promises no commitment").
+accepts any receipt, since the call creates no commitment ("treats every receipt as confirming,
+since a liquidation promises no commitment").
 
 **Refuses** anything else, including a non-transaction payload, a transaction to any target but
 `executor` (so a direct `read` refuses what `claims` would not claim), value on the outer call, an account
@@ -185,8 +186,8 @@ puts nothing of the account's at risk but its fee, and creates no commitment (re
 
 `minimumProfit` is not bounded: the resolver reverts any resolution that earns nothing, and the
 kernel's simulation stops it before signing ("reads as recorded under"). `confirm` accepts any
-receipt, since nothing is committed ("treats every receipt as confirming, since a resolution
-promises no commitment").
+receipt, since the call creates no commitment ("treats every receipt as confirming, since a
+resolution promises no commitment").
 
 **Refuses** anything else, including a non-transaction payload, a transaction to any other target,
 value on the call, another resolver function, and calldata that is not hex, is cut short or
@@ -214,13 +215,13 @@ byte for byte, with no witness, where:
   order as Midnight requires, and its id is allowlisted. The SDK sorts collaterals before hashing, so
   without the order check a reordered market would hash to an allowlisted id that is not its own
   ("refuses %s": a market on another chain, on another Midnight, not allowlisted; "refuses a
-  withdrawal naming its collaterals out of order");
+  redemption naming its collaterals out of order");
 - `units` is positive ("refuses %s": a withdrawal of zero units).
 
 `units` has no upper bound here: Midnight reverts any amount above the maker's credit or the market's
 `withdrawable`, and the kernel's simulation stops it before signing (review). `confirm` accepts any
-successful receipt, since nothing is committed ("reads a withdrawal of the maker's credit to the
-maker as committing nothing, and confirms it").
+successful receipt, since the redemption creates no commitment ("reads a redemption of the maker's
+credit to the maker as creating no commitment, and confirms it").
 
 **Refuses** a `withdraw` inside a `multicall`, with value, with trailing calldata, with a witness, or
 to any target but this chain's Midnight ("refuses %s"). The quoter's signer policy pins the
@@ -230,20 +231,19 @@ to any target but this chain's Midnight ("refuses %s"). The quoter's signer poli
 
 ## What is deliberately left out
 
-- **Roles and timelocks.** Neither validator checks that the account holds the allocator role, or
-  that a cap change is pending. The vault reverts such a call, and the kernel's simulation catches
-  the revert before signing.
+- **Roles and timelocks.** Neither reallocation validator checks that the account holds the
+  allocator role, or that a cap change is pending. The vault reverts such a call, and the kernel's
+  simulation catches the revert before signing.
 - **Economic judgement.** Whether a reallocation is worth its gas, or moves toward a better rate, is
   the bot's strategy. A validator bounds what the call may do, not whether it should be sent.
 - **Venue steps.** A liquidation's swap steps inside the callback stay opaque. The validator bounds
   what they splice and what is swept after them, but not where a venue sends what the callback lets
   it pull: an approval may name any spender, and an opaque step may name any recipient. The kernel's
   simulation only checks that the whole call does not revert. So the router a venue adapter selects,
-  sometimes supplied by its quote API, is trusted, as it is on the liquidator before this port. What
-  a misbehaving router can take is bounded by the liquidation's own proceeds only while the shared
-  Executor holds nothing beforehand and no callback target holds an allowance or other permission
-  over the account's assets; the repay must still succeed. These are operating assumptions, not
-  checks (review).
+  sometimes supplied by its quote API, is trusted. What a misbehaving router can take is bounded by
+  the liquidation's own proceeds only while the shared Executor holds nothing beforehand and no
+  callback target holds an allowance or other permission over the account's assets; the repay must
+  still succeed. These are operating assumptions, not checks (review).
 - **Sweeps that return `false`.** The Executor ignores an ERC-20 `transfer`'s return value, so a token
   that returns `false` instead of reverting would leave its sweep in the Executor, where anyone can
   call it (review).

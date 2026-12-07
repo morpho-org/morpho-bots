@@ -22,9 +22,9 @@ This package is operational code, but it is still intentionally narrow:
   collateral list.
 - Discovery is backed by the markets liquidation-candidates HTTP API — an over-inclusive candidate
   feed the bot filters to the whitelist and re-reads onchain before acting.
-- Execution tries **all enabled venues and uses the best** (LiFi / 0x / 1inch swap aggregators).
-  Venues are enabled by the presence of their API key (LiFi also via `ENABLE_LIFI`, since it works
-  keyless) — there is no per-collateral routing file. The best venue
+- Execution tries **all enabled venues and uses the best** (LiFi / 0x / 1inch / Rialto swap
+  aggregators). Venues are enabled by the presence of their API key (LiFi also via `ENABLE_LIFI`,
+  since it works keyless) — there is no per-collateral routing file. The best venue
   per collateral→loan pair and size is picked from a cached, rate-limited, log-scaled indicative probe;
   the position itself is then firm-quoted once against the chosen venue, falling through to the
   runner-up venue on failure (coverage-first). Uniswap-direct is not a candidate here — aggregators
@@ -58,7 +58,7 @@ encodes and simulates one liquidation. Around them:
 
 - `discovery/` — candidate borrowers, listed markets and token prices from the Morpho API.
 - `state/` — the deployless lens that reads each position's live Midnight state.
-- `runner/` and `sizing/` — pure eligibility, profitability, ranking and seize-exact sizing;
+- `runner/` and `sizing/` — pure eligibility, profitability, ranking and sizing;
   `liquidation.ts` applies them to one position reading.
 - `execution/` — the Executor calldata and the swap step; `quotes.ts` composes venue quoting.
 - `generated/` — the API client; `constants.ts` and `stats.ts` — protocol constants and
@@ -66,9 +66,9 @@ encodes and simulates one liquidation. Around them:
 
 ## Prerequisites
 
-- Node.js `24.22.3` (`nvm use` from the repo root).
-- Bun `1.4.5` (package manager), Node `24.22.3`.
-- A Base RPC URL.
+- Node.js `24.23.0` (`nvm use` from the repo root).
+- Bun `1.4.5` (package manager), Node `24.23.0`.
+- An RPC URL for the configured chain.
 - A funded liquidator EOA private key.
 - A deployed permissionless Executor contract. If `EXECUTOOOR_ADDRESS` is unset, the bot uses the
   deterministic address derived by `@repo/contracts`; startup still requires code to exist there.
@@ -77,10 +77,11 @@ encodes and simulates one liquidation. Around them:
   a comma-separated list of endpoints whose whitelists are unioned). An endpoint that needs a key
   takes it from `MORPHO_API_KEY`.
 - At least one enabled venue to swap-liquidate a collateral that is not the loan token:
-  `ENABLE_LIFI=true` (or a `LIFI_API_KEY`), `ZEROX_API_KEY`, and/or `ONEINCH_API_KEY`. With none
-  enabled the bot refuses to start unless `ALLOW_BAD_DEBT_ONLY=true` is set — and even then it is not
-  limited to bad debt: it still discovers positions, realizes bad debt, **and liquidates
-  loan-as-collateral slots**, which need no venue at all.
+  `ENABLE_LIFI=true` (or a `LIFI_API_KEY`), `ZEROX_API_KEY`, `ONEINCH_API_KEY`, and/or
+  `RIALTO_API_KEY` on a chain Rialto quotes on. With none enabled the bot refuses to start unless
+  `ALLOW_BAD_DEBT_ONLY=true` is set — and even then it is not limited to bad debt: it still discovers
+  positions, realizes bad debt, **and liquidates loan-as-collateral slots**, which need no venue at
+  all.
 
 Never commit `.env` files, private keys, or RPC credentials.
 
@@ -92,7 +93,7 @@ Environment variables:
 | --------------------------------------------------------- | -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `CHAIN_ID`                                                | yes      | —                                     | Must be in the chain map: `8453` (Base) or `1` (Ethereum mainnet). Selects the deployment address and the chain tuning row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `RPC_URL`                                                 | yes      | —                                     | RPC for the configured chain, used for reads, simulation, and sends. Must be a full RPC that relays `eth_sendRawTransaction` — a read-only relay that acks sends without forwarding them to the sequencer would leave every tx unmined.                                                                                                                                                                                                                                                                                                                                                                                        |
-| `RPC_URL_FALLBACK`                                        | no       | —                                     | Optional fallback RPC for the signer's transport.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `RPC_URL_FALLBACK`                                        | no       | —                                     | Optional failover RPC for reads, simulation, and transaction preparation. A signed transaction is broadcast through `RPC_URL` alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `LIQUIDATOR_PRIVATE_KEY`                                  | yes      | —                                     | `0x`-prefixed 32-byte private key for the sender EOA.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `EXECUTOOOR_ADDRESS`                                      | no       | derived                               | Override for the shared Executor address.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `MORPHO_API_KEY`                                          | no       | —                                     | Morpho API key, sent as `x-api-key` on every Morpho API request (candidates, tokens, markets) when set. Needed only for an endpoint that requires one; request one from Morpho.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -104,6 +105,7 @@ Environment variables:
 | `ONEINCH_API_KEY`                                         | cond.    | —                                     | Enables the `1inch` venue when set. Read at point of use; never stored on config or logged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `ENABLE_LIFI`                                             | no       | `false`                               | Enables the keyless `lifi` venue. Also implicitly enabled when `LIFI_API_KEY` is set.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `LIFI_API_KEY`                                            | no       | —                                     | Optional; LiFi routes keyless, a key only raises its rate limits (and enables the venue). Read at point of use; never logged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `RIALTO_API_KEY`                                          | no       | —                                     | Enables the `rialto` venue, which quotes only on a chain with a router pinned in `@repo/swaps` (`RIALTO_ROUTER`). The shipped chain map has no such chain, so on Base or mainnet the bot refuses to start with the key set. Read at point of use; never logged.                                                                                                                                                                                                                                                                                                                                                                |
 | `ALLOW_BAD_DEBT_ONLY`                                     | no       | `false`                               | When no venue is enabled, the bot refuses to start unless this is `true` (it then discovers positions, realizes bad debt, and liquidates loan-as-collateral slots, which need no route; it never swap-liquidates, and an unwrap chain counts as a swap here).                                                                                                                                                                                                                                                                                                                                                                  |
 | `ZEROX_BASE_URL` / `ONEINCH_BASE_URL` / `LIFI_BASE_URL`   | no       | public                                | Optional venue API host overrides. The 1inch default is `https://api.1inch.com`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXCLUDE_COLLATERALS`                                     | no       | —                                     | Comma-separated collateral addresses the bot must never seize/hold — skipped (no quote) even in a listed market.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -111,7 +113,6 @@ Environment variables:
 | `MAX_GAS_LIMIT`                                           | yes      | —                                     | Ceiling on a signed transaction's gas limit, enforced by the signing policy. Caps the units, not the cost. Must be at least `21000`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `MAX_SPEND_ETH`                                           | yes      | —                                     | Ceiling on `gas x maxFeePerGas` for one transaction, in ETH — the bound on what a single tx can cost, enforced by the signing policy and reserved by the kernel per unresolved nonce. With `MAX_FEE_GWEI` it must fund a nonce fill and a step bid one bump below it, or the bot refuses to start.                                                                                                                                                                                                                                                                                                                             |
 | `LOG_LEVEL`                                               | no       | `info`                                | One of `debug`, `info`, `warn`, `error`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `CACHE_DIR`                                               | no       | `.cache`                              | Soltag/deployless cache directory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `QUOTE_TIMEOUT_MS`                                        | no       | `2500`                                | Per-quote HTTP deadline (the firm quote runs inside a position's preparation).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `HTTP_RPS` / `HTTP_BURST`                                 | no       | `2` / `5`                             | Per-venue token-bucket refill rate and burst for FIRM quotes. The 1inch free tier is 1 RPS — set `HTTP_RPS=1` if you only use 1inch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `PROBE_HTTP_RPS`                                          | no       | `1`                                   | Per-venue token-bucket rate for BACKGROUND probes, on a separate client so probe bursts never queue ahead of a live firm quote.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -370,7 +371,7 @@ For a live run, remove `--dry-run` and either answer the confirmation prompt or 
 Before sending any transaction, the script checks:
 
 - the local `toId` and tick math against the deployed Midnight contract;
-- the requested swap route exists in the same config shape the bot uses;
+- the `--config` file has a Uniswap V3 route for the collateral;
 - the estimated total spend is below `--max-spend-eth` (default `0.05`);
 - Wallet A and Wallet B each have enough ETH for their own WETH deposits plus gas headroom.
 
@@ -378,7 +379,7 @@ Useful options:
 
 | Option               | Default     | Purpose                                                                   |
 | -------------------- | ----------- | ------------------------------------------------------------------------- |
-| `--config`           | required    | Swap config JSON path. Must include the route the prod bot will use.      |
+| `--config`           | required    | The tool's own Uniswap V3 route file, which the bot doesn't read.         |
 | `--pair`             | `WETH/USDC` | Token pair to seed. Supported symbols are defined in the script.          |
 | `--count`            | `100`       | Number of positions/markets to create.                                    |
 | `--drawdown-bps`     | `0`         | Price drop needed before the positions become liquidatable.               |
@@ -389,6 +390,41 @@ Useful options:
 | `--max-spend-eth`    | `0.05`      | Abort if estimated Wallet A + Wallet B ETH spend exceeds this cap.        |
 | `--dry-run`          | `false`     | Print the plan and send no transactions.                                  |
 | `--yes`              | `false`     | Skip the live-run confirmation prompt.                                    |
+
+### Seeding a loan-as-collateral position
+
+`seed:loan-collateral` opens one real loan-as-collateral borrow position on Base. The position stays
+healthy, so it becomes liquidatable only after its market matures, and then exercises the bot's
+swap-free path. The script creates no market. Pass `--market`, a market the bot lists whose loan
+token is Base USDC, with a collateral slot holding the loan token itself under an identity oracle, no
+enter or liquidator gate, and at least 10 minutes to maturity. Pass `--markets-api`, one exact
+endpoint from the target bot's `MARKETS_API_URL`; the script refuses a market that endpoint doesn't
+list. An origin alone drops any path prefix, so the script could check a different list. Like
+`seed:positions`, it sends real transactions from `PRIVATE_KEY_LENDER` and `PRIVATE_KEY_BORROWER`.
+Wallet A funds the bid and, when Wallet B lacks it, Wallet B's USDC collateral. Each wallet pays its
+own gas.
+
+```sh
+RPC_URL=https://base-mainnet.example \
+PRIVATE_KEY_LENDER=0x... \
+PRIVATE_KEY_BORROWER=0x... \
+bun run seed:loan-collateral \
+  --markets-api https://…/v0/midnight/markets \
+  --market 0x… \
+  --face-usdc 0.7 \
+  --dry-run
+```
+
+| Option                      | Default              | Purpose                                                                                             |
+| --------------------------- | -------------------- | --------------------------------------------------------------------------------------------------- |
+| `--market`                  | required             | Id of the listed market to borrow in.                                                               |
+| `--markets-api`             | required             | One exact endpoint from the target bot's `MARKETS_API_URL`.                                         |
+| `--face-usdc`               | `0.7`                | Debt owed at maturity, in USDC.                                                                     |
+| `--collateral-multiple-bps` | `10500`              | Collateral as a multiple of the health minimum, in bps: `10000` posts the minimum, `10500` adds 5%. |
+| `--price-wad`               | `995000000000000000` | Offer price per unit of face value, scaled by 1e18, rounded up to a tick.                           |
+| `--max-spend-usdc`          | `5`                  | Abort if the plan needs more USDC across both wallets.                                              |
+| `--dry-run`                 | `false`              | Run the preflight checks, print the plan, and send nothing.                                         |
+| `--yes`                     | `false`              | Skip the live-run confirmation prompt.                                                              |
 
 ## Running with Docker Compose
 
@@ -427,22 +463,9 @@ export ALLOW_BAD_DEBT_ONLY_1=true   # run a chain unarmed, with no venue key
 
 ## Deploying
 
-The bot runs on the AWS tools Kubernetes cluster, one StatefulSet per chain, deployed by Argo CD
-from the chart at [`helm/midnight-liquidation`](./helm/midnight-liquidation). The Argo CD
-applications live in morpho-infra:
-
-- `dev-8453` follows `bots` main and is the staging deployment. Its `env` and `replicas` move to
-  the deployment config's `values-dev-8453.yaml` before this bot's kernel release lands there.
-- `prd-1` and `prd-8453` read the chart and values from `bots` main too, so a chart change reaches
-  production on merge. Both read one production
-  pin, so they move together. The platform team owns their `replicas`, the production kill switch,
-  in morpho-infra.
-
-Every push to main publishes `bots/midnight-liquidation:<commit>` to ECR, built with
-`BUILD_REVISION=<commit>`. A `Releases midnight-liq` release's `Image` job adds the tag
-`midnight-liq-<PR#>` to that image. Pin a release tag in the deployment config only after its
-release's `Image` job succeeded: a pin to a tag with no image takes the bot offline. Rollback pins an
-earlier image.
+The chart at [`helm/midnight-liquidation`](./helm/midnight-liquidation) runs the bot as one
+StatefulSet per chain. Morpho's own deployment of the bot, with its cluster, release pins, secret names, access and
+journal retrieval, is documented in `deploy/README.md`, which is not published.
 
 ### Release values
 
@@ -459,9 +482,8 @@ refuses to start without any one of them:
 | `MAX_GAS_LIMIT`       | `15000000`                               | `8000000`                    |
 | `KERNEL_ENROLLMENT`   | `enrolling`, then `enrolled` (see below) | `enrolling`, then `enrolled` |
 
-At these values one transaction costs at most 0.0075 ETH on Base and 0.4 ETH on mainnet. The old
-bot also reads `MAX_FEE_GWEI`, so set these values in the same change that pins the kernel image:
-set ahead of it, they retune the old bot. Other non-secret settings from
+At these values one transaction's gas costs at most 0.0075 ETH on Base and 0.4 ETH on mainnet; Base
+also charges its L1 data fee beside gas. Other non-secret settings from
 [Configuration](#configuration), such as `LOG_LEVEL` or `ALLOW_BAD_DEBT_ONLY`, also go in `env`.
 
 The chart sets `KERNEL_STATE_DIR=/repo/state`, where it mounts the state volume, and
@@ -471,8 +493,8 @@ render fails if either is empty, or if `state.journalRunCapBytes` is not a quote
 
 ### Runtime secret
 
-Each release reads the AWS Secrets Manager secret `midnight-liquidation/<env>/<chainId>/runtime`
-(`eu-west-3`), named by `runtimeSecret.key`, into the pod's environment. It is a JSON object with
+Each release reads the AWS Secrets Manager secret named by `runtimeSecret.key` (`eu-west-3`) into
+the pod's environment. It is a JSON object with
 unsuffixed keys:
 
 - `RPC_URL`, and optionally `RPC_URL_FALLBACK`.
@@ -480,9 +502,11 @@ unsuffixed keys:
   an endpoint that needs it. Each bot holds its own key.
 - `LIQUIDATOR_PRIVATE_KEY`. Dev and production hold distinct keys, and two releases on one chain
   never share one: each pod keeps its own nonce.
-- The venue keys: `ZEROX_API_KEY`, `ONEINCH_API_KEY`, `LIFI_API_KEY`. Each one enables its venue, and
-  `ENABLE_LIFI=true` in `env` enables LiFi without a key. A release with no venue sets
-  `ALLOW_BAD_DEBT_ONLY=true` in `env`, or the bot refuses to start.
+- The venue keys: `ZEROX_API_KEY`, `ONEINCH_API_KEY`, `LIFI_API_KEY`, `RIALTO_API_KEY`. Each one
+  enables its venue, and `ENABLE_LIFI=true` in `env` enables LiFi without a key. A release with no
+  venue sets `ALLOW_BAD_DEBT_ONLY=true` in `env`, or the bot refuses to start. Leave
+  `RIALTO_API_KEY` out on Base and mainnet: Rialto doesn't quote there, so the bot refuses to start
+  with it set.
 - `BETTERSTACK_SOURCE_TOKEN` and `BETTERSTACK_INGESTING_HOST`, and optionally
   `BETTERSTACK_HEARTBEAT_URL`.
 
@@ -490,7 +514,7 @@ The ExternalSecret refreshes it every five minutes, and a change restarts the po
 
 ### Kernel state
 
-The claim `<statefulset>-state` (for example `prd-8453-midnight-liquidation-state`) holds the
+The claim `<statefulset>-state` holds the
 kernel's ledger, `kernel-<chainId>-<account>.json`, and the journal. It is an EBS volume in one
 availability zone, so the pod schedules there. Neither `helm uninstall`, deleting the Argo CD
 application, nor an Argo CD prune deletes it.
@@ -516,14 +540,11 @@ Each journal file's header records the run id that names the run's intents, and 
 bot built its graph from, kernel bounds included but never a key or a credential. With the build
 that wrote it, the file alone rebuilds that graph and replays the run (`src/replay.ts`).
 
-To get a run's journal after an incident, ask Platform to follow
-[Copy a run's journal off a bot pod](../../docs/JOURNAL-RETRIEVAL.md).
-
 `KERNEL_ENROLLMENT` is `enrolling` for the first start of an account with no ledger and `enrolled`
 for every start after it. The kernel refuses an enrollment over an existing ledger and an enrolled
 start with none: it logs `kernel.stopped` with `outcome: refused` and the reason, and exits. A
-refusing pod restarts into the same refusal and is never Ready, so each recovery ends with Platform
-deleting the release's one pod, as for blue-liquidation.
+refusing pod restarts into the same refusal and is never Ready, so each recovery ends with deleting
+the release's one pod, as for blue-liquidation.
 
 To start an account on the kernel:
 
@@ -555,7 +576,9 @@ To start an account on the kernel:
   window: restart to resume`, and exits 1. Kubernetes restarts it, the new start links only the
   current window, and the records it left open resolve from the chain: no operator step. A crash
   loop on this reason means the RPC is still lagging or flapping: check its head against a second
-  provider and the pod's `kernel.error` lines.
+  provider and the pod's `kernel.error` lines. A nonce read that misses the head because a node
+  behind the provider's load balancer trails it logs there at debug, as `lagging_node`; misses that
+  go on more than 30 seconds after a nonce read first found the head log at warn.
 - **Seeding.** Seed positions only with lender and borrower keys distinct from the liquidation key.
   A send from the kernel's key outside the kernel moves the nonce past its ledger: the kernel
   recovers while running, or refuses at startup.
@@ -593,6 +616,9 @@ Startup fails loudly if required env vars are missing, the chain is unsupported,
 set without `ALLOW_BAD_DEBT_ONLY=true`, or the configured Executor address has no bytecode.
 
 ### The graph
+
+[`GRAPH.md`](./GRAPH.md) lists every node, read and effect in the graph, generated from its listing
+fixture.
 
 [src/graph.ts](./src/graph.ts): each head the kernel's chain delivers starts a world
 read ([src/sources.ts](./src/sources.ts)) — discovery, filtered to the whitelist, then the
@@ -736,12 +762,17 @@ valid && gateAllows && hasDebt && !locked && (block.timestamp > maturity || !hea
   immediately while the post-maturity LIF is still ramping, so `plan.built { postMaturityMode: false }`
   on a matured position shortly after maturity is expected behavior, not a mode-selection bug; once the
   ramp completes, ties resolve to post-maturity (its gate cannot close if the price recovers).
-- Every non-bad-debt plan is **seize-exact**: it pins `seizedAssets` (with `repaidUnits = 0`) and lets
-  Midnight ceil-derive `repaidUnits`. Midnight transfers exactly `seizedAssets` to the Executor before
+- Every non-bad-debt plan but one is **seize-exact**: it pins `seizedAssets` (with `repaidUnits = 0`)
+  and lets Midnight ceil-derive `repaidUnits`. Midnight transfers exactly `seizedAssets` to the Executor before
   the swap callback, so every venue sells exactly the held balance — no sell-side drift.
 - If seizing the whole selected slot would over-repay, the bot seizes the largest amount whose
   contract-derived repaid stays within the cap (`maxSeizeForCap`), shaved by `SEIZE_CAP_MARGIN_BPS` for
   one-block oracle-drift headroom.
+- The exception sells nothing. Past maturity, a loan-as-collateral slot that holds the seize its whole
+  debt derives at `maxLif` is **repay-exact**: it pins that debt as `repaidUnits` (with
+  `seizedAssets = 0`), and Midnight floor-derives the seize at the inclusion block's LIF. Unless the
+  position changes first, one liquidation clears the debt in any block, where a seize-exact plan
+  sized at the read block's LIF would leave the ramp's growth since then, plus the margin, unpaid.
 - If the position is fully bad debt, the bot emits a zero/zero plan so Midnight can realize the bad
   debt without moving tokens.
 
@@ -760,14 +791,14 @@ selection then applies to the **post-unwrap** pair, driven by a cached, rate-lim
 a per-collateral config file:
 
 - A background probe (the `@repo/swaps` venue selector) requests **indicative** quotes from every
-  enabled venue (`lifi`, `0x`, `1inch`) at the `PROBE_LADDER` sizes for each collateral→loan pair, and
-  caches each venue's _rate_ (`expectedOut / amountIn`) per rung. `select` log-linearly interpolates
-  that curve at the real seize size, clamping (and flagging `clamped`) rather than extrapolating past
-  the ladder ends. Nothing oracle-derived is cached, so the per-pair cache is shared by every market
-  on that pair and each market derives its own route cost from its own oracle reference. It is gated
-  to pairs that have a liquidatable position, cached for `PROBE_STALE_MS`, and runs on a separate
-  `PROBE_HTTP_RPS` client so it can never delay a live firm quote — respecting venues' ~1 req/sec
-  limits and spending nothing on quiet markets.
+  enabled venue (`lifi`, `0x`, `1inch`, `rialto`) at the `PROBE_LADDER` sizes for each
+  collateral→loan pair, and caches each venue's _rate_ (`expectedOut / amountIn`) per rung. `select`
+  log-linearly interpolates that curve at the real seize size, clamping (and flagging `clamped`)
+  rather than extrapolating past the ladder ends. Nothing oracle-derived is cached, so the per-pair
+  cache is shared by every market on that pair and each market derives its own route cost from its
+  own oracle reference. It is gated to pairs that have a liquidatable position, cached for
+  `PROBE_STALE_MS`, and runs on a separate `PROBE_HTTP_RPS` client so it can never delay a live firm
+  quote — respecting venues' ~1 req/sec limits and spending nothing on quiet markets.
 - When a position is liquidatable, the bot firm-quotes **once** against the top-ranked venue for that
   pair+size (a single rate-limited API call returning route-bound calldata, taker/recipient = the
   Executor) and applies the oracle route-quality guard. A not-yet-probed pair uses a deterministic
@@ -862,10 +893,10 @@ across a restart.
 
 One send-stage revert does not back off: a post-maturity swap liquidation whose simulation at the
 kernel's head reverts before it is sent. Its incentive ramps with time, so the revert says nothing
-about the next block (TIB-2026-08-28, "Midnight send shortfall", decision 3). The kit's simulation
-effect classifies the revert as `main` did: viem's `ExecutionRevertedError` class, or the node's
-canonical `execution reverted` message where a transport drops the class, never a contract's reason
-string. The kernel then ends the act `abandoned` with `code: 'reverted'`, which
+about the next block. The kit's simulation effect classifies the revert by viem's
+`ExecutionRevertedError` class, or the node's canonical `execution reverted` message where a
+transport drops the class, never a contract's reason string. The kernel then ends the act
+`abandoned` with `code: 'reverted'`, which
 `liquidation.not_sent` carries. The position is held only until the next head, then prepared again;
 a revert at that preparation's own simulation backs it off as before. Everything else still backs
 off: a normal-mode (health-based) liquidation's revert, a swap-free slot's or a write-off's revert
@@ -926,7 +957,8 @@ don't group it by one:
 
 The `live.*` lines are the live log (`declareLiveLog` in `@repo/kit`), read back by the live view.
 They name nodes, keys and statuses, and show only the values of `liquidations.phase` and
-`kernel.health`. They are a versioned protocol between kit and the live view, not an operator log.
+`kernel.health`. They are a versioned protocol between kit and the live view, not an operator log, so
+they go to Better Stack only, and nowhere when shipping is off.
 
 #### Changes from the pre-kernel bot
 
@@ -973,12 +1005,12 @@ For queries and dashboards written against the bot before it ran on the kernel (
   provisions the volume and sets `KERNEL_STATE_DIR`; see [Kernel state](#kernel-state).
 - Markets are allowlisted by the `listed=true` whitelist. A non-listed market is skipped rather than
   guessed; a collateral on `EXCLUDE_COLLATERALS` is never seized.
-- Aggregator venues (`0x`, `1inch`) add a third-party API dependency on the execution path. Dropping
-  Uniswap-direct means at least one venue API key is required to swap-liquidate at all. If a venue is
-  down, rate-limited, or returns no route, the bot falls through to the runner-up enabled venue; only
-  when every enabled venue fails is the position backed off. `simulate()` still gates every send, so a
-  stale probe or wrong venue pick is a missed liquidation, never an unsafe broadcast. API keys come
-  from env only and are never logged.
+- Aggregator venues (`0x`, `1inch`, `rialto`) add a third-party API dependency on the execution
+  path. Dropping Uniswap-direct means at least one venue API key is required to swap-liquidate at
+  all. If a venue is down, rate-limited, or returns no route, the bot falls through to the runner-up
+  enabled venue; only when every enabled venue fails is the position backed off. `simulate()` still
+  gates every send, so a stale probe or wrong venue pick is a missed liquidation, never an unsafe
+  broadcast. API keys come from env only and are never logged.
 - The bot is not a private-orderflow or MEV protection system. It broadcasts ordinary EOA
   transactions.
 - The shared Executor cannot safely custody assets between transactions. Every non-zero execution

@@ -4,6 +4,7 @@ import type { Address, Chain, Hex } from 'viem'
 
 import { Executor } from '@repo/contracts'
 import { blocksFor, blockTimeMs, parseKernelSettings } from '@repo/kit'
+import { RIALTO_ROUTER } from '@repo/swaps'
 import { tryCatch } from '@repo/utils'
 import { getAddress, isAddress, isHex } from 'viem'
 import { base, mainnet } from 'viem/chains'
@@ -16,6 +17,7 @@ import { InvalidConfigError } from './errors'
 const ZEROX_API_KEY_ENV = 'ZEROX_API_KEY'
 const ONEINCH_API_KEY_ENV = 'ONEINCH_API_KEY'
 const LIFI_API_KEY_ENV = 'LIFI_API_KEY'
+const RIALTO_API_KEY_ENV = 'RIALTO_API_KEY'
 
 /**
  * Wall-clock intent behind each block-denominated tunable, shared by every chain. Changing one of
@@ -490,9 +492,20 @@ export function loadConfig(
   if (enableLifi) enabledVenues.push('lifi')
   if (env[ZEROX_API_KEY_ENV]?.trim()) enabledVenues.push('0x')
   if (env[ONEINCH_API_KEY_ENV]?.trim()) enabledVenues.push('1inch')
+  if (env[RIALTO_API_KEY_ENV]?.trim()) {
+    // A venue that rejects every quote must not count toward the startup gate.
+    if (RIALTO_ROUTER[chainId] === undefined) {
+      throw new InvalidConfigError(
+        `${RIALTO_API_KEY_ENV} is set, but Rialto does not quote on chain ${chainId}`
+      )
+    }
+    enabledVenues.push('rialto')
+  }
   if (enabledVenues.length === 0 && !allowBadDebtOnly) {
+    const keys = [LIFI_API_KEY_ENV, ZEROX_API_KEY_ENV, ONEINCH_API_KEY_ENV]
+    if (RIALTO_ROUTER[chainId] !== undefined) keys.push(RIALTO_API_KEY_ENV)
     throw new InvalidConfigError(
-      `No venues enabled (set ENABLE_LIFI=true or ${LIFI_API_KEY_ENV} / ${ZEROX_API_KEY_ENV} / ${ONEINCH_API_KEY_ENV}). Set at least one, or set ALLOW_BAD_DEBT_ONLY=true to run in bad-debt-only mode.`
+      `No venues enabled (set ENABLE_LIFI=true or ${keys.join(' / ')}). Set at least one, or set ALLOW_BAD_DEBT_ONLY=true to run in bad-debt-only mode.`
     )
   }
   const venues: VenueConfig = {

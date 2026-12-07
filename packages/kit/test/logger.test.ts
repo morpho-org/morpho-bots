@@ -266,6 +266,41 @@ describe('createLogger BetterStack path', () => {
       vi.useRealTimers()
     }
   })
+
+  it('ships live lines to BetterStack only, and operator lines to both', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(() => Promise.resolve(new Response(null, { status: 202 })))
+      const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const logger = createLogger('info', {
+        env: { BETTERSTACK_SOURCE_TOKEN: 'tok', BETTERSTACK_INGESTING_HOST: 's1.example.com' }
+      })
+
+      logger.info('live.flow')
+      expect(err).not.toHaveBeenCalled()
+      logger.info('tick.end')
+      expect(err).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+
+      const shipped = JSON.stringify(fetchSpy.mock.calls)
+      expect(shipped).toContain('live.flow')
+      expect(shipped).toContain('tick.end')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('writes live lines nowhere when shipping is off', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const logger = createLogger('info', { env: {} })
+
+    logger.info('live.flow')
+    expect(err).not.toHaveBeenCalled()
+    logger.info('tick.end')
+    expect(err).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('createLogger BetterStack shipping failures', () => {

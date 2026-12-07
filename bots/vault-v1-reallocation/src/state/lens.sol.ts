@@ -173,8 +173,8 @@ type LensMarketOut = {
   vaultAssets: bigint
   /**
    * The IRM's **stored** rate at target, before accrual — only Blue calling `borrowRate` advances
-   * it, which a read-only lens cannot do. `fetchVaultData` finishes the advance with
-   * `AdaptiveCurveIrmLib`; nothing else should read this field raw.
+   * it, which a read-only lens cannot do. `toVaultData` finishes the advance with
+   * `advanceRateAtTarget` from `@repo/utils`; nothing else should read this field raw.
    */
   rateAtTargetStored: bigint
   utilizationBefore: bigint
@@ -193,13 +193,14 @@ type LensVaultOut = {
 export type ReadAt = Readonly<{ blockHash: Hex }> | Readonly<{ blockNumber: bigint }>
 
 /**
- * Reads the reallocation lens for every vault in one deployless `eth_call`, pinned to `at` so the
- * whole snapshot is coherent across markets and reproducible. Returns a map keyed by the
- * lower-cased vault address.
+ * Reads the reallocation lens for every vault in one deployless batch, pinned to `at` so the whole
+ * snapshot is coherent across markets and reproducible; viem-dlc may page it across several
+ * `eth_call`s. Returns a map keyed by the lower-cased vault address.
  *
- * Throws whatever the lens reverted with — the caller (one vault per call, see `fetchVaultData`)
- * treats that as that vault's failure. The `client` must use viem-dlc's deployless transport (built
- * by kit's `createDeploylessClient`).
+ * Throws if the call fails or the lens declines any vault (the reader's default
+ * `declined: 'throw'`). The world source reads the whole whitelist in one lens read, so a throw
+ * fails that read for every vault. The `client` must use viem-dlc's deployless transport (built by kit's
+ * `createDeploylessClient`).
  */
 export const readVaultV1Lens = async (
   client: Client<Transport<BatchLensTransportType>>,
@@ -207,9 +208,9 @@ export const readVaultV1Lens = async (
   { vaults, at }: { vaults: readonly LensInput[]; at: ReadAt }
 ): Promise<Map<string, LensVaultOut>> => {
   const compiled = VaultV1ReallocationLens.with(addresses.morpho, addresses.adaptiveCurveIrm)
-  // Leave gas adaptive: the old fit includes CREATE overhead and can't seed viem-dlc's model.
-  // Unseeded calls resize from page feedback; this costs extra rounds, not coverage. Calibrate
-  // from observed `fixed_gas`, `item_gas_avg`, and `item_gas_stddev`.
+  // Leave gas adaptive until it is calibrated from observed `fixed_gas`, `item_gas_avg`, and
+  // `item_gas_stddev`. Unseeded calls resize from page feedback; this costs extra rounds, not
+  // coverage.
   return readDeploylessBatchLens({
     client,
     parameters: {

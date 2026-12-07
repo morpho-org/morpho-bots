@@ -5,10 +5,8 @@ import { isAddressEqual } from 'viem'
 /** The only Executor entrypoint the signer authorizes: exec_606BaXt(bytes[]). */
 export const EXECUTOR_SELECTOR = '0x00000001'
 
-/** Default gas-limit ceiling (matches the daemon-era signer policy default). */
 export const DEFAULT_MAX_GAS_LIMIT = 15_000_000n
 
-/** Default calldata byte ceiling (matches the daemon-era signer policy default). */
 export const DEFAULT_MAX_DATA_BYTES = 65_536
 
 /**
@@ -35,7 +33,7 @@ export type Policy = {
   /**
    * Ceiling on a single gas unit's price. This is the bump ladder's headroom, NOT a bound on spend:
    * what a transaction can cost is `gas * maxFeePerGas`, which {@link Policy.maxSpendWei} bounds.
-   * Lowering this to limit spend shortens the ladder instead — see {@link bumpFees}.
+   * Lowering this to limit spend shortens the ladder instead — see `bumpFees`.
    */
   maxFeePerGasWei: bigint
   /** Ceiling on a signed tx's gas limit. Bounds spend only together with {@link Policy.maxSpendWei}. */
@@ -56,12 +54,12 @@ export type Policy = {
   /**
    * Allowed target and selector pairs with operation-specific gas and calldata limits. When set,
    * these rules replace `targets`, `selector`, `maxGasLimit`, and `maxDataBytes` for
-   * authorization. The legacy fields remain required to preserve existing callers.
+   * authorization.
    */
   rules?: readonly PolicyRule[]
 }
 
-/** The prepared-transaction fields the pre-broadcast guard evaluates against a {@link Policy}. */
+/** The prepared-transaction fields {@link evaluatePolicy} checks before the account signs. */
 export type PolicyTx = {
   chainId: number
   /** The signing account; a send to it is authorized only as a nonce fill. */
@@ -109,12 +107,13 @@ export const policyGasLimit = (policy: Policy, tx: Pick<PolicyTx, 'to' | 'data'>
  * (`exec_606BaXt` by default) and the fee/gas/size ceilings taken from the
  * {@link Policy}. The one send outside the policy's targets is the nonce fill, bounded by
  * {@link NONCE_FILL_MAX_GAS}. Every field must satisfy its rule; the first failure decides.
- * In-process, this runs between prepare and broadcast — the cheap defense-in-depth against an
- * upstream encoding bug ever sending value, hitting the wrong contract, or exceeding a ceiling.
+ * The signer runs it after preparing a transaction and before the account signs it — the cheap
+ * defense-in-depth against an upstream encoding bug ever sending value, hitting the wrong contract,
+ * or exceeding a ceiling.
  *
  * OUTER-ENVELOPE guard: target, selector, zero value, and fee/gas/size ceilings are pinned. It does
  * not interpret calldata beyond the selector; the kernel's validators read the calldata itself, and
- * each bot simulates its exact request before submit regardless.
+ * the kernel requires a passing simulation of each transaction's payload before it is signed.
  */
 // oxlint-disable-next-line complexity
 export function evaluatePolicy(policy: Policy, tx: PolicyTx): PolicyDecision {

@@ -115,6 +115,13 @@ describe('createApiCandidateSource', () => {
       status,
       headers: { 'content-type': 'application/json', ...headers }
     })
+  const bodyTimesOut = (status: number) =>
+    new Response(
+      new ReadableStream({
+        start: controller => controller.error(new DOMException('timed out', 'TimeoutError'))
+      }),
+      { status }
+    )
 
   it('sends chain_ids, health_factor_lte, include_matured, and the default limit; omits cursor on page 1', async () => {
     let requestedUrl = ''
@@ -257,6 +264,52 @@ describe('createApiCandidateSource', () => {
       fetchImpl: async () => new Response(null, { status: 200 })
     })
     await expect(source(null)).rejects.toBeInstanceOf(MalformedPageError)
+  })
+
+  it('throws a 200 whose body is not JSON as a malformed page, without retrying it', async () => {
+    let attempts = 0
+    const source = createApiCandidateSource({
+      url: BASE_URL,
+      apiKey: API_KEY,
+      chainId: 8453,
+      healthFactorLte: 1.02,
+      sleep: async () => {},
+      fetchImpl: async () => {
+        attempts += 1
+        return new Response('<html>maintenance</html>', { status: 200 })
+      }
+    })
+    await expect(source(null)).rejects.toBeInstanceOf(MalformedPageError)
+    expect(attempts).toBe(1)
+  })
+
+  it('throws a 200 whose body stream errors as an unavailable API, not a malformed page', async () => {
+    const source = createApiCandidateSource({
+      url: BASE_URL,
+      apiKey: API_KEY,
+      chainId: 8453,
+      healthFactorLte: 1.02,
+      sleep: async () => {},
+      fetchImpl: async () => bodyTimesOut(200)
+    })
+    await expect(source(null)).rejects.toBeInstanceOf(CandidatesApiUnavailableError)
+  })
+
+  it('throws a 401 whose body stream errors as a refusal after one attempt', async () => {
+    let attempts = 0
+    const source = createApiCandidateSource({
+      url: BASE_URL,
+      apiKey: API_KEY,
+      chainId: 8453,
+      healthFactorLte: 1.02,
+      sleep: async () => {},
+      fetchImpl: async () => {
+        attempts += 1
+        return bodyTimesOut(401)
+      }
+    })
+    await expect(source(null)).rejects.toBeInstanceOf(CandidatesApiRefusedError)
+    expect(attempts).toBe(1)
   })
 
   it('throws a redirect as a refusal, since no retry fixes it', async () => {

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { CollateralSlot, LiquidationPlan, PlanInput } from '../../src/sizing/plan'
 
 import { ORACLE_PRICE_SCALE, WAD } from '../../src/constants'
+import { lifAt } from '../../src/sizing/lif'
+import { mulDivUp } from '../../src/sizing/math'
 import {
   capCandidates,
   maxSeizeForCap,
@@ -78,12 +80,14 @@ describe('plan', () => {
     const maxRepaid = 919047619047619043969n
     // The one full-shape assertion in this file: every field pinned, so an unexpected addition to
     // LiquidationPlan fails here rather than passing silently through the toMatchObject cases.
+    const seizedAssets = maxSeizeForCap(maxRepaid, ORACLE_PRICE_SCALE, MAX_LIF)
     const expected: LiquidationPlan = {
       collateralIndex: 3,
-      seizedAssets: maxSeizeForCap(maxRepaid, ORACLE_PRICE_SCALE, MAX_LIF),
+      seizedAssets,
       repaidUnits: 0n,
       postMaturityMode: false,
       lif: MAX_LIF,
+      impliedSeizedAssets: seizedAssets,
       impliedRepaidUnits: maxRepaid,
       oraclePrice: ORACLE_PRICE_SCALE,
       swapFree: false
@@ -272,17 +276,23 @@ describe('plan', () => {
     expect(outcome).toEqual({ plan: null, reason: 'seize_rounds_to_zero', headroom: undefined })
   })
 
-  it('skips when the safety margin shaves a one-unit cap to zero, at any price scale', () => {
-    const dust = inputWithSlot(
-      { amt: 1n * WAD },
-      { blockTimestamp: 3000n, maturity: 2000n, healthy: true, debt: 1n, badDebt: 0n }
-    )
-    expect(planWithReason(dust).plan).toMatchObject({ seizedAssets: 1n })
-    expect(planWithReason(dust, { seizeCapMarginBps: 30 })).toEqual({
+  it('shaves a one-unit cap to zero on a volatile slot, but repays it from a swap-free one', () => {
+    const lastUnit = {
+      blockTimestamp: 3000n,
+      maturity: 2000n,
+      healthy: true,
+      debt: 1n,
+      badDebt: 0n
+    }
+    const margin = { seizeCapMarginBps: 30 }
+    expect(planWithReason(inputWithSlot({ amt: 1n * WAD }, lastUnit), margin)).toEqual({
       plan: null,
       reason: 'seize_rounds_to_zero',
       headroom: undefined
     })
+    expect(
+      planWithReason(inputWithSlot({ amt: 1n * WAD, swapFree: true }, lastUnit), margin).plan
+    ).toMatchObject({ seizedAssets: 0n, repaidUnits: 1n, impliedSeizedAssets: 1n })
   })
 
   it('skips normal mode when a write-off pushes the debt under maxDebt, which would underflow', () => {
@@ -432,12 +442,14 @@ describe('headroom floor', () => {
 // at full ramp. The LLTV is 98% precisely so the incentive covers a liquidator's gas.
 const LOAN_MAX_LIF = 1006036217303822937n
 const LOAN_LLTV = 980000000000000000n
+const BASE_BLOCK_SECONDS = 2n
 const loanSlot = (overrides: Partial<CollateralSlot> = {}): CollateralSlot =>
   slot({ index: 0, maxLif: LOAN_MAX_LIF, lltv: LOAN_LLTV, swapFree: true, ...overrides })
 
 describe('swap-free (loan-as-collateral) plans', () => {
   // 20s into the ramp: a fraction of a bp of headroom, well under the shipped 3 bps floor.
   const earlyRamp = { blockTimestamp: 2020n, maturity: 2000n, healthy: true }
+  const midRamp = { blockTimestamp: 2600n, maturity: 2000n, healthy: true }
 
   it('is exempt from the headroom floor, which bounds a route cost it does not pay', () => {
     const outcome = planWithReason(
@@ -472,6 +484,103 @@ describe('swap-free (loan-as-collateral) plans', () => {
     )
     expect(full.reason).toBeUndefined()
     expect(full.plan!.lif).toBe(LOAN_MAX_LIF)
+  })
+
+  it('stays seize-exact, with the margin, when a seize at maxLif would outgrow the slot', () => {
+    // 700,000 of debt derives a 704,225 seize at maxLif, more than the slot holds; mid-ramp the slot
+    // still covers the debt, so the plan caps against the shaved debt instead.
+    const outcome = planWithReason(
+      baseInput({
+        ...midRamp,
+        debt: 700_000n,
+        collaterals: [loanSlot({ amt: 702_000n })]
+      }),
+      { seizeCapMarginBps: 30 }
+    )
+    expect(outcome.plan).toMatchObject({ repaidUnits: 0n, impliedRepaidUnits: 697_900n })
+  })
+
+  it('goes repay-exact beside another slot only when it covers the debt at maxLif alone', () => {
+    const candidate = (amt: bigint, price = ORACLE_PRICE_SCALE) =>
+      planCandidates(
+        baseInput({
+          ...midRamp,
+          debt: 700_000n,
+          collaterals: [loanSlot({ amt, price }), slot({ amt: 1_000_000n })]
+        }),
+        { seizeCapMarginBps: 30 }
+      ).plans.find(entry => entry.swapFree)
+    expect(candidate(750_000n)).toMatchObject({ seizedAssets: 0n, repaidUnits: 700_000n })
+    expect(candidate(702_000n)).toMatchObject({ repaidUnits: 0n, impliedRepaidUnits: 697_900n })
+    expect(candidate(750_000n, 0n)).toMatchObject({ repaidUnits: 0n })
+  })
+
+  it('keeps a swap-free slot seize-exact, with the margin, in normal mode', () => {
+    expect(
+      plan(baseInput({ collaterals: [loanSlot({ amt: 2000n * WAD })] }), { seizeCapMarginBps: 100 })
+    ).toMatchObject({ repaidUnits: 0n, impliedRepaidUnits: 990n * WAD, postMaturityMode: false })
+  })
+
+  describe('replaying liquidations that land a block after they were read', () => {
+    // Debt well under the slot, read mid-ramp. Each pass lands one Base block later, at a higher LIF,
+    // and moves what the contract derives there from the amount the plan pins.
+    const settle = (swapFree: boolean, seizeCapMarginBps: number) => {
+      let debt = 700_000n
+      let amt = 750_000n
+      let now = midRamp.blockTimestamp
+      const repaid: bigint[] = []
+      for (let pass = 0; pass < 5 && debt > 0n; pass++) {
+        const { plan: next } = planWithReason(
+          baseInput({
+            ...midRamp,
+            blockTimestamp: now,
+            debt,
+            collaterals: [loanSlot({ amt, swapFree })]
+          }),
+          { seizeCapMarginBps }
+        )
+        if (next === null) break
+        now += BASE_BLOCK_SECONDS
+        const lif = lifAt({
+          now,
+          maturity: midRamp.maturity,
+          maxLif: LOAN_MAX_LIF,
+          postMaturityMode: true
+        })
+        const seized =
+          next.repaidUnits > 0n
+            ? maxSeizeForCap(next.repaidUnits, next.oraclePrice, lif)
+            : next.seizedAssets
+        const pulled =
+          next.repaidUnits > 0n
+            ? next.repaidUnits
+            : mulDivUp(mulDivUp(seized, next.oraclePrice, ORACLE_PRICE_SCALE), WAD, lif)
+        repaid.push(pulled)
+        debt -= pulled
+        amt -= seized
+      }
+      return { repaid, debt }
+    }
+
+    it.each([30, 60])('repays a swap-free debt to exactly zero in one pass at %i bps', margin => {
+      expect(settle(true, margin)).toEqual({ repaid: [700_000n], debt: 0n })
+    })
+
+    it.each([
+      [30, 697_900n],
+      [60, 695_800n]
+    ])('sizes a volatile slot against the debt less %i bps', (margin, shavedDebt) => {
+      const { plan: first } = planWithReason(
+        baseInput({
+          ...midRamp,
+          debt: 700_000n,
+          collaterals: [loanSlot({ amt: 750_000n, swapFree: false })]
+        }),
+        { seizeCapMarginBps: margin }
+      )
+      expect(first).toMatchObject({ repaidUnits: 0n, impliedRepaidUnits: shavedDebt })
+      expect(settle(false, margin).debt).toBeGreaterThan(0n)
+    })
   })
 })
 

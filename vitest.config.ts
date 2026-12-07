@@ -17,7 +17,6 @@ const members = [
   'packages/offers',
   'packages/oxlint-plugin',
   'packages/telemetry',
-  'tools/sessions',
   'tools/realtime-app',
   'tools/journal',
   'bots/blue-liquidation',

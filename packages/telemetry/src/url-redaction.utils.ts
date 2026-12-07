@@ -14,17 +14,15 @@ const redactedHostname = (hostname: string) => {
  * @param request - Undici request identity carrying the origin and the origin-relative path.
  * @returns Attribute overrides keeping scheme, a subdomain-redacted host, and port while
  * dropping path, query, and userinfo.
- * @remarks RPC providers commonly embed API keys in the URL path or query, and some encode them
- * as hostname labels, so every URL-bearing attribute — `url.full` and `server.address` alike —
- * is redacted unconditionally rather than per-host: subdomain labels collapse to `[redacted]`
- * and only the last two hostname labels survive, which keeps the provider identity dashboards
- * group on while over-redacting multi-part public suffixes rather than ever leaking. IPv4/IPv6
- * literals and one- or two-label hosts (a compose service, localhost) pass through, ports are
- * kept, and unparseable inputs redact to a fixed placeholder instead of passing raw text. The
- * registrable domain is the deliberate boundary: it is public identity (resolvable DNS, TLS SAN,
- * visible to any network observer via SNI regardless of telemetry), so a deployment whose one- or
- * two-label hostname is itself a secret is outside this redaction's threat model — front the bot
- * with a scrubbing collector or leave telemetry off there.
+ * @remarks Providers embed API keys in the URL path or query, and some in hostname labels, so
+ * every URL-bearing attribute (`url.full` and `server.address` alike) is redacted on every host:
+ * only the last two hostname labels survive, enough for dashboards to group by provider, at the
+ * cost of over-redacting multi-part public suffixes. IP literals and one- or two-label hosts, such
+ * as a compose service or localhost, pass through, and an unparseable URL becomes a fixed
+ * placeholder. The retained labels are the deliberate boundary: for a public host they are at most
+ * its registrable domain, which DNS, TLS SAN and SNI already expose. A deployment whose retained
+ * labels are themselves secret is outside this threat model: front the bot with a scrubbing
+ * collector, or leave telemetry off.
  */
 export const redactedUrlAttributes = (request: { origin: string; path: string }): Attributes => {
   let url: URL

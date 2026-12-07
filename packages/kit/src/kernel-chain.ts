@@ -5,12 +5,22 @@ import {
   BaseError,
   BlockNotFoundError,
   hexToBigInt,
+  InvalidInputRpcError,
   InvalidParamsRpcError,
   isAddressEqual,
   numberToHex,
+  ResourceNotFoundRpcError,
   TransactionReceiptNotFoundError
 } from 'viem'
 import { getBlock, getBlockNumber, getCode, getTransactionReceipt } from 'viem/actions'
+
+import { LaggingNodeError } from './errors'
+
+/**
+ * How long after a nonce read first found the newest block a node may still be catching up. A miss
+ * past it, below that block, or before any read has found its block, is the failure it is.
+ */
+const LAG_MS = 30_000
 
 /**
  * Which block the kernel treats as final: a finality tag the chain serves, or a fixed depth below
@@ -45,6 +55,15 @@ const toBlock = (block: {
 const servesNoTag = (error: unknown) =>
   error instanceof BaseError &&
   error.walk(e => e instanceof InvalidParamsRpcError || e instanceof BlockNotFoundError) !== null
+
+/**
+ * EIP-1898's answers to a read pinned by hash: the node has not seen the block (-32001), or does not
+ * hold it canonical (-32000).
+ */
+const missesPin = (error: unknown) =>
+  error instanceof BaseError &&
+  error.walk(e => e instanceof ResourceNotFoundRpcError || e instanceof InvalidInputRpcError) !==
+    null
 
 const toLogs = (logs: readonly { address: Hex; topics: readonly Hex[]; data: Hex }[]): Log[] =>
   logs.map(({ address, topics, data }) => ({ address, topics: [...topics], data }))
@@ -103,6 +122,27 @@ export const createKernelChain = (options: {
       )
     )
 
+  /** The newest block a pinned nonce read has found, and when a read first found it. */
+  let found: { number: number; at: number } | undefined
+  const lagging = (at: Block, error: unknown) =>
+    found !== undefined &&
+    at.number >= found.number &&
+    performance.now() - found.at <= LAG_MS &&
+    missesPin(error)
+  const countPinned = async (at: Block) => {
+    try {
+      const count = await client.request({
+        method: 'eth_getTransactionCount',
+        params: [account, pinnedTo(at.hash as Hex)]
+      })
+      if (found === undefined || at.number > found.number)
+        found = { number: at.number, at: performance.now() }
+      return count
+    } catch (error) {
+      throw lagging(at, error) ? new LaggingNodeError() : error
+    }
+  }
+
   /** The block at `tag`, or `null` when the chain does not serve it. */
   const tagged = async (tag: 'safe' | 'finalized') => {
     try {
@@ -131,14 +171,17 @@ export const createKernelChain = (options: {
     block: async number => toBlock(await getBlock(client, { blockNumber: BigInt(number) })),
     safe: () => tagged('safe'),
     nonceAt: async at => {
-      const [latest, pending] = await Promise.all([
-        client.request({
-          method: 'eth_getTransactionCount',
-          params: [account, { blockHash: at.hash as Hex, requireCanonical: true }]
-        }),
-        client.request({ method: 'eth_getTransactionCount', params: [account, 'pending'] })
-      ])
-      return { latest: Number(hexToBigInt(latest)), pending: Number(hexToBigInt(pending)) }
+      const pending = client.request({
+        method: 'eth_getTransactionCount',
+        params: [account, 'pending']
+      })
+      const latest = countPinned(at).catch(async (error: unknown) => {
+        // A lagging node waits on the pending read, so it never hides that read's failure.
+        if (error instanceof LaggingNodeError) await pending
+        throw error
+      })
+      const [atBlock, atPending] = await Promise.all([latest, pending])
+      return { latest: Number(hexToBigInt(atBlock)), pending: Number(hexToBigInt(atPending)) }
     },
     accountCode: async () => (await getCode(client, { address: account })) ?? '0x',
     receipt: async hash => {

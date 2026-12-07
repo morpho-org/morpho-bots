@@ -1554,7 +1554,7 @@ describe('the kernel on the engine', () => {
     expect(slow.remaining()).toBe(0)
     expect(driver.state().entries[midnightId('g1')]).toMatchObject({
       recoveryAttempts: 1,
-      stuck: false
+      exhausted: false
     })
     expect(
       driver.alarms().filter(r => r === 'recovery bid re-simulated: simulation is no longer fresh')
@@ -1584,7 +1584,7 @@ describe('the kernel on the engine', () => {
     })
     expect(driver.state().entries[midnightId('g1')]).toMatchObject({
       recoveryAttempts: 1,
-      stuck: false
+      exhausted: false
     })
     clock += config.recoveryBoundMs
     await until(() => driver.state().lifecycle.kind === 'stopped', 'the stop')
@@ -1848,7 +1848,7 @@ describe('kernels in one process', () => {
       })()
     ]
   ])(
-    'halts and stops cleanly when a bot operator fails in the step that starts it, naming only the node, whatever %s carry',
+    'halts and stops cleanly when a graph operator fails in the step that starts it, naming only the node, whatever %s carry',
     async (_, thrown: unknown) => {
       const g = createGraph('bot')
       const alarms: string[] = []

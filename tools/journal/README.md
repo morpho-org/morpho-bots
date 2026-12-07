@@ -38,4 +38,6 @@ so a production journal replays as exactly as a test's. The CLI refuses a graph 
 kebab-case directory name, a bot with no replay module, a header with no settings, and settings
 this build's schema does not accept.
 
-`where` only reads the file, so it works on any journal, from any build.
+`verify`, `show` and `history` refuse the journal of a bot that doesn't export `replayGraph`;
+blue-liquidation and midnight-liquidation do. `where` only reads the file, so it works on any bot's
+journal, from any checkout whose journal format matches the file's.

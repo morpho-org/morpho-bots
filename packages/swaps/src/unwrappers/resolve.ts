@@ -23,6 +23,8 @@ export type Unwrapper = {
      * and the amount alone.
      */
     correlation?: Readonly<Record<string, unknown>>
+    /** Once it aborts, the hop's own requests in flight are cancelled. */
+    signal?: AbortSignal
   }) => Promise<{ step: SwapStep; expectedAmountOut: bigint; amountOutMinimum: bigint } | null>
   /**
    * The token this unwrapper would convert `token` into, WITHOUT building calldata — `null` when it
@@ -68,9 +70,10 @@ export async function resolveUnwraps(
     stopToken: Address
     /** Forwarded verbatim to every hop — see {@link Unwrapper.resolve}. */
     correlation?: Readonly<Record<string, unknown>>
+    signal?: AbortSignal
   }
 ): Promise<UnwrapResolution> {
-  const { executor, stopToken, correlation } = args
+  const { executor, stopToken, correlation, signal } = args
   const steps: SwapStep[] = []
   let token = args.token
   let amountIn = args.amountIn
@@ -80,7 +83,7 @@ export async function resolveUnwraps(
 
     let advanced = false
     for (const unwrapper of unwrappers) {
-      const result = await unwrapper.resolve({ token, amountIn, executor, correlation })
+      const result = await unwrapper.resolve({ token, amountIn, executor, correlation, signal })
       if (!result) continue
       // A hop that doesn't change the token can never terminate — treat it as "does not apply".
       if (isAddressEqual(result.step.tokenIn, result.step.tokenOut)) continue

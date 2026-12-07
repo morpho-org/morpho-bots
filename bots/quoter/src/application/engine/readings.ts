@@ -16,14 +16,14 @@ export type Read<T> =
   | Readonly<{ ok: true; value: T }>
   | Readonly<{ ok: false; errorName: string; adapterOperation?: OperatorAdapterOperation }>
 
-/** One ladder market's readings at one block, in today's order: the guard, then the rest. */
+/** One ladder market's readings at one block. */
 export type LadderReading = Readonly<{
   strategy: 'ladder'
   marketId: Hex
   /** The block every reading was taken at. */
   block: number
   guard: Read<LossFactorObservation>
-  /** Absent when the guard halted lending, which skips every other read. */
+  /** Absent when the position read succeeded but the guard failed or halts lending. */
   active?: Read<{
     /** The live book: the newest publication's rungs at their remaining sizes. */
     quote?: LadderQuoteSet
@@ -54,14 +54,14 @@ export type BootstrapReading = Readonly<{
       requiresReconciliation?: boolean
     }
   >
-  /** Whether this run has seen the market reach its initial target; process memory, as before. */
+  /** Whether this run has seen the market reach its initial target; kept in process memory. */
   initialTargetCompleted: boolean
 }>
 
 /** One strategy market's reading from one world poll, discriminated by `strategy`. */
 export type MarketReading = LadderReading | BootstrapReading
 
-/** A market's reference observation; a ladder reads it every cycle, bootstrap only when it needs it. */
+/** A market's reference: read with every world read for a ladder, at its own cadence for bootstrap. */
 export type ReferenceReading = Read<BootstrapRate>
 
 /** One setup monitoring report, and whether it ends the run; `cycleErrorName` names a cycle that threw. */

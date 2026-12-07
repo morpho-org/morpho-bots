@@ -47,7 +47,8 @@ markets:
     '0x5555555555555555555555555555555555555555555555555555555555555555': '0'
 
 setup:
-  # Ignored in AWS write mode, where the maker sends no transactions.
+  # Not required in AWS write mode, or in read-only mode when keyStorageMethod is aws, because the
+  # maker sends no transactions.
   nativeReserveWei: '10000000000000000'
   # Required only for AWS write mode.
   signerNativeReserveWei: ''

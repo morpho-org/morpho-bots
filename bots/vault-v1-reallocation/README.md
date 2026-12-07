@@ -1,9 +1,7 @@
 # vault-v1-reallocation
 
-Reallocates liquidity between the Morpho Blue Markets of whitelisted Vault V1 Vaults,
-migrated from the standalone
-[morpho-blue-reallocation-bot](https://github.com/morpho-org/morpho-blue-reallocation-bot) repo and
-built on the bot framework ([`framework/`](../../framework/)).
+Reallocates liquidity between the Morpho Blue Markets of whitelisted Vault V1 Vaults, built on the
+bot framework ([`framework/`](../../framework/)).
 
 > **Reference bot — not operated by Morpho.** Morpho is not a curator and publishes this bot as
 > open source for curators to run themselves. It is not wired into this repo's CI deploy pipeline;
@@ -35,12 +33,12 @@ uses the key. The whitelist is read at the kernel's first head and then at the f
 `REALLOCATION_INTERVAL_MS` (default 10 min); each vault is its own key, so one vault's reallocation
 never waits on another's:
 
-1. Read every vault in **one** `eth_call` via the deployless lens in
+1. Read every vault in **one** batch via the deployless lens in
    [src/state/lens.sol.ts](./src/state/lens.sol.ts), pinned to the kernel head's block hash: the
    vault's `owner` / `curator` / `isAllocator(eoa)`, its withdraw queue, and per market the params,
-   accrued Blue state, the vault's position, the cap, and `rateAtTarget`. A vault the lens did not
-   serve is failed for that read and keeps its last state; only a read that served every vault
-   vouches for the whole whitelist.
+   accrued Blue state, the vault's position, the cap, and `rateAtTarget`. If the lens declines any
+   vault, the whole read fails and every vault keeps its last reading until that reading expires;
+   only a read that served every vault vouches for the whole whitelist.
 2. Re-check that the EOA still satisfies `onlyAllocatorRole` from the same read
    (`allocator.missing_role` and no act while absent; a fresh grant is picked up on the next read).
 3. Run the strategy, a pure function of that read:
@@ -90,8 +88,8 @@ counterpart that clears the threshold on its own.
 Assumptions and posture:
 
 - **AdaptiveCurveIRM only, enforced**: the `apy-range` math needs a real `rateAtTarget` to invert the
-  curve, so markets not on the chain's canonical AdaptiveCurveIRM are excluded from both legs (logged
-  as `market.non_adaptive_curve`). `equalize-utilizations` is utilization-only and keeps them.
+  curve, so markets not on the chain's canonical AdaptiveCurveIRM, or reporting a zero
+  `rateAtTarget`, are excluded from both legs. `equalize-utilizations` is utilization-only and keeps them.
 - **A market pinned at ~100% utilization reads as "APY too high"** and therefore attracts deposits.
   That is the intended direction (fresh supply is exactly what an exhausted market needs), so it is
   documented rather than special-cased.
@@ -105,9 +103,10 @@ Assumptions and posture:
 - The EOA behind `REALLOCATOR_PRIVATE_KEY` must satisfy `onlyAllocatorRole` on every whitelisted
   vault — i.e. be in the **allocator set**, or be the vault's **curator** or **owner**. All three are
   accepted by the startup probe and the per-pass re-check. The bot only pays gas — reallocation moves
-  vault funds, never the EOA's. A whitelisted vault the EOA cannot reallocate is cheap to leave in
-  place: the role now rides the same single lens call as the snapshot, so such a vault costs one RPC
-  call per pass and a warning line.
+  vault funds, never the EOA's. A whitelisted vault the EOA cannot reallocate needs no extra RPC
+  call, since its role is read with its snapshot, and the bot never acts on it (step 2 of
+  [How it works](#how-it-works)). Its markets still add to the batched read, and a lens failure on
+  it fails that read for every vault.
 - An RPC endpoint per chain. Supported chains: mainnet (1), Base (8453) — extend `CHAIN_MAP` in
   [src/config.ts](./src/config.ts).
 
@@ -132,7 +131,7 @@ docker-compose, and it covers every per-chain input: `RPC_URL_<id>`,
 | `REALLOCATION_INTERVAL_MS`                                | no       | `600000`    | min wall-clock ms between passes; at most 604800000 (7 days)                                                                                      |
 | `MIN_APY_DELTA_BIPS`                                      | no       | `25`        | strategy-config overrides win                                                                                                                     |
 | `MIN_UTILIZATION_DELTA_BIPS`                              | no       | `250`       | strategy-config overrides win                                                                                                                     |
-| `ALLOW_IDLE_REALLOCATION`                                 | no       | `true`      | `APY-range` only                                                                                                                                  |
+| `ALLOW_IDLE_REALLOCATION`                                 | no       | `true`      | `apy-range` only                                                                                                                                  |
 | `DRY_RUN`                                                 | no       | `false`     | plan + simulate + log, never submit                                                                                                               |
 | `MAX_FEE_GWEI`                                            | yes      | —           | signer policy and kernel fee ceiling                                                                                                              |
 | `KERNEL_STATE_DIR`                                        | yes      | —           | kernel ledger directory; must survive a restart                                                                                                   |
@@ -193,17 +192,11 @@ stamped on every line. Key events: `startup`, `allocator.missing_role`, `vault.i
 per-read `tick.end` counters (`blockNumber`, `vaults`, `skipped_inflight`, `missing_role`,
 `reallocations_found`, `sim_reverts`, `dry_runs`, `broadcast`, `errors`, and the kernel's
 `oldestPendingMs`, `pendingAtCeiling` and `waitingMaxFeePerGasWei`, described in
-[How a kernel bot bids](../../docs/framework/README.md#how-a-kernel-bot-bids)), the
+[controller SPEC §3](../../framework/controller/SPEC.md)), the
 framework's `act.submitted` / `act.dropped` / `backoff.*` / `kernel.*` events, and the `tx.*` /
 `signer.balance` events. Preparations and sends finish after the read that started them, so
 `sim_reverts`, `dry_runs` and `broadcast` count what finished since the previous `tick.end`.
 BetterStack shipping and heartbeat are opt-in via the env vars above.
-
-Names that changed with the framework port, for queries written against the earlier bot:
-`tx.confirmed` is now `tx.included`; the `tx.*` fee fields `maxFee` and `priority` are now
-`maxFeePerGasWei` and `priorityFeePerGasWei`; `tick.end`'s `submitted` is now `broadcast`, and its `duration_ms` is now the framework's `source.read` `durationMs`. The
-queue-only events `tx.replace_failed`, `tx.send_aborted`, `tx.observer_failed` and
-`tx.onblock_error` are gone.
 
 Every `tx.*` and `act.*` line identifies its vault under `id`: the **vault address, checksummed**,
 which also joins to this bot's own events keyed on `vault`.
@@ -214,9 +207,9 @@ which also joins to this bot's own events keyed on `vault`.
 bunx vitest run --project vault-v1-reallocation
 ```
 
-Pure unit tests cover both strategies (ported from the original repo), the IRM math, config
-loading, strategy-config resolution, revert decoding, the startup vault checks, the lens's
-compile/decode surface, and the reallocation decision. Scenario tests in `test/scenario/` run the whole
+Pure unit tests cover both strategies, the IRM math, config loading, strategy-config resolution,
+revert decoding, the startup vault checks, the lens's compile/decode surface, and the reallocation
+decision. Scenario tests in `test/scenario/` run the whole
 graph against a fake kernel chain. The fork suite needs `RPC_URL_8453`. Two live checks stand in for
 a full fork run:
 

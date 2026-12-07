@@ -1,5 +1,6 @@
 import type { Hex } from 'viem'
 
+import { MarketUtils } from '@morpho-org/midnight-sdk'
 import { describe, expect, test } from 'vitest'
 
 import type { Outcome } from '../../../src/application/engine/decision'
@@ -10,6 +11,7 @@ import {
   outcomeReport,
   unavailableReport
 } from '../../../src/application/engine/market-report'
+import { marketParams } from './world.fixtures'
 
 const marketId: Hex = `0x${'11'.repeat(32)}`
 const ladder = { workflow: 'ladder' as const, marketId, dry: false }
@@ -170,6 +172,44 @@ describe('a shared desk’s outcome', () => {
     ).toMatchObject({
       memberFacts: current.memberFacts,
       memberWithdrawnSides: current.memberWithdrawnSides
+    })
+  })
+
+  test('names the member its redemption withdrew from, whether it settled or not', () => {
+    const member = MarketUtils.toId(marketParams)
+    const desk = {
+      workflow: 'ladder' as const,
+      marketId,
+      deskId: 'ladder:0xdesk',
+      marketIds: [marketId, member],
+      dry: false
+    }
+    const redeemed = outcome({
+      kind: 'redeem',
+      payload: {
+        params: marketParams,
+        units: 40n,
+        report: { status: 'applied', action: 'redeem', redeemedUnits: 40n }
+      } as never,
+      transactions: [{ step: 0, hash: '0x01', block: 1 }]
+    })
+    expect(outcomeReport(redeemed, desk, undefined)).toStrictEqual({
+      workflow: 'ladder',
+      marketId: member,
+      deskId: 'ladder:0xdesk',
+      marketIds: [marketId, member],
+      transactions: [{ operation: 'redeem', txHash: '0x01' }],
+      status: 'applied',
+      action: 'redeem',
+      redeemedUnits: 40n
+    })
+    expect(
+      outcomeReport({ ...redeemed, notice: 'failed', transactions: [] }, desk, undefined)
+    ).toMatchObject({
+      marketId: member,
+      deskId: 'ladder:0xdesk',
+      status: 'failed',
+      stage: 'redeem'
     })
   })
 })

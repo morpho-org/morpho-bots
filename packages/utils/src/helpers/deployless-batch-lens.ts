@@ -1,5 +1,5 @@
-// Match the upstream deployless-batch reader in prime-monorepo: dense result realignment
-// and the `declined` contract are pinned there.
+// Match Morpho's upstream deployless-batch reader: dense result realignment and the `declined`
+// contract are pinned there.
 
 import { arrayifiedAbi, omit, policy } from '@morpho-org/viem-dlc'
 import {

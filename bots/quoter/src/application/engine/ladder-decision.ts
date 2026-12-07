@@ -31,7 +31,7 @@ type LiveGroup = Readonly<{ groupId: string; buy: boolean }>
 /** Per side, the block timestamp of the last settled replacement that saw a clearable crossing. */
 export type LadderCrossings = Readonly<{ lower?: bigint; higher?: bigint }>
 
-/** Why a ladder replacement runs, as today's cycle outcomes name it. */
+/** Why a ladder replacement runs, as its `cycle.completed` report names it. */
 type LadderReason = 'publish' | 'recenter' | 'resize' | 'book-crossed'
 
 /** What a ladder act carries: the plan's data and the outcome to report once it settles. */
@@ -105,8 +105,9 @@ const emptyResult = (target: ComponentTarget) =>
   )
 
 /**
- * The prepare need's request: asked only while the decision would replace the ladder, and again
- * whenever the kernel epoch moves, so a preparation is never reused across one of our own acts.
+ * The prepare need's request: asked only while the decision would replace the ladder. Its answer is
+ * used only with the world read it was asked from, so a preparation is never reused across one of
+ * our own acts.
  */
 const ladderPrepareParams = (input: {
   reading: LadderReading
@@ -161,7 +162,6 @@ const crossingReport = (
   return { lower: report('lower'), higher: report('higher') }
 }
 
-/** Today's decision kind: publish without an active quote, rest on an equal one, else move it. */
 const reasonOf = (input: {
   active?: LadderQuoteSet
   intact: boolean
@@ -177,8 +177,9 @@ const reasonOf = (input: {
 }
 
 /**
- * Today's generation step for one market: retained center inside the movement tolerance, fresh
- * sizes, snapshot-withdrawn sides, and the `book-crossed` upgrade of a resting ladder.
+ * Generates one market's desired quote and decision kind: retained center inside the movement
+ * tolerance, fresh sizes, snapshot-withdrawn sides, and the `book-crossed` upgrade of a resting
+ * ladder.
  * @throws `LadderConfigurationError` and generation errors, which halt the bot.
  */
 const generateLadderDecision = (input: {
@@ -504,7 +505,7 @@ const ladderFacts = (input: LadderInput, generated: Generated | undefined): Ladd
 }
 
 /**
- * One ladder market's decision, in today's order of checks: the lending guard, the active quote,
+ * One ladder market's decision, checked in order: the lending guard, the active quote,
  * the market read, maturity, the reference, then generation. A replacement is prepared against
  * the complete book before anything is cancelled.
  * @param input - The market's reading, config, reference, crossings, live view, and prepared answer.
@@ -623,7 +624,8 @@ export const ladderPrepareRequest = (input: Omit<LadderInput, 'prepare'>) => {
 }
 
 /**
- * Advances a market's cooldown history from one settled replacement (today's quirk included).
+ * Restarts the `book-crossed` cooldown of every side a settled replacement saw crossed and
+ * clearable when it was prepared, whatever the replacement's reason.
  * @param crossings - Each side's last clearable crossing timestamp before the act.
  * @param payload - The settled act's payload; one without a reconciliation changes nothing.
  * @returns The crossings with each clearable crossed side stamped at the preparation time.

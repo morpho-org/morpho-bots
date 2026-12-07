@@ -1,6 +1,6 @@
 import type { Candidate, Entry, KernelConfig, KernelState, NonceRecord, Plan } from '@repo/kernel'
 
-import { createKernel } from '@repo/kernel'
+import { createKernel, holds } from '@repo/kernel'
 import { describe, expect, it } from 'vitest'
 
 import { isBusy } from '../src'
@@ -29,7 +29,7 @@ const entry = (
   deadCreators: [],
   consumedFinal: 0n,
   recoveryAttempts: 0,
-  stuck: false,
+  exhausted: false,
   compensate: false,
   affirmedAt: 0,
   ...(adopted && { adopted: true as const })
@@ -54,7 +54,7 @@ describe('the kernel view', () => {
   })
 
   const sent = (intentId: string, status: Candidate['sent'] = 'accepted') =>
-    ({ intentId, step: 0, sent: status }) as Candidate
+    ({ intentId, step: 0, sent: status, consumes: {} }) as Candidate
   const record = (nonce: number, candidate: Candidate, resolved = false): NonceRecord => ({
     nonce,
     candidates: [candidate],
@@ -63,7 +63,15 @@ describe('the kernel view', () => {
     ...(resolved && { resolution: {} as NonceRecord['resolution'] })
   })
   const plan = (intentId: string, status: Plan['status'] = 'executing', nonce?: number) =>
-    ({ intentId, status, cursor: 0, ...(nonce !== undefined && { terms: { nonce } }) }) as Plan
+    ({
+      intentId,
+      status,
+      cursor: 0,
+      steps: [{ kind: 'tx' }],
+      envelope: { consumes: {} },
+      committedConsumes: {},
+      ...(nonce !== undefined && { terms: { nonce } })
+    }) as Plan
   const running = (overrides: Partial<KernelState>): KernelState => ({
     ...createKernel(config).initialState(),
     lifecycle: { kind: 'running' },
@@ -118,17 +126,33 @@ describe('the kernel view', () => {
     expect(view(5)).toBe(2)
   })
 
-  it("reserves a plan's next transaction once its earlier one resolves, until and after finality", () => {
-    const at = (cursor: number, resolved: boolean | 'pruned') =>
-      viewOf(
-        running({
-          nonces: resolved === 'pruned' ? {} : { 0: record(0, sent('a#run.1'), resolved) },
-          plans: { 'a#run.1': { ...plan('a#run.1', 'executing', 0), cursor } }
-        })
-      ).numReservations
-    expect(at(0, false)).toBe(1)
-    expect(at(1, true)).toBe(1)
-    expect(at(1, 'pruned')).toBe(1)
+  it("reserves what the kernel's capacity check holds at each step of a two-transaction plan and a sign-only one", () => {
+    const steps: Plan['steps'] = [{ kind: 'tx' }, { kind: 'tx' }]
+    const twoTx = (cursor: number, nonces: KernelState['nonces'], nonce?: number) =>
+      running({
+        nonces,
+        plans: { 'a#run.1': { ...plan('a#run.1', 'executing', nonce), cursor, steps } }
+      })
+    const first = sent('a#run.1')
+    const second = { ...sent('a#run.1'), step: 1 }
+    const states = [
+      twoTx(0, {}),
+      twoTx(0, { 0: record(0, first) }, 0),
+      twoTx(1, { 0: record(0, first, true) }),
+      twoTx(1, {}),
+      twoTx(1, { 0: record(0, first, true), 1: record(1, second) }, 1),
+      running({
+        nonces: { 1: record(1, second, true) },
+        plans: { 'a#run.1': { ...plan('a#run.1', 'settled'), cursor: 2, steps } }
+      }),
+      running({ plans: { 's#run.2': { ...plan('s#run.2'), steps: [{ kind: 'sign' }] } } }),
+      running({})
+    ]
+    const reserved = states.map(state => viewOf(state).numReservations)
+    expect(reserved).toStrictEqual([2, 2, 1, 1, 1, 0, 0, 0])
+    expect(states.map(state => holds(config, state).native)).toStrictEqual(
+      reserved.map(count => config.feeReserve * BigInt(count))
+    )
   })
 
   it('reports how long the oldest nonce has waited, and the fee a nonce at the ceiling signed', () => {

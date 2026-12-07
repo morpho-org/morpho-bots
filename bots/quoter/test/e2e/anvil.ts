@@ -110,7 +110,7 @@ export const startAnvil = async (
       '--chain-id',
       String(base.id),
       '--hardfork',
-      'osaka'
+      'base:Azul'
     ],
     { stdio: 'ignore' }
   )

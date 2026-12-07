@@ -7,7 +7,6 @@ import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../type
 import { LIQUIDSWAP_BASE_URL } from '../constants'
 import { QuoteError } from '../errors'
 
-/** The LiquidSwap arm of the per-collateral swap config. */
 type LiquidSwapEntry = { baseUrl?: string }
 
 // Subset of the liqd.ag `/route` response we consume. `amountOut` is a human-readable DECIMAL string

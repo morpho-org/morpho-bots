@@ -25,7 +25,7 @@ const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right)
 /**
  * Highest supported rung count per ladder side.
  * @remarks A two-sided ladder at this limit creates 1,024 offers, a height-10 tree. This remains
- * comfortably below Midnight SDK 1.2.0's height-20 tree limit while bounding local allocation.
+ * comfortably below the Midnight SDK's height-20 tree limit while bounding local allocation.
  */
 const MAX_LADDER_RUNG_COUNT = 512
 /** Longest interval the runtime timer accepts; loop and cooldown intervals share it. */

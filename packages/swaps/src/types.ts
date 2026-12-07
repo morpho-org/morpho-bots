@@ -161,8 +161,9 @@ export type QuoteFailureReason =
 /**
  * The result of resolving a swap for one liquidatable position:
  * - `swap` — an executable {@link SwapPlan} to encode + simulate;
- * - `no_config` — the operator has not configured this collateral (a coverage gap, not a failure; no
- *   API call was made) → skip with `config.no_swap_path`;
+ * - `no_config` — the bot has no venue to sell this collateral through: none is enabled, or the bot
+ *   won't route this collateral (a coverage gap, not a failure; no venue was quoted) → skip with
+ *   `config.no_swap_path`;
  * - `failed` — no executable quote: a transient quote/route failure (API down, no route, or the route
  *   fails the oracle check) → skip and back the position off, or an economic `floor_unmet`
  *   verdict → skip WITHOUT backing off (see {@link QuoteFailureReason}).

@@ -196,7 +196,7 @@ const remainingOf = (entry: Entry): Resources =>
  * Whether `plan`'s current transaction is counted against a recorded nonce instead of a reservation
  * of its own: the record at its terms holds a candidate of this step, or is a recovery plan's target.
  */
-export const occupiesNonce = (state: KernelState, plan: Plan): boolean =>
+const occupiesNonce = (state: KernelState, plan: Plan): boolean =>
   occupiedNonce(state, plan) !== undefined
 
 const occupiedNonce = (state: KernelState, plan: Plan): NonceRecord | undefined => {
@@ -216,8 +216,22 @@ const stepCandidates = (state: KernelState, plan: Plan): Candidate[] =>
   ) ?? []
 
 /**
- * Everything currently reserved, derived from state so it can never drift from the ledger. A
- * nonce's fee reserve is held until its transaction resolves, and again if a reorg undoes that.
+ * How many fee reserves of `native` {@link holds} counts: one per nonce record until its transaction
+ * resolves, and again if a reorg undoes that, plus one per transaction step of an executing plan
+ * not yet counted at a nonce.
+ */
+export const feeReserves = (state: KernelState) => {
+  let count = Object.values(state.nonces).filter(record => !record.resolution).length
+  for (const plan of Object.values(state.plans)) {
+    if (plan.status !== 'executing') continue
+    const committed = occupiesNonce(state, plan) ? plan.cursor + 1 : plan.cursor
+    count += plan.steps.slice(committed).filter(step => step.kind === 'tx').length
+  }
+  return count
+}
+
+/**
+ * Everything currently reserved, derived from state so it can never drift from the ledger.
  * Hazard: a reorg over-commits fees by one reserve per resolution it undoes, until it is observed,
  * and admission stops while holds exceed the cap.
  */
@@ -235,7 +249,6 @@ export const holds = (config: KernelConfig, state: KernelState): Record<string, 
       }
     }
     addTo(total, exclusive)
-    if (!record.resolution) addTo(total, { native: config.feeReserve })
   }
   for (const plan of Object.values(state.plans)) {
     if (plan.status !== 'executing') continue
@@ -243,10 +256,8 @@ export const holds = (config: KernelConfig, state: KernelState): Record<string, 
     addTo(remaining, plan.committedConsumes, -1n)
     for (const [key, amount] of Object.entries(remaining))
       if (amount > 0n) addTo(total, { [key]: amount })
-    const committed = occupiesNonce(state, plan) ? plan.cursor + 1 : plan.cursor
-    const txSteps = plan.steps.slice(committed).filter(step => step.kind === 'tx').length
-    addTo(total, { native: config.feeReserve * BigInt(txSteps) })
   }
+  addTo(total, { native: config.feeReserve * BigInt(feeReserves(state)) })
   return total
 }
 
@@ -325,7 +336,7 @@ export const querySubmission = (state: KernelState, submissionId: Id) => {
       p.submissionId === submissionId && (p.status === 'executing' || p.status === 'compensating')
   )
   if (active) return 'in-progress'
-  if (!record) return 'unknown'
+  if (!record) return 'none'
   return record.status === 'exposed' ? 'interrupted' : record.status
 }
 
@@ -1010,7 +1021,7 @@ export const createKernel = (config: KernelConfig) => {
         deadCreators: [],
         consumedFinal: 0n,
         recoveryAttempts: 0,
-        stuck: false,
+        exhausted: false,
         compensate: false,
         affirmedAt: s.now
       }
@@ -1548,7 +1559,7 @@ export const createKernel = (config: KernelConfig) => {
   }
 
   /** Ends the work a plan has in flight; bytes already handed to a send are left to its answer. */
-  const withdraw = (s: KernelState, plan: Plan) => {
+  const endInFlight = (s: KernelState, plan: Plan) => {
     for (const [n, outstanding] of Object.entries(s.outstanding)) {
       if (
         outstanding.plan !== plan.intentId ||
@@ -1580,7 +1591,7 @@ export const createKernel = (config: KernelConfig) => {
     out: Command[],
     { plan, reason, code }: { plan: Plan; reason: string; code?: Exclude<EndCode, 'cancelled'> }
   ): void => {
-    withdraw(s, plan)
+    endInFlight(s, plan)
     plan.reason = reason
     if (plan.recovery) {
       plan.status = 'failed'
@@ -1591,7 +1602,8 @@ export const createKernel = (config: KernelConfig) => {
         if (record) record.failedFillHead = s.head?.number ?? 0
       }
       const entry = plan.recovery.entry ? s.entries[plan.recovery.entry] : undefined
-      if (entry && entry.recoveryAttempts >= config.maxRecoveryAttempts) markStuck(s, out, entry)
+      if (entry && entry.recoveryAttempts >= config.maxRecoveryAttempts)
+        markExhausted(s, out, entry)
       return
     }
     dropUnexposed(s, plan)
@@ -1612,8 +1624,8 @@ export const createKernel = (config: KernelConfig) => {
     notify(out, plan.intentId, { notice: 'compensating', reason })
   }
 
-  const markStuck = (s: KernelState, out: Command[], entry: Entry) => {
-    entry.stuck = true
+  const markExhausted = (s: KernelState, out: Command[], entry: Entry) => {
+    entry.exhausted = true
     enterRecovering(s, out, 'compensation_failed')
   }
 
@@ -1659,9 +1671,10 @@ export const createKernel = (config: KernelConfig) => {
     const registered = !entry || readsVersion(entry.validator)
     const reading = registered ? authorize(payload, undefined, 'recovery') : undefined
     if (entry) {
-      if (!reading?.ok || !reading.retires.includes(entry.spec.id)) return markStuck(s, out, entry)
+      if (!reading?.ok || !reading.retires.includes(entry.spec.id))
+        return markExhausted(s, out, entry)
       if (!continued && entry.recoveryAttempts >= config.maxRecoveryAttempts)
-        return markStuck(s, out, entry)
+        return markExhausted(s, out, entry)
       if (!continued) entry.recoveryAttempts++
     }
     const target = nonce ?? (kind === 'neutralizer' ? recoverTarget(s) : undefined)
@@ -1703,7 +1716,7 @@ export const createKernel = (config: KernelConfig) => {
 
   /** An open entry the kernel must withdraw now, and that no plan is already withdrawing. */
   const owesNeutralizer = (s: KernelState, entry: Entry) => {
-    if (!OPEN_ENTRY.has(entry.state) || entry.stuck) return false
+    if (!OPEN_ENTRY.has(entry.state) || entry.exhausted) return false
     const recovering = s.lifecycle.kind === 'recovering'
     const stale = s.now - entry.affirmedAt > config.revokeAfterStaleMs
     if (!(recovering || entry.compensate || stale)) return false
@@ -1807,14 +1820,14 @@ export const createKernel = (config: KernelConfig) => {
         handBack(s, entry)
       } else if (isFinal(s, resolution))
         retire(s, entry, { why: 'neutralized', block: resolution.block })
-      else entry.retireEvidence = resolution
+      else entry.neutralizedAt = resolution
     }
   }
 
   const handBack = (s: KernelState, entry: Entry) => {
     entry.state = entry.prior ?? 'exposed'
     delete entry.neutralizing
-    delete entry.retireEvidence
+    delete entry.neutralizedAt
     reclaim(s, entry)
   }
 
@@ -1929,7 +1942,7 @@ export const createKernel = (config: KernelConfig) => {
   /** Complete only when every exposure is retired at finality and no candidate that could recreate or undo it is open. */
   const settleCompensation = (s: KernelState, out: Command[], plan: Plan) => {
     const mine = Object.values(s.entries).filter(e => e.intentId === plan.intentId)
-    if (mine.some(e => e.stuck)) {
+    if (mine.some(e => e.exhausted)) {
       plan.status = 'failed'
       return notifyEnded(out, plan, { notice: 'failed', reason: 'compensation could not complete' })
     }
@@ -1965,7 +1978,7 @@ export const createKernel = (config: KernelConfig) => {
   }
 
   /**
-   * Once its nonce resolves, in whatever phase, a plan withdraws what it has in flight and the
+   * Once its nonce resolves, in whatever phase, a plan ends what it has in flight and the
    * winner settles it: one of its own step's candidates, or for recovery one of its own kind.
    */
   const settleByWinner = (
@@ -1973,7 +1986,7 @@ export const createKernel = (config: KernelConfig) => {
     out: Command[],
     { plan, record, resolution }: { plan: Plan; record: NonceRecord; resolution: Resolution }
   ) => {
-    withdraw(s, plan)
+    endInFlight(s, plan)
     const winner = record.candidates.find(c => c.hash === resolution.winner)
     const recovery = plan.recovery
     const own = winner?.intentId === plan.intentId && winner.step === plan.cursor
@@ -2141,7 +2154,7 @@ export const createKernel = (config: KernelConfig) => {
           ...rest,
           adopted: true,
           recoveryAttempts: 0,
-          stuck: false,
+          exhausted: false,
           affirmedAt: Math.min(affirmedBy, event.now)
         }
       }
@@ -2657,7 +2670,7 @@ export const createKernel = (config: KernelConfig) => {
       ...Object.values(s.entries).flatMap(e =>
         e.state === 'retired'
           ? []
-          : [e.observed, e.liveAt, e.retireEvidence].flatMap(evidence =>
+          : [e.observed, e.liveAt, e.neutralizedAt].flatMap(evidence =>
               evidence ? [evidence.block] : []
             )
       )
@@ -2698,7 +2711,7 @@ export const createKernel = (config: KernelConfig) => {
     }
     for (const entry of Object.values(s.entries)) {
       if (entry.observed && entry.observed.block > fork) delete entry.observed
-      if (entry.retireEvidence && entry.retireEvidence.block > fork) delete entry.retireEvidence
+      if (entry.neutralizedAt && entry.neutralizedAt.block > fork) delete entry.neutralizedAt
       if (!entry.liveAt || entry.liveAt.block <= fork) continue
       if (entry.state === 'live') entry.state = 'exposed'
       if (entry.state === 'revoking' && entry.prior === 'live') entry.prior = 'exposed'

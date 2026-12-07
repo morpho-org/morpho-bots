@@ -9,9 +9,10 @@ kernel authorizes against declared evidence".
   the reducer is wrong or the prose is. Either way it is a bug in this spec.
 - [`test/`](./test) holds the adversarial event traces as vitest tests (§16).
 - Run them with `bun run --cwd framework/kernel test` and `bun run --cwd framework/kernel typecheck`.
-- For bot authors, [`docs/framework/AUTHORING.md`](../../docs/framework/AUTHORING.md) §5 lists the
+- For bot authors, `docs/framework/AUTHORING.md` §5 lists the
   plan behaviors pinned here that a bot meets without seeing them in the API, each with what a bot
   sees when it misses one.
+- The [framework glossary](./GLOSSARY.md) defines the terms the framework's packages share.
 
 A kernel is one reducer per `(signing account, chain)`. It is the only code that signs, broadcasts, or
 releases a signature, and the only code that changes the ledger. Everything handed to it is untrusted
@@ -86,7 +87,7 @@ an event. The kernel never awaits anything (review).
 | lifecycle              | `Start{ledger (untrusted, §11.4), enrollment}`, `Stop`, `Halt{reason}`, `Tick{now}`                                                                                                                                                                    |
 | admission (engine)     | `Submit{plan}`, `Advance{intentId, stage, basisBlock, notAfter, evidence?}` (§4.3), `Affirm{ids}`, `Observed{observations}` (§4.4)                                                                                                                     |
 | untrusted plan builder | `Materialized{request, payload, witness}`                                                                                                                                                                                                              |
-| effect operators       | `Simulated`, `Signed`, `SignRefused`, `StepCapReached`, `FeeCeilingReached`, `EffectFailed`, `TimedOut`, `Flushed{seq}`, `FlushFailed{seq, reason}`, `Broadcasted{request?, hash, outcome}`, `Released`                                                |
+| host effects           | `Simulated`, `Signed`, `SignRefused`, `StepCapReached`, `FeeCeilingReached`, `EffectFailed`, `TimedOut`, `Flushed{seq}`, `FlushFailed{seq, reason}`, `Broadcasted{request?, hash, outcome}`, `Released`                                                |
 | kernel chain sources   | `Head`, `Header{number, hash}`, `Reorg{fork}`, `Receipt`, `NonceAt{latest, pending, safe?}`, `NonceTx{nonce, hash, …}`, `CommitmentObserved{id, consumed, neutralized}`, `Capacity{block, blockHash}`, `Seen{hash}`, `Alarm{reason}`, `Refuse{reason}` |
 
 | Command                                                                                  | Answered by                                                                                                                                                                                         |
@@ -120,7 +121,7 @@ recovery plan never is (untested). A `supersedes` that names a plan no longer ex
 and the plan is judged as if it named none (untested). In order:
 
 1. **Idempotency.** A submission id held by an active plan or a durable record, with the same step
-   digest, returns `notify(known, status)`. With a different digest it is refused as a conflict. An
+   digest, returns `notify(known, status)`. With a different digest it is refused as a duplicate. An
    intent id already executing, or named by an unresolved entry or nonce record, is refused as a
    duplicate ("a second submission with the same id before any commit is answered, not executed", "after a restart a conflicting resubmission of an exposed submission is refused", "an intent id named by an unretired entry is refused as a duplicate after its plan settles").
 2. **Lifecycle.** Refused unless the kernel is `starting`, `running`, or `recovering`. The policy
@@ -188,10 +189,10 @@ and an `Advance` are untested).
    release may not create ("a validator that throws in claims or confirm is contained", "a validator that throws is a refusal, not a crash", "refuses a %s step whose reading %s").
 4. Policy. In `normal` mode the transaction target must be in `policy.targets`, in any letter case. In
    `recovery` mode it must be in `policy.recoveryTargets`, and the reading must create, expose, and consume nothing.
-   The kernel checks only the target. The rest of today's `evaluatePolicy` (chain id, value,
-   selector, gas, spend, size, multicall) is not checked here: the signer the `sign` effect calls
-   must apply it ("admits a target the policy spells in another letter case", "withdraws a
-   commitment whose creating target the current policy no longer allows", "the recovery policy refuses a stored neutralizer whose reading also creates exposure").
+   The kernel checks only the target. The signer the `sign` effect calls must check the rest: kit's
+   `evaluatePolicy` checks the prepared transaction's chain id, target, value, max fee per gas, gas,
+   spend, calldata size and selector ("admits a target the policy spells in another letter case",
+   "withdraws a commitment whose creating target the current policy no longer allows", "the recovery policy refuses a stored neutralizer whose reading also creates exposure").
 
 A dependent step (no payload at admission) is materialized by the untrusted builder and then
 authorized the same way: its payload kind must match its step kind, and anything it retires must be
@@ -204,7 +205,7 @@ envelope minus what is committed and minus what later known steps were admitted 
 step can never spend a later step's allowance. Its `exposes` must name this plan's entries. At every
 commit point the kernel re-checks that cumulative committed consumption stays within the envelope. A plan can therefore neither introduce an
 unreserved commitment later nor understate one at admission. The reservation is sized from what the
-validator read, and anything later must fit inside it ("a dependent step cannot re-create a commitment an earlier step already signed", "a builder that re-materializes a live commitment cannot demote or delete it", "a dependent step that grows the cap of a still-intended commitment is refused by the cap check", "a dependent step cannot sign a commitment admitted on inclusion", "a dependent step cannot spend the allowance a later known step was admitted with", "a step whose kind disagrees with its payload is refused, so a transaction is never signed or released outside the slot").
+validator read, and anything later must fit inside it ("a dependent step cannot re-create a commitment an earlier step already signed", "a builder that re-materializes a live commitment cannot demote or delete it", "a dependent step that grows the cap of a still-intended commitment is refused by the cap check", "a dependent step cannot sign a commitment admitted on inclusion", "refuses a commitment outside the admitted envelope", "refuses a commitment outside the admitted envelope behind one inside it", "refuses a commitment another plan reserved", "refuses to create a commitment a second Start loads as %s", "refuses a commitment whose %s alone exceeds what was admitted", "a dependent step built beyond the whole envelope never goes out", "a dependent step cannot spend what an earlier step of its plan already committed", "a dependent step cannot spend the allowance a later known step was admitted with", "a step whose kind disagrees with its payload is refused, so a transaction is never signed or released outside the slot").
 
 ### 4.3 Execution states
 
@@ -217,13 +218,13 @@ executing, the current step `cursor` is in one `phase`:
 | `materialize`      | step payload missing                                                             | `Materialized` → authorize + envelope fit → `ready`; refusal or timeout → fail                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `awaiting-advance` | a step follows an included transaction or a release (a stage boundary)           | `Advance{stage = cursor}` admitted on the next stage's own evidence, read at or after `lastInclusion` → `ready`; a refused one (`stalled`) leaves it parked; expiry, a halt or supersession → fail                                                                                                                                                                                                                                                                             |
 | `simulate`         | transaction step                                                                 | `Simulated{ok}` → `await-slot`, recording `(block, blockHash)`; not ok or timeout → fail                                                                                                                                                                                                                                                                                                                                                                                       |
-| `await-slot`       | simulation passed, or a release step                                             | slot free, recovery plans first: re-check; if the simulation is stale go back to `ready`; if an earlier transaction step has not executed, wait in `ready` (§6, "The predecessor rule"); if latched and the step occupies its nonce, wait in `include`; else pick the nonce, the plan's recorded one or the next unallocated, and emit `sign` (tx) or commit (release)                                                                                                         |
+| `await-slot`       | simulation passed, or a release step                                             | slot free, recovery plans first ("a free slot goes to recovery before a step that waited longer"): re-check; if the simulation is stale go back to `ready`; if an earlier transaction step has not executed, wait in `ready` (§6, "The predecessor rule"); if latched and the step occupies its nonce, wait in `include`; else pick the nonce, the plan's recorded one or the next unallocated, and emit `sign` (tx) or commit (release)                                       |
 | `sign`             | typed data: from `ready`. transaction: holds the slot                            | typed: `Signed` → entries `signed`, next step. tx: `Signed` → final check (§4.4) → **commit** (§4.5), or back to `ready` if the simulation aged, or fail. `StepCapReached` or `FeeCeilingReached` → `include`, capped, holding no slot (§6). A signing timeout or failure frees the slot and fails the plan; `SignRefused` frees it and has every outcome of the final check at `Signed`, plus a `sign refused` failure, naming the guard's reason, when that check now passes |
 | `commit`           | commit point passed; flush emitted, even when the commit changed nothing durable | `Flushed{seq ≥ flushSeq}` → dispatch check (§4.5) → emit `broadcast`/`release` → `expose`, or withhold and fail. `FlushFailed` → a transaction candidate is `withheld`, since bytes go out only after their flush, a release's plan fails; the kernel enters recovery, or stops unsafe if already recovering or `fenced`                                                                                                                                                       |
 | `expose`           | exposure act dispatched                                                          | `Broadcasted` or `TimedOut` (→ candidate `unknown`) → `include`. `Released`/timeout → next step                                                                                                                                                                                                                                                                                                                                                                                |
 | `include`          | transaction dispatched, or a capped bid waiting                                  | its nonce resolving, here or in any earlier phase (§6): a candidate of this step executed and validator-confirmed → `lastInclusion`, next step; anything else → fail. Its nonce stuck → `ready` at the same nonce, to bid again (§6)                                                                                                                                                                                                                                           |
 
-`fail(plan)` withdraws its outstanding requests other than a send or release already handed off, and
+`fail(plan)` ends its outstanding requests other than a send or release already handed off, and
 frees a slot it holds before that hand-off; a candidate still awaiting its flush is withheld. Any
 late result for them is then discarded. Then:
 
@@ -234,7 +235,7 @@ late result for them is then discarded. Then:
   every one of its entries is `retired` (so at finality) and no nonce record still holds a candidate
   of this plan or one that neutralizes its entries (so nothing that could recreate or undo the
   exposure can still execute). A `revoking` entry or a provisional cancel is not compensation. The
-  plan is `failed` if any entry is stuck; the kernel is then already recovering ("a later step failing after an earlier one exposed compensates the exposure", "compensation is complete only when the cancellation is final and its nonce resolved", "compensation that cannot complete keeps the exposure and ends in recovery and an unsafe stop").
+  plan is `failed` if any entry is exhausted; the kernel is then already recovering ("a later step failing after an earlier one exposed compensates the exposure", "compensation is complete only when the cancellation is final and its nonce resolved", "compensation that cannot complete keeps the exposure and ends in recovery and an unsafe stop").
 
 A plan whose transaction occupies its nonce (§6) is **cancelled** rather than failed when its
 deadline passes, a stop forbids it, its nonce stays uncertain, or recovery must bid over a step that
@@ -274,7 +275,7 @@ out of the process (a signature it chose not to publish) are deleted (untested).
 
 There is **one exposure pipeline per account** (the slot). It is held from `sign` of a transaction
 through the broadcast result, or from commit through a release result. Simulations and typed-data
-signatures run concurrently. Many transactions may be pending onchain at once ("a signing %s frees the exposure slot for the next plan and for recovery", "admits plans on disjoint ids side by side, both sent before either receipt").
+signatures run concurrently. Many transactions may be pending onchain at once ("a signing %s frees the exposure slot for the next plan and for recovery", "admits plans on disjoint ids side by side, both sent before either receipt", "a release holds the slot from its commit until its answer, so a waiting transaction signs after it"). A free slot goes only to a plan in `await-slot`, so a plan past its signature is not asked to sign again when the slot frees under it ("a step awaiting inclusion is not asked to sign again once its broadcast is acknowledged", "a cancellation awaiting its flush is not asked to sign again when an older flush fails", "a cancellation awaiting its broadcast answer is not asked to sign again when a later flush fails").
 
 ### 4.4 The pre-action check, and what an authorization is
 
@@ -295,15 +296,21 @@ An authorization to perform one exposure act is the conjunction, evaluated at th
 | nonce              | the next unallocated nonce, or the plan's recorded one (`terms.nonce`): unresolved, still the plan's, and resolved nowhere since the bid was asked for (§6) |
 
 Supersession, expiry, and a stop or halt that forbids the plan fail it at that event and cancel its
-attempts, and the late result is then discarded by request. Before its commit, a changed fact fails
-it at the next check that judges evidence (below). The final check at `Signed` catches what no event
+attempts, and the late result is then discarded by request ("a supersession while a plan waits for
+the slot keeps it from signing once the slot frees"). Before its commit, a changed fact fails
+it at the next check that judges evidence (below), a release's slot acquisition included ("refuses a release whose fact changes while it waits for the slot"). A
+simulation that aged past the lag bound while its plan waited for the slot is redone before the plan
+is asked to sign, a recovery plan's included. That saves a round-trip to the signer, whose guard
+would refuse the stale simulation and answer `SignRefused` (below) ("a simulation older than the lag bound is redone before signing",
+"a re-bid whose simulation ages while it waits for the slot is simulated again, unsigned", "a fill
+whose simulation ages while it waits for the slot is simulated again, unsigned"). The final check at `Signed` catches what no event
 reports against this plan:
 
 - a halt that leaves a risk-reducing plan running while its _current_ step is neutral, so the
   step's payload now fails the recovery policy. The plan fails, as in the trace "a halt that lands
   while a later step is being signed";
 - the simulation aging past the lag bound while the signer ran. The step is re-simulated
-  ("a simulation that ages past the lag bound while signing is redone, and the signed bytes never leave").
+  ("a simulation that ages past the lag bound while signing is redone, and the signed bytes never leave", "a simulation that ages past the lag bound while %s is signed is redone, and the signed bytes never leave").
 
 The signing guard asks the same check before the key signs. When it refuses, nothing was signed,
 and the executor answers `SignRefused` with the guard's reason, which moves the plan as that check
@@ -347,11 +354,12 @@ retires stops counting, which can only bring recovery early, never hold it back 
 **Evidence.** A plan names the facts its decision rests on, each with the version it was decided on
 and its basis: for a chain fact, the block and hash of this chain it was read at; for an offchain
 fact, such as a venue quote, the time it was observed. `Submit` and `Advance` refuse a fact that
-names no basis, and evidence with no chain fact: a chain fact anchors `basisBlock`, the fresh basis
+names no basis wherever it sits in the list, and nonempty evidence with no chain fact ("refuses %s with a reason, never a throw", "stalls a stage whose evidence names no basis", "refuses an act resting on offchain facts alone", "admits offchain facts listed ahead of the chain fact that anchors them", "stalls a stage whose evidence is
+offchain alone"), while an empty list is checked as no
+evidence at all ("admits an explicit empty evidence list as it admits none", "advances a stage on an explicit empty evidence list as on none"): a chain fact anchors `basisBlock`, the fresh basis
 after a stage boundary, and the own-effect checks, none of which an observation time can. A
 candidate's recorded authority with a fact that names no basis still loads, since it authorizes
-nothing again ("stalls a stage whose evidence names no basis", "refuses an act resting on offchain facts alone", "stalls a stage whose evidence is
-offchain alone"). For registered fact nodes, `factId(node, key)` is unambiguous: a registered node id may not
+nothing again. For registered fact nodes, `factId(node, key)` is unambiguous: a registered node id may not
 contain `/`, while a key may, and the first `/` separates them ("refuses a fact node holding / through
 %s", "both attach paths route a key holding / to its registered fact node"). `factId` itself is an
 exported formatter and does not validate arbitrary strings. The host's `observe` fold hands the
@@ -413,8 +421,8 @@ passed while its ledger write was held", "is not re-bid past its deadline, even 
 it first").
 
 A plan or an `Advance` may also name `validUntil`, when what was decided stops holding apart from
-the evidence's expiries. It is a cap on the one deadline, not a second one, and is slated for removal
-with BOTS-484. The kernel keeps it for the current stage and caps `notAfter` with it at
+the evidence's expiries. It is a cap on the one deadline, not a second one, and is slated for
+removal. The kernel keeps it for the current stage and caps `notAfter` with it at
 admission and at every stage, and every refresh of a resting plan's deadline (below) is
 `min(refreshed, validUntil)`, so no observation extends a deadline past it. A plan waiting to
 advance therefore ends at its current stage's `validUntil` at the latest ("a refreshed observation
@@ -472,8 +480,8 @@ that passes §4.4. In that one transition:
 1. For a transaction: append a candidate to the nonce record with its hash, raw bytes, payload,
    kind, intent id, step, reading (`creates`, `exposes`, `retires`, `consumes`), `feeLevel`, `fee`,
    the bid it was signed at (`maxFeePerGas`, `maxPriorityFeePerGas`, `gas`), its send head, and
-   `sent: unsent`, and advance `nextNonce` if the nonce was fresh ("a replacement is recorded at the
-   nonce, level and fee it was signed at", "records the bid a candidate was signed at, and its first
+   `sent: unsent`, and advance `nextNonce` if the nonce was fresh ("a replacement is priced at its
+   level and recorded at the nonce, level and fee it was signed at", "records the bid a candidate was signed at, and its first
    broadcast as its send head", "after the flush: the candidate reads back with the evidence and
    decision it went on, and no authority").
 2. Created commitments become `exposed` and record this nonce as a creator. Carried commitments move
@@ -488,8 +496,16 @@ that passes §4.4. In that one transition:
    `intended` or `signed`, or `exposed` by this step's own candidates at this nonce alone (a creator
    re-bid), every retired one is owned, and the step's consumption, counted once, fits the envelope.
    Otherwise the signed bytes are discarded and the plan fails ("a publish carrying a signature this
-   plan never produced is refused at the commit point", "a step that created a commitment may bid
-   again at its nonce, and either candidate creates it").
+   plan never produced is refused at the commit point", "a dependent release carrying a forged signature beside its own is refused at the commit point", "a release of an offer that a cancellation
+   is revoking is refused at the commit point", "a dependent release that exposes a commitment its
+   plan has not signed yet is refused at the commit point", "a dependent release that exposes a signed commitment beside one its plan has not signed yet is refused at the commit point", "a release of an offer that is %s goes
+   out only while the offer is live", "a first creating transaction may create a
+   commitment its plan signed", "a creator cannot re-bid a commitment that retired", "a step that created a commitment may bid again at
+   its nonce, and either candidate creates it", "a creator re-bid is refused at the commit point
+   once a cancellation revokes %s", "a creator re-bid is refused at the commit point once
+   a second Start loads %s", "a validator that reads a signature on inclusion
+   still cannot let a ratification re-create the offer it released", "a cancellation of a commitment
+   that retired after its admission is refused at the commit point", "a cancellation of two commitments, one retired after its admission, is refused at the commit point", "a later publish of an offer that a cancellation is revoking is refused at the commit point", "a publish re-bid is refused at the commit point once a cancellation revokes what it exposes", "a cancellation re-bid is refused at the commit point once its commitment retired", "a neutralizer whose reading carries a signature no plan produced is refused at the commit point").
 4. Record the submission as `exposed` ("a crash after the first exposure keeps the submission record, so resubmission is refused").
 5. Emit `flush` with the new durable projection, and record `committedAt = now` ("after the commit point but before the flush is written: nothing left the process", "a flush acknowledged after the dispatch bound withholds the act").
 
@@ -562,7 +578,7 @@ Rules that hold across the table:
 - **Absence never retires.** A missing receipt, an empty book, or a nonce the kernel cannot attribute
   never moves an entry toward `retired` ("a nonce consumed by a transaction the kernel cannot identify stays unresolved and held", "a restart that never sees its offer observed still withdraws it once affirmation lapses").
 - **Provisional evidence only makes the kernel more conservative.** A provisional neutralizer win
-  records `retireEvidence` and releases nothing. A provisional loss hands the entry back to be
+  records `neutralizedAt` and releases nothing. A provisional loss hands the entry back to be
   re-neutralized, which costs gas and never safety. A provisional fill changes nothing (`consumedFinal`
   moves only at finality) ("a reorg that removes a cancel reopens it; the reservation was never released", "a provisional fill makes nothing available; a reorg of it is harmless; the final fill releases").
 - **`exposure` decides what a failed carrier means.** An `inclusion` commitment (Setter ratification)
@@ -685,7 +701,9 @@ acquisition, the signing guard, `Signed`, and hand-off: the nonce is still the p
 and resolved nowhere since the bid was asked for. So nothing is signed at a resolved nonce, and bytes
 withheld at hand-off because their nonce resolved settle their plan by the winner rather than fail it
 ("a nonce resolving settles its plan by the winner, whatever the re-bid is doing", "a fill whose
-nonce resolves while it is signed is refused and records nothing", "withholds at hand-off the bytes
+nonce resolves while it is signed is refused and records nothing", "a re-bid waiting for the slot
+when its nonce resolves never signs there once the slot frees", "the slot refuses a re-bid whose
+reloaded nonce record no longer holds its candidate, and serves the next plan", "withholds at hand-off the bytes
 of a recovery bid whose nonce resolved", "a fill re-bid at the nonce its step took settles nothing
 of its own, and the step reads its winner").
 
@@ -699,7 +717,8 @@ cancellation, still signs. The latch never clears on time. When the head is more
 record's uncertainty age, the kernel enters recovery ("a latch never clears on time or on a late
 rejection: past its bound the kernel recovers", "a foreign record reloaded at startup puts the
 kernel back in bounded recovery", "a cancellation, which may run while latched, is not re-bid while
-another nonce latches the kernel").
+another nonce latches the kernel", "a cancellation latched while it bids again waits in include,
+unsigned").
 
 **Stuck nonces.** A nonce is **stuck** once `stuckBlocks` have passed since its newest candidate's
 send head while one of its candidates is `accepted` or uncovered `unknown`. Rebroadcasts keep their
@@ -742,8 +761,9 @@ A stuck nonce, re-sent in any lifecycle but bid on only while the kernel is runn
 plan resolved to its own successful winner: read at that nonce while its record stands, which a plan
 awaiting it keeps from pruning, and from the plan's `included` once pruned at finality. Otherwise it
 waits, and its deadline cancels it ("waits while a reorg undoes its predecessor, and bids once it
-lands again", "waits on a predecessor a reorg reverted, keeping its record, and is cancelled at its
-deadline", "reads its predecessor from its inclusions once that record is pruned").
+lands again", "waits while a reorg undoes its predecessor, though its simulation is fresh on the new fork", "a re-bid waits while a reorg undoes its predecessor, though its simulation is fresh on the new fork", "waits on a predecessor a reorg reverted, keeping its record, and is cancelled at its
+deadline", "reads its predecessor from its inclusions once that record is pruned", "a step parked
+behind its reverted predecessor stays parked when another send latches the kernel").
 
 **Replacement.** A new candidate at an open nonce, whether a re-bid, a neutralizer or a fill, goes
 through the full pre-action check and commit point with `feeLevel = max + 1`. The recovery
@@ -754,28 +774,30 @@ original is reconciled like any other (trace: "a replacement cancel that loses t
 
 **Fees.** The kernel sets every candidate's spend ceiling by calling the **fee policy**, a function
 the bot hands it at construction alongside its policy and validators: `feePolicy({kind, nonce,
-level, head, admittedHead}) → fee`. The kernel only clamps the result:
+level, head, admittedHead}) → fee`, where `head` is the head the candidate is priced at and
+`admittedHead` the head its plan was admitted at. A neutralizer or fill has no admitted plan, so it
+is told 0, and a policy reads `admittedHead` only for `kind: 'step'` ("the fee policy is told the candidate kind, nonce and replacement level", "the fee policy is told the head a bid is priced at apart from the head its plan was admitted at"). The kernel only clamps the result:
 
 - a plan's own candidates get at most the tighter of the policy ceiling (`feeReserve`) and the plan's
   `maxSpendWei`, so a liquidation can't be bumped past what its expected profit allows
-  ("a plan's fee ceiling bounds its own candidates below the policy ceiling", "the fee policy decides within the ceilings, and is clamped to the policy ceiling");
+  ("a plan's fee ceiling bounds its own candidates below the policy ceiling", "the fee policy decides within the ceilings, and is clamped to the policy ceiling", "a plan's fee ceiling above the policy ceiling does not raise it", "a re-bid and recovery candidates are priced within their ceilings");
 - recovery candidates (neutralizers and fills) get at most the policy ceiling, never the plan's, so a
   low plan ceiling can't stop that plan's exposure from being cancelled
-  ("recovery neutralizers ignore the plan's ceiling, so a low ceiling can't stop a cancellation");
+  ("recovery neutralizers ignore the plan's ceiling, so a low ceiling can't stop a cancellation", "a re-bid and recovery candidates are priced within their ceilings");
 - if the fee policy throws or returns a non-positive fee, the plan step fails before it is exposed
-  (the plan is abandoned, or compensates if an earlier step exposed something), and a recovery
-  candidate is priced at the policy ceiling ("a fee policy that throws fails a step before exposure, but recovery still prices at the ceiling").
+  (the plan is abandoned, or compensates if an earlier step exposed something), or before its
+  re-bid is signed, and a recovery candidate, a fill included, is priced at the policy ceiling ("a fee policy that %s fails a step before exposure, but recovery still prices at the ceiling", "a fee policy that %s signs no re-bid, but still prices a fill at the ceiling").
 
 The signer prices the bid within that fee. `sign` names the candidate's kind and, at a recorded
 nonce, `outbid`: the highest `maxFeePerGas` and `maxPriorityFeePerGas` recorded there, field by
-field, which a replacement must outbid; `signTx` also receives `feeReserve` as the recovery spend
-bound. Pricing reads the ledger, never memory, so a replacement after a restart outbids what was
-signed before it. The signer reports the fees and gas limit it signed, which the kernel records as
-given, since signing effects are trusted; a ledger is refused on reload when a candidate's gas
-limit times its max fee exceeds its fee, or its priority fee exceeds its max fee ("asks a
-replacement to outbid the highest fees recorded at its nonce", "asks for the highest recorded fees
-field by field over every candidate at the nonce, across a restart", "refuses a ledger whose
-candidate records a malformed bid").
+field, which a replacement must outbid; `signTx` also receives `feeReserve`, as `recoveryFee`, the
+recovery spend bound. Pricing reads the ledger, never memory, so a replacement after a restart
+outbids what was signed before it. The signer reports the fees and gas limit it signed, which the
+kernel records as given, since signing effects are trusted; a ledger is refused on reload when a
+candidate's gas limit times its max fee exceeds its fee, or its priority fee exceeds its max fee
+("asks a replacement to outbid the highest fees recorded at its nonce", "asks for the highest
+recorded fees field by field over every candidate at the nonce, across a restart", "refuses a
+ledger whose candidate records a malformed bid").
 
 `@repo/kit`'s kernel effects are the ruleset. A first bid prices from the base fee, tipping the
 median of the last 20 blocks' 90th-percentile tips, at least 1 wei and at most a quarter of its cap
@@ -858,7 +880,8 @@ replacement leaves the original's effects applied ("a replacement cancel that lo
   occupies a recorded nonce. A plan **occupies** a nonce (`occupiesNonce`) when the record at its
   `terms.nonce` holds a candidate of its current step, or, for a recovery plan, is its target from
   creation. So a transaction is counted against its nonce or its plan, never both, in every phase
-  and for recovery too, and a step's consumption is counted once however many candidates it signs
+  and for recovery too, and a step's consumption is counted once however many candidates it signs.
+  `feeReserves(state)` counts the fee reserves held here and by the nonce records above
   ("holds a later stage capacity while parked, and spends it on advance without re-checking")
   ("a plan whose only cost is its fee": "reserves its fee, and is not withheld after commit for stale evidence")
   ("a recovery fill at an occupied nonce holds one fee reserve and one consumption", "a step
@@ -888,9 +911,9 @@ observation has zero capacity ("an admission that would exceed a cap is refused 
   the observed balance _and_ stays reserved. The kernel is briefly over-conservative, and never the
   reverse ("a provisional fill makes nothing available; a reorg of it is harmless; the final fill releases").
 
-## 8. Chain evidence: canonicality, finality, reorgs
+## 8. Chain reads: canonicality, finality, reorgs
 
-- The kernel keeps its own header chain from `Head` events. Evidence is **canonical** iff
+- The kernel keeps its own header chain from `Head` events. A read is **canonical** iff
   `headers[block] = blockHash`, and **final** iff canonical and `block ≤ finalized`. Kernel reads are
   pinned by block hash (EIP-1898 accepts `blockHash` for `eth_call`, `eth_getTransactionCount`, and
   `eth_getBalance`), so a numeric tag can never pick another fork ("a capacity read that arrives late from an orphaned block is ignored", "a restart resolves a transaction mined before it, once the block is vouched for"). The pinning is the chain adapter's to keep (review).
@@ -910,7 +933,7 @@ observation has zero capacity ("an admission that would exceed a cap is refused 
   `finalized` tag, or a fixed depth below the head. It never moves backwards: a `Head` reporting a
   lower finalized block is applied as a head but leaves `finalized` unchanged (untested).
 - `Reorg{fork}` (or a `Head` whose hash conflicts at a known height) deletes headers above the fork.
-  It clears every resolution, observation, and retirement evidence above it, and demotes a `live`
+  It clears every resolution, observation, and `neutralizedAt` above it, and demotes a `live`
   whose liveness came from above it. **It never deletes a candidate, an entry, or a record.** An act
   taken in response to a rolled-back frame stays recorded until it resolves on the surviving chain
   ("a reorg never erases the record of an exposure made in response to a rolled-back frame").
@@ -1037,6 +1060,10 @@ Out of the reference model, and required in production: `maxUnits` caps, `start`
 versus expiry, and batch neutralization (`multicall` of `setConsumed`, `cancelRoot`, unratify). A batch
 is valid only if its reading retires exactly the ids it claims (review).
 
+Production also reads a cancellation's optional witness, `{ cancelOnly: groups }`. The calldata
+still cancels each of its groups in full on behalf of the maker, but a group the witness also lists
+retires nothing, so a bot can cancel a group the kernel holds no commitment for (review).
+
 The production validator (`@repo/validators`) gives a group one shared cap, in units or in assets,
 and reserves a buy's `loan:<token>` at that cap either way: every tick prices a unit below one
 asset, so a unit cap bounds the assets any fill can pay (review). Since Midnight tracks consumption
@@ -1047,16 +1074,18 @@ cap and side, and reserves `loan:<token>` once; a sell group stays in one market
 
 For a liquidator on the generic Executor, it claims only `to = executor` and reads `exec` with zero
 value as nothing. Typed data and every other target stay unclaimed and are therefore refused.
-Inner-call integrity stays with the signer policy (the `exec_606BaXt` selector pin and the outer
-envelope; the liquidators configure no `MulticallPolicy`) and simulation, as today. The kernel ADR
-asks for more from a production validator: "no commitment" must be shown from
+Nothing in that reading checks the inner calls: the signer policy pins only the outer envelope and
+the `exec_606BaXt` selector, and simulation shows only that the whole call does not revert. The
+kernel ADR asks for more from a production validator: "no commitment" must be shown from
 the payload, by checking that the nested calls sweep every asset they touch (ADR-2026-05-28). The
 reference model's validator does not decode nested calls; the production one,
 `executorLiquidationValidator` in `@repo/validators`, does. It decodes `exec_606BaXt`, the protocol's
 `liquidate` and the callback queue it runs, and requires that the callback makes no direct
 `transfer` or `transferFrom` call, that the trailing calls are whole-balance `transfer` calls to the
 account for the market's tokens and every token the callback approves, and that every call it decodes
-re-encodes byte for byte. Anything it cannot decode exactly is refused;
+re-encodes byte for byte. On Midnight it also allows a bad-debt write-off, which seizes and repays
+nothing, names the account as its receiver, and has no callback and no trailing call. Anything it
+cannot decode exactly is refused;
 venue calls inside the callback stay opaque, and their router is trusted, as the [validators SPEC](../validators/SPEC.md) states (review). The kernel gives this bot nonce
 records, the latch, fills, and the clean-stop predicate.
 That is exactly what a liquidator with an unknown-outcome transaction needs (trace: "a clean stop
@@ -1081,8 +1110,8 @@ refuses to start rather than assuming no history").
   holding a foreign record recovers without waiting for its lookup", "a restart that never sees its
   offer observed still withdraws it once affirmation lapses").
 - **`running`** is the normal state (review).
-- **`recovering(reason)`** is entered on `Stop`, `Halt`, latch bound, flush failure, stuck
-  compensation, a withdrawal owed past `recoveryBoundMs` (§4.4), finality violation, an external or
+- **`recovering(reason)`** is entered on `Stop`, `Halt`, latch bound, flush failure, an
+  exhausted entry, a withdrawal owed past `recoveryBoundMs` (§4.4), finality violation, an external or
   unrecorded nonce, or a chain nonce ahead of the ledger while running. Recovery raises one `alarm`, at its first hazard. A requested stop is not
   one: it needs no operator, and its `report` still names every entry and nonce it leaves open. A
   hazard that arrives during a requested stop raises the alarm then ("raises no alarm for a
@@ -1115,7 +1144,7 @@ re-affirming, however often it restarts").
 
 **The recovery controller** runs on every pass while running or recovering:
 
-- It starts a neutralizer plan for every `exposed` or `live` entry that is not stuck and needs one: the
+- It starts a neutralizer plan for every `exposed` or `live` entry that is not exhausted and needs one: the
   kernel is recovering, the entry is flagged `compensate`, or `now − affirmedAt > revokeAfterStaleMs`.
   The last case is a dead-man switch: the engine re-`Affirm`s entries it still wants, and one it stops
   affirming (because its decision graph is wedged, its inputs are stale, or it no longer desires the
@@ -1134,10 +1163,10 @@ re-affirming, however often it restarts").
   failed recovery fill pace mark is process-local").
 - Each neutralizer re-authorizes the entry's stored neutralizer with the current validator and
   recovery policy, and requires `retires ∋ id`. After `maxRecoveryAttempts` plans, or if authorization
-  fails, the entry is **stuck** and the kernel enters recovery with reason `compensation_failed`
+  fails, the entry is **exhausted** and the kernel enters recovery with reason `compensation_failed`
   ("compensation that cannot complete keeps the exposure and ends in recovery and an unsafe stop",
-  "an entry whose neutralizer is reorged into a revert after its last allowed attempt is stuck, not
-  retried"). Each neutralizer that fails raises an alarm naming its intent id and why ("alarms on
+  "an entry whose neutralizer is reorged into a revert after its last allowed attempt is exhausted,
+  not retried"). Each neutralizer that fails raises an alarm naming its intent id and why ("alarms on
   each failed recovery attempt with its intent id and why it failed"), and so does each stale final
   check it re-simulates after ("re-simulates a neutralizer whose simulation ages while it signs,
   spending no recovery attempt"). A fill, which may retry at every head, raises none.
@@ -1204,7 +1233,7 @@ What survives a restart is exactly what a crash loop must not reset. The dead-ma
 (`affirmedBy`), pending compensation, each candidate's uncertainty age (`unknownSince`), its send
 head, and the read-your-writes floors all persist, so repeated restarts can neither keep an
 unaffirmed offer alive nor dodge the latch bound (traces: "a restart does not extend an unaffirmed
-offer past its stale bound", "a restart does not restart the latch bound"). `stuck` and
+offer past its stale bound", "a restart does not restart the latch bound"). `exhausted` and
 `recoveryAttempts` reset on purpose: a new process, often with fixed config, gets a fresh bounded
 attempt, and each attempt is a neutralizer, which costs gas and never safety. So does what paces a
 nonce within one process: its one-time re-send, its failed-fill mark, when it was first held, and
@@ -1468,21 +1497,21 @@ effects over viem and the account signer, leaving the protocol's commitment read
 dependent-step builders to the bot. Effects must not act once their `AbortSignal` aborts, since a stalled event loop can fire
 the abort late (review).
 
-**The kernel is its graph's recovery.** When any other operator or effect in the bot's graph fails,
-the runner stops the rest, and the kernel halts and runs on alone until it stops, withdrawing what it
-holds; the runner's `stopped` then rejects with a `GraphFailedError` carrying the kernel's report,
-and the error itself as its `cause`, for the bot to handle as its own. The halt's reason is
+**The kernel is its graph's recovery.** When any other graph operator or effect in the bot's graph
+fails, the runner stops the rest, and the kernel halts and runs on alone until it stops, withdrawing
+what it holds; the runner's `stopped` then rejects with a `GraphFailedError` carrying the kernel's
+report, and the error itself as its `cause`, for the bot to handle as its own. The halt's reason is
 `<origin> failed`, naming where it failed and reading nothing from the error as text, since any
-operator or effect may throw an error whose class, `name`, message or fields carry data; only the
-journal's failures, a case the kernel knows, add a fixed code: `overflow`, `io_timeout`, a
-filesystem errno such as `EIO`, else `io` ("halts and stops cleanly when a bot operator fails in the
-step that starts it, naming only the node", "halts a kernel composed into a bot graph into recovery
-when the journal fails"). A failure inside the kernel stops the runner at once. When the journal fails or overflows, the kernel
+graph operator or effect may throw an error whose class, `name`, message or fields carry data; only
+the journal's failures, a case the kernel knows, add a fixed code: `overflow`, `io_timeout`, a
+filesystem errno such as `EIO`, else `io` ("halts and stops cleanly when a graph operator fails in
+the step that starts it, naming only the node", "halts a kernel composed into a bot graph into
+recovery when the journal fails"). A failure inside the kernel stops the runner at once. When the journal fails or overflows, the kernel
 halts into recovery; no send waits on the journal. `runner.abandon()` aborts every effect still
 waiting and resolves once writes already handed to the store have settled, so a restart never races
 an older write. The crash-injection suite (`host.anvil.test.ts`) uses it to restart the kernel on a
 local chain at the four ordinary-transaction boundaries of §11.3: before any signature, before the
-flush lands, before the broadcast, and before its result ("halts and stops cleanly when a bot
+flush lands, before the broadcast, and before its result ("halts and stops cleanly when a graph
 operator fails in the step that starts it", "halts a kernel composed into a bot graph into recovery
 when the journal fails", "halts into recovery when the journal overflows, refusing new acts while it
 withdraws", "aborts an effect still waiting to act when abandoned", "resolves abandon only once a
@@ -1518,12 +1547,12 @@ given.
 | `latchBoundBlocks`                         | How long the latch may hold before the kernel enters recovery (§6)                                                                                                                                                            |
 | `stuckBlocks`                              | How long since its newest send a nonce waits before it is stuck, and how often a nonce at the fee ceiling re-sends (§6)                                                                                                       |
 | `revokeAfterStaleMs`                       | How long a commitment stands without `Affirm` (§10); the ledger stores affirmations to a quarter of it (§11.1)                                                                                                                |
-| `maxRecoveryAttempts`, `recoveryBoundMs`   | Recovery's attempt and time limits, past which the entry is stuck or the stop unsafe (§10); `recoveryBoundMs` also bounds, while running, how long a withdrawal may stay owed before recovery (§4.4)                          |
+| `maxRecoveryAttempts`, `recoveryBoundMs`   | Recovery's attempt and time limits, past which the entry is exhausted or the stop unsafe (§10); `recoveryBoundMs` also bounds, while running, how long a withdrawal may stay owed before recovery (§4.4)                      |
 | `maxDispatchLagMs`                         | How long after its final check an act may still be dispatched (§4.5)                                                                                                                                                          |
 | `enrollment`                               | Whether a ledger must already exist (§11.4)                                                                                                                                                                                   |
 | `pollMs`                                   | The chain adapter's poll interval                                                                                                                                                                                             |
 | `effectTimeoutMs`                          | Every effect's time limit but the flush's; a send's is the smaller of it and `maxDispatchLagMs`                                                                                                                               |
-| `finality`                                 | The required finality tag or fixed depth that `createKernelChain` reports (§8)                                                                                                                                                |
+| `finality`                                 | Kit's `createKernelChain` option, not the kernel's: the tag or fixed depth that selects the finalized block it reports (§8)                                                                                                   |
 | `reorgDepth`                               | Blocks kept to find a fork and the anchor; finality must lag less, or start is refused and finality held (§8). A head jumping further ends the run for a restart, so it also sets how long an outage restarts the bot (§13.1) |
 
 ### 13.2 Durable submission handoff: kernel side only, single chain
@@ -1533,7 +1562,7 @@ future coordinator: an idempotent submission contract (review).
 
 It is a durable handoff, not delivery. Within one process an active submission id is not executed
 twice, and once its first exposure is durable a resubmission returns `known`; a crash before that
-loses the in-memory reservation, and the query then answers `unknown`. A
+loses the in-memory reservation, and the query then answers `none`. A
 request or answer lost between the coordinator and the kernel is recovered only by querying and
 resubmitting, so nothing here is exactly-once over a network. No retention protocol exists either:
 a record is kept for the life of the ledger. Gates across chains, transit commitments,
@@ -1550,7 +1579,7 @@ submission record, so resubmission is safe").
   conflicting resubmission of an exposed submission is refused", "a submission id is bound to its fee
   ceiling as well as its steps").
 - **Query** with `querySubmission(state, id)`, which returns:
-  - `unknown`: nothing was exposed; resubmitting is safe ("a crash before any exposure leaves no
+  - `none`: nothing was exposed; resubmitting is safe ("a crash before any exposure leaves no
     submission record, so resubmission is safe").
   - `in-progress` ("a submission identity is answered idempotently across a crash instead of
     re-executed")
@@ -1561,7 +1590,7 @@ submission record, so resubmission is safe").
   the duplication window (the kernel broadcast, then crashed before the coordinator recorded
   acceptance), because the kernel's record is written _before_ the broadcast. It also closes the
   opposite window (the coordinator recorded the step before the kernel accepted it), because the query
-  answers `unknown` ("a submission identity is answered idempotently across a crash instead of
+  answers `none` ("a submission identity is answered idempotently across a crash instead of
   re-executed", "a crash after the first exposure keeps the submission record, so resubmission is
   refused").
 - **Acknowledge** is not modeled. It would let the kernel drop the record once the coordinator has
@@ -1645,8 +1674,8 @@ work: refused while the kernel is latched or recovering").
 - **`revokeAfterStaleMs` bounds how long a wedged engine leaves offers live.** Setting it long trades
   churn for exposure.
 - **A failed bot graph halts the kernel; a failed kernel cannot withdraw anything.** The kernel is
-  its graph's recovery: when any other operator or effect throws, the runner stops the rest, the
-  kernel halts and runs on alone until it stops. A throw inside the kernel stops the runner at once,
+  its graph's recovery: when any other graph operator or effect throws, the runner stops the rest,
+  the kernel halts and runs on alone until it stops. A throw inside the kernel stops the runner at once,
   and what it holds waits for its onchain expiry or the next start's adoption.
 - **A delegation signed before the kernel owned the key can still be submitted.** The kernel refuses
   to start on an account with code and signs only what a validator claims, and no reference

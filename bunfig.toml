@@ -53,6 +53,9 @@ bun = false
 # - execa>cross-spawn: GHSA-ghv9-86vm-4v8m, GHSA-w3gc-668g-rf8f, GHSA-m6qr-m48x-3xhh. Resolves
 #   cross-spawn 7.1.2 under execa 9.6.0 (catalog). Drop this once execa resolves cross-spawn
 #   >= 7.1.2 on its own.
+# - minimatch>brace-expansion: GHSA-6jwq-xf8q-xcwh. Drop once minimatch excludes versions below 2.1.8.
+# - lint-staged>tinyexec, vitest>tinyexec: AIKIDO-2026-687044. Drop each once its parent excludes
+#   versions below 1.4.0.
 # - solc>tmp: GHSA-ph9p-34f9-6g65, GHSA-52f5-9888-hmc6. solc (pinned, see catalog) pins tmp 0.0.33
 #   exactly. solc-js moved to tmp 0.2.6 in solc 0.8.37; 0.2.7 also fixes GHSA-7c78-jf6q-g5cm in
 #   0.2.6. Drop this once solc is bumped past a release that ships a fixed tmp.

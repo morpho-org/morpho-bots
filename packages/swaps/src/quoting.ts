@@ -132,8 +132,8 @@ export type QuoteRequest = {
   /** Oracle-priced expected output (no DEX slippage) — the route-quality reference. */
   referenceAmountOut: bigint
   /**
-   * Break-even output: the loan-token amount the protocol will pull to settle the repay. When set, the
-   * min-out floor is derived from it instead of from the operator's `slippageBps`.
+   * Break-even output: the loan-token amount the protocol will pull to settle the repay. The
+   * min-out floor is derived from it.
    *
    * A liquidation's entire margin is the protocol's liquidation incentive, so break-even — not a
    * percentage — is the economically correct floor. A fixed allowance is wrong in both directions and
@@ -157,6 +157,12 @@ export type QuoteRequest = {
    * wins the spread and would drop the discriminator from the row.
    */
   candidate?: Readonly<Record<string, boolean | number | string>>
+  /**
+   * Once it aborts, the quote's own firm-quote and unwrap requests in flight are cancelled and the
+   * quote fails as `timeout` at its next step, never returning a plan. Shared caches (the probe
+   * refresh, Pendle's markets list) still fill, since later quotes read them.
+   */
+  signal?: AbortSignal
 }
 
 /**
@@ -264,10 +270,10 @@ const predictedVenueOut = (
   return (capped * (BPS - CURVE_PREDICTION_MARGIN_BPS)) / BPS
 }
 
-// Count actual requests, not quote attempts, using the client's counter delta so retries
-// count and failures before HTTP don't. A fake without a counter counts `getJson` calls.
-// The delta assumes no concurrent quotes on the same client.
-const countingClient = (client: RateLimitedClient) => {
+// One quote's view of the client: each request carries its signal, and `calls` counts actual
+// requests off the client's counter delta, so retries count and failures before HTTP don't. A
+// fake without a counter counts `getJson` calls. The delta assumes no concurrent quotes.
+const quoteClient = (client: RateLimitedClient, signal: AbortSignal | undefined) => {
   const requests = client.requests
   const start = requests?.() ?? 0
   let calls = 0
@@ -275,7 +281,7 @@ const countingClient = (client: RateLimitedClient) => {
     ...client,
     getJson: <T>(args: Parameters<RateLimitedClient['getJson']>[0]) => {
       calls += 1
-      return client.getJson<T>(args)
+      return client.getJson<T>({ ...args, signal })
     }
   }
   return { counted, calls: () => (requests ? requests() - start : calls) }
@@ -414,9 +420,9 @@ async function firmQuoteVenue(args: {
 }
 
 /**
- * Runs the pre-swap unwrap chain for a request, mapping an unwrapper error onto the shared
- * `failed` outcome. Returns the resolution (possibly empty — plain collateral) or the outcome to
- * short-circuit with.
+ * Runs the pre-swap unwrap chain for a request, mapping an unwrapper error or the caller's abort
+ * onto the shared `failed` outcome. Returns the resolution (possibly empty — plain collateral) or
+ * the outcome to short-circuit with.
  */
 async function tryResolveUnwraps(
   unwrappers: readonly Unwrapper[],
@@ -429,9 +435,11 @@ async function tryResolveUnwraps(
       amountIn: request.amountIn,
       executor,
       stopToken: request.loanToken,
-      correlation: correlationOf(request)
+      correlation: correlationOf(request),
+      signal: request.signal
     })
   )
+  if (request.signal?.aborted) return { outcome: { kind: 'failed', reason: 'timeout' } }
   if (error || !resolution) {
     const reason = quoteFailureReason(error)
     logger.warn('unwrap.failed', {
@@ -615,8 +623,6 @@ export function composeMultiVenueQuoting(deps: {
     logger
   } = deps
 
-  // Synthesize the venue's firm-quote entry from the global slippage + optional host override — the
-  // per-collateral config file (and its Uniswap arm) is gone in this mode.
   function entryFor(venue: Venue): SwapConfigEntry {
     switch (venue) {
       case '0x':
@@ -676,7 +682,7 @@ export function composeMultiVenueQuoting(deps: {
 
   return {
     async quoteFor(request) {
-      const { collateralToken, loanToken, referenceAmountOut } = request
+      const { collateralToken, loanToken, referenceAmountOut, signal } = request
       const correlation = correlationOf(request)
 
       if (venues.length === 0 && !swapFreeWithoutVenues) return { kind: 'no_config', firmCalls: 0 }
@@ -711,7 +717,7 @@ export function composeMultiVenueQuoting(deps: {
 
       // Firm-quote only the current venue. Keep the last failure so a transport error after
       // a floor miss still makes the caller back off.
-      const { counted, calls } = countingClient(httpClient)
+      const { counted, calls } = quoteClient(httpClient, signal)
       let lastReason: QuoteFailureReason = 'no_route'
       for (const venue of order) {
         const outcome = await firmQuoteVenue({
@@ -728,6 +734,7 @@ export function composeMultiVenueQuoting(deps: {
           maxSlippageBps: VENUE_MAX_SLIPPAGE_BPS[venue],
           predictedAmountOut: predictedVenueOut(estimates.get(venue), referenceAmountOut)
         })
+        if (signal?.aborted) return { kind: 'failed', reason: 'timeout', firmCalls: calls() }
         if (outcome.kind === 'quote_failed') {
           lastReason = outcome.reason
           logger.warn('quote.failed', {

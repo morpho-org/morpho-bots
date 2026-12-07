@@ -3,7 +3,7 @@
 # (packages/*) resolve — docker-compose.yml sets `context: ../..` and CI builds from the repo root.
 # Borrower discovery polls the Morpho API, so there is no indexer/database sidecar to build.
 # Bun installs and runs the build scripts, esbuild bundles, node runs; the final stage has no Bun.
-FROM node:24.22.3-slim AS build
+FROM node:24.23.0-slim AS build
 
 # Bun is the package manager of the build stage only, copied from its pinned official image.
 COPY --from=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 /usr/local/bin/bun /usr/local/bin/bun
@@ -32,7 +32,7 @@ RUN cache="$(mktemp -d)" && BUN_INSTALL_CACHE_DIR="$cache" bun install --frozen-
 RUN bun run --filter @repo/contracts build && bun run --filter './bots/*' --if-present build
 
 # Only the built workspace crosses over, so the image runs Node with no package manager in it.
-FROM node:24.22.3-slim
+FROM node:24.23.0-slim
 RUN mkdir -p /repo && chown node:node /repo \
     && rm -r /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
         /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack

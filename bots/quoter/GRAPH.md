@@ -40,7 +40,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `kernel.tick` | clock | stream | clock, every 1000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request)<br>`live.log` (effect request) |
 | `ladder.crossings` | derived | state | fold | coalesces | `markets.decision` (sample) |
 | `markets.completed` | derived | state | fold | coalesces | `markets.decision` (sample) |
-| `markets.decision` | derived | state | map | coalesces, expires | `markets.desire` (latest)<br>`quoter.acts` (watch)<br>`quoter.polls` (watch) |
+| `markets.decision` | derived | state | map | coalesces, expires | `markets.desire` (latest)<br>`markets.redemption.holds` (watch)<br>`quoter.acts` (watch)<br>`quoter.polls` (watch) |
 | `markets.desire` | derived | state | map | coalesces, expires | `kernel.observe` (watch)<br>`quoter.acts` (watch)<br>`quoter.workflow` (watch) |
 | `markets.redemption.holds` | derived | state | fold | coalesces | `markets.decision` (sample) |
 | `quoter.acts` | derived | state | fold | coalesces | `quoter.acts.projection` (latest)<br>`quoter.readiness.check` (effect sample)<br>`world.read` (effect sample)<br>`quoter.preparation` (effect sample) |
@@ -74,7 +74,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `world` | derived | state | fold | coalesces, expires | `markets.decision` (latest)<br>`quoter.acts` (watch)<br>`quoter.polls` (watch) |
 | `world.reads` | derived | stream | result of `world.read` |  | `world` (every) |
 | `world.requested` | derived | state | fold | coalesces | `markets.decision` (latest) |
-| `world.requests` | derived | stream | emitted by `world.requested` |  | `world.read` (effect request) |
+| `world.requests` | derived | stream | emitted by `world.requested` |  | `markets.redemption.holds` (every)<br>`world.read` (effect request) |
 
 ## Operators
 
@@ -101,9 +101,6 @@ In evaluation order. A fold's `afterInputs` runs once after that evaluation's in
   - reads `event` from `quoter.acts.events`: every
 - `markets.completed`: fold
   - reads `report` from `quoter.reports`: every
-- `markets.redemption.holds`: fold
-  - reads `event` from `quoter.acts.events`: every
-  - reads `tick` from `quoter.poll`: every
 - `markets.decision`: map
   - reads `crossings` from `ladder.crossings`: sample
   - reads `completed` from `markets.completed`: sample
@@ -114,6 +111,11 @@ In evaluation order. A fold's `afterInputs` runs once after that evaluation's in
   - reads `requested` from `world.requested`: latest
 - `markets.desire`: map
   - reads `over` from `markets.decision`: latest
+- `markets.redemption.holds`: fold
+  - reads `decisions` from `markets.decision`: watch
+  - reads `event` from `quoter.acts.events`: every
+  - reads `tick` from `quoter.poll`: every
+  - reads `request` from `world.requests`: every
 - `kernel.observe`: fold
   - reads `activity` from `kernel.activity`: every
   - reads `requests` from `kernel.requests`: every

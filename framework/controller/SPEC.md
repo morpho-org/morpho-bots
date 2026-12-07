@@ -10,6 +10,7 @@ bot's key is used only through its kernel".
 - [`test/`](./test) holds the scenario tests (§15).
 - Run them with `bun run --cwd framework/controller test` and
   `bun run --cwd framework/controller typecheck`.
+- The [framework glossary](../kernel/GLOSSARY.md) defines the terms the framework's packages share.
 
 The controller is a library over the kernel, not a layer between the bot and it. It builds the
 plans and advances the kernel admits, decides which key is prepared and submitted next, and keeps
@@ -127,13 +128,14 @@ the effect its stage continues.
   included"; "holds a key busy on a send until its record is pruned, or an executing plan, and
   reserves each once"). An intent id that does not parse
   (§1), the kernel's own recovery plans included, names no key and holds none busy.
-- `numReservations` is the number of unresolved nonce records plus the executing plans whose
-  current transaction does not occupy a recorded nonce (kernel SPEC §7, `occupiesNonce`). A
-  transaction is counted once, through its nonce or its plan, recovery included, and a plan's next
-  transaction is counted again once its earlier one resolves ("holds a key busy on a send until its
-  record is pruned, or an executing plan, and reserves each once", "reserves a recovery plan bidding
-  at a recorded nonce only through that nonce", "reserves a plan's next transaction once its earlier
-  one resolves, until and after finality").
+- `numReservations` is how many fee reserves the kernel's capacity check holds (kernel SPEC §7,
+  `feeReserves`): one per unresolved nonce record, and one per transaction step of an executing
+  plan not yet counted at a nonce. A transaction is counted once, through its nonce or its plan,
+  recovery included, a plan's later transactions are counted from its admission, and a step that
+  only signs is never counted ("holds a key busy on a send until its record is pruned, or an
+  executing plan, and reserves each once", "reserves a recovery plan bidding at a recorded nonce
+  only through that nonce", "reserves what the kernel's capacity check holds at each step of a
+  two-transaction plan and a sign-only one").
 - `acceptingNewWork` is true only while the kernel is `running` and not latched ("accepts new work
   only while running and not latched on an unresolved send").
 - `conflictMarks` is the kernel's own (kernel SPEC §4.4) (untested).
@@ -142,9 +144,9 @@ the effect its stage continues.
   unresolved nonces waiting at the fee ceiling (kernel SPEC §6, `waitsAtCeiling`), and
   `waitingMaxFeePerGas` is the highest max fee per gas signed and not withheld at the lowest of
   them: what the base fee must fall below for its bytes to land. `pendingFields(view)` gives them as
-  the `tick.end` fields `oldestPendingMs`, `pendingAtCeiling` and `waitingMaxFeePerGasWei`, null with
-  none, which every kernel bot logs ("reports how long the oldest nonce has waited, and the fee a
-  nonce at the ceiling signed").
+  the `tick.end` fields `oldestPendingMs`, `pendingAtCeiling` and `waitingMaxFeePerGasWei`, the last
+  null while no nonce waits at the ceiling, for a bot that logs `tick.end` ("reports how long the
+  oldest nonce has waited, and the fee a nonce at the ceiling signed").
 
 `isBusy(view, key)` reads `busy`, and is false with no view ("holds a key busy on every entry that
 carries risk, revoking and adopted ones included" reads it through `isBusy`; no view is untested).
@@ -555,11 +557,13 @@ watching the kernel's state and every fact node named. For each executing plan p
 a node in `facts`, at the version the plan was decided on, with an expiry, and, for a chain fact,
 at a block at or after the plan's last inclusion; the advance is based at or after that inclusion and carries the plan's
 `decision`
-("advances a parked stage once its decision reads the same after its own inclusion"). The same
-evidence, by stage and by each fact's version, basis and expiry, is never sent twice for one plan; a
-renewed expiry is new evidence, so an advance the kernel stalled on expired evidence is sent again
-once the facts are read anew ("advances again once evidence that expired before its advance is
-renewed").
+("advances a parked stage once its decision reads the same after its own inclusion"). An advance
+whose evidence, by stage and by each fact's version, basis and expiry, matches the last one sent for
+its plan is not sent again until the kernel goes back to accepting new work (§3), so an advance the
+kernel stalled while latched is sent again on the same reading ("advances again on the same reading
+once the kernel that stalled it accepts new work"). A renewed expiry is new evidence, so an advance the kernel stalled
+on expired evidence is sent again once the facts are read anew ("advances again once evidence that
+expired before its advance is renewed").
 
 A fact that moved, is unavailable, carries no expiry, was read before the inclusion, or names a node
 not in `facts` leaves the plan parked ("leaves a stage parked once its decision moved, so
@@ -569,9 +573,10 @@ bot's supersession, or with a halt, stop or other kernel transition that fails i
 unavailable as a whole, its last value is forgotten, so no advance rests on it ("forgets a fact
 whose node becomes unavailable, so no advance rests on its last value"). Nothing here is a second
 store of the workflow: it reads the kernel's plans, and the kernel judges every advance. Its state
-holds only what it reads of each parked plan (intent, cursor, evidence, last inclusion, validity and
-decision), never the kernel's state, which would be re-encoded on every write of its own ("holds
-what it reads of a parked plan, never the kernel state").
+holds only the facts it reads, what it reads of each parked plan (intent, cursor, evidence, last
+inclusion, validity and decision), the last advance sent for each and whether the kernel accepts new
+work, never the kernel's state, which would be re-encoded on every write of its own ("holds what it
+reads of a parked plan, never the kernel state").
 
 `${id}.events` carries `{ intentId, stage, block }` per advance sent ("advances a parked stage once
 its decision reads the same after its own inclusion"). No log helper is provided.
@@ -623,8 +628,8 @@ that act fails, though nothing was carried over").
 ## 15. Traces
 
 The scenario tests live in [`test/`](./test), one vitest file per module: `act`, `backoff`, `bot`,
-`halt-policy`, `intent`, `log`, `tasks`, `view` and `workflow`. A trace this spec names by quotation
+`halt-policy`, `intent`, `tasks`, `view` and `workflow`. A trace this spec names by quotation
 is the title, or the start of the title, of a test or `describe` block in one of them, joined to its
 `describe` where the sentence needs it. The randomized model in
-[`framework/tests/`](../tests/) drives a toy bot built from this library under random schedules of
+`framework/tests/` drives a toy bot built from this library under random schedules of
 faults and holds.

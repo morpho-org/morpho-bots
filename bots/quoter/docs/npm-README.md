@@ -35,18 +35,21 @@ Start with `--readonly` to inspect every intended action before enabling signing
 
 ## Commands
 
-| Command                 | Behavior                                                           |
-| ----------------------- | ------------------------------------------------------------------ |
-| `setup-check`           | Run quoter readiness checks once                                   |
-| `bootstrap`             | Run one position-bootstrap cycle, or continuously with `--monitor` |
-| `ladder`                | Run one quoter ladder cycle, or continuously with `--monitor`      |
-| `start`                 | Monitor setup, bootstrap, and ladder together until shutdown       |
-| `invalidate [group-id]` | Cancel every offer group the signer's kernel holds, or one of them |
+| Command                 | Behavior                                                                                |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `setup-check`           | Run quoter readiness checks once                                                        |
+| `bootstrap`             | Bootstrap positions until steady, leaving offers live; `--monitor` runs until shutdown  |
+| `ladder`                | Reconcile the ladder until steady, leaving offers live; `--monitor` runs until shutdown |
+| `start`                 | Monitor setup, bootstrap, and ladder together until shutdown                            |
+| `invalidate [group-id]` | Cancel every active maker group, listed by the API or held by the kernel, or one group  |
 
 Root options precede the command: `--config <path>`, `--readonly`, `--json` (JSON Lines output for
 automation), and the signer options below. Add `--verbose` to writer commands for safe diagnostics
 and submitted transaction hashes. The `bootstrap --monitor` and `ladder --monitor` writer variants
-(and `start`) clean up owned offers on SIGINT/SIGTERM; `setup-check` stays read-only.
+(and `start`) clean up owned offers on SIGINT/SIGTERM; `setup-check` stays read-only. A one-shot
+`bootstrap` or `ladder` that ends steady, or on SIGINT/SIGTERM after startup, leaves its offers
+live. The next start on the same ledger without `--readonly` withdraws them, and so does
+`invalidate` run while the bot is stopped; a `--readonly` run only logs what it would withdraw.
 
 ## Signing
 
@@ -70,7 +73,7 @@ setting listed in the full reference.
 
 ## Upgrading from 0.x
 
-This major version signs only through a transaction kernel whose ledger and journal live in
+This major version signs only through a kernel whose ledger and journal live in
 `$XDG_STATE_HOME/morpho-quoter-bot`, which must survive restarts. Upgrade one chain at a time,
 with the chain unquoted for the window:
 

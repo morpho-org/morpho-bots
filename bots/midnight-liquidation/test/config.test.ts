@@ -386,6 +386,34 @@ describe('loadConfig', () => {
     )
   })
 
+  describe('rialto', () => {
+    const robinhood = {
+      chainMap: { 4663: { ...CHAIN_MAP[optimism.id]!, chain: { ...optimism, id: 4663 } } }
+    }
+    const robinhoodEnv = (overrides: Record<string, string | undefined>) =>
+      baseEnv({ CHAIN_ID: '4663', FINALITY_4663: 'safe', ZEROX_API_KEY: undefined, ...overrides })
+
+    it('enables rialto on its key alone on a chain with a pinned router', () => {
+      const config = loadConfig(robinhoodEnv({ RIALTO_API_KEY: 'k' }), robinhood)
+      expect(config.venues.enabled).toEqual(['rialto'])
+    })
+
+    it('refuses a rialto key on a chain Rialto does not quote on', () => {
+      expect(() => loadConfig(baseEnv({ RIALTO_API_KEY: 'k' }), deps)).toThrow(
+        /RIALTO_API_KEY is set, but Rialto does not quote on chain 10/
+      )
+    })
+
+    it('suggests the rialto key only on a chain Rialto quotes on', () => {
+      expect(() => loadConfig(baseEnv({ ZEROX_API_KEY: undefined }), deps)).toThrow(
+        /^(?!.*RIALTO_API_KEY).*No venues enabled/
+      )
+      expect(() => loadConfig(robinhoodEnv({}), robinhood)).toThrow(
+        /No venues enabled.*RIALTO_API_KEY/
+      )
+    })
+  })
+
   it('boots in bad-debt-only mode (no enabled venues) when ALLOW_BAD_DEBT_ONLY=true', () => {
     const config = loadConfig(
       baseEnv({ ZEROX_API_KEY: undefined, ALLOW_BAD_DEBT_ONLY: 'true' }),
@@ -590,7 +618,7 @@ describe('loadConfig', () => {
   })
 })
 
-/** The re-bids a send life spans, each a stuck threshold apart, at a flat `baseFee`, before one drops. */
+/** The re-bids a send life spans, each a stuck threshold apart, at a flat `baseFee`, before the cap stops one. */
 const rebidsUnder = (config: Config, baseFee: bigint) => {
   const cap = stepCap(feeCeiling(config.kernel.maxFeePerGasWei, config.kernel.maxSpendWei))
   const rebids = Math.floor(
@@ -598,8 +626,8 @@ const rebidsUnder = (config: Config, baseFee: bigint) => {
   )
   let fees = initialFees(baseFee, cap)
   for (let bid = 0; bid < rebids; bid++) {
-    const next = bumpFees({ ...fees, baseFee, maxFeePerGasWei: cap })
-    if (next.kind === 'drop') return { first: initialFees(baseFee, cap), rebids, bumped: bid }
+    const next = bumpFees({ ...fees, baseFee, capPerGas: cap })
+    if (next.kind === 'capped') return { first: initialFees(baseFee, cap), rebids, bumped: bid }
     fees = next.fees
   }
   return { first: initialFees(baseFee, cap), rebids, bumped: rebids }

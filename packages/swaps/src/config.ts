@@ -6,8 +6,8 @@ import { z } from 'zod'
 // from their environment. Keep API keys in environment variables, never in this map.
 
 // Optional: the live quote path derives the min-out allowance from break-even
-// (`QuoteRequest.minAcceptableAmountOut`), so no venue reads this. Retained so existing operator
-// JSON keeps parsing.
+// (`QuoteRequest.minAcceptableAmountOut`), so no venue reads this. Accepted so a routing map that
+// still carries it parses under `.strict()`.
 const slippageBps = z.number().int().min(0).max(10_000).optional()
 
 const uniswapV3Venue = z
@@ -34,8 +34,7 @@ const rialtoVenue = z
   .object({ venue: z.literal('rialto'), baseUrl: z.string().url().optional(), slippageBps })
   .strict()
 
-// A pre-venue entry ({ router, fee, slippageBps }, no `venue`) defaults to uniswap-v3, so existing
-// configs keep parsing byte-identically.
+// An entry with no `venue` ({ router, fee, slippageBps }) parses as uniswap-v3.
 const swapParamsSchema = z.preprocess(
   value =>
     value && typeof value === 'object' && !Array.isArray(value) && !('venue' in value)

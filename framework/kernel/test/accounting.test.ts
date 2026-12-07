@@ -105,6 +105,39 @@ describe('creators are recorded by nonce', () => {
     expect(h.entry(G1)?.state).toBe('live')
     expect(h.state.plans['q']?.cursor).toBe(1)
   })
+
+  it.each([
+    ['what it creates', ['g1']],
+    ['only the second commitment it creates', ['g1', 'g2']]
+  ])(
+    'a creator re-bid is refused at the commit point once a cancellation revokes %s',
+    (_, groups) => {
+      const h = new Harness().start()
+      const revoked = groups.at(-1)!
+      h.send({
+        type: 'Submit',
+        plan: setterPlan('q', tree(...groups.map(g => offer(g, 300n, { ratifier: W.setter }))))
+      })
+      h.drive()
+      h.send({
+        type: 'Submit',
+        plan: {
+          intentId: 'c',
+          steps: [{ kind: 'tx', payload: cancel(revoked) }],
+          notAfter: 1_000_000,
+          basisBlock: 0
+        }
+      })
+      h.drive()
+      const revoking = { state: 'revoking', neutralizing: { nonce: 1 } }
+      expect(h.entry(midnightId(revoked))).toMatchObject(revoking)
+      h.stall()
+      h.drive()
+      expect(h.candidates().filter(c => c.hash.startsWith('0xsetIsRootRatified'))).toHaveLength(1)
+      expect(h.lastReason('q')).toBe('creates a commitment that is already out')
+      expect(h.entry(midnightId(revoked))).toMatchObject(revoking)
+    }
+  )
 })
 
 describe("an entry's hand-back is decided by its nonce", () => {

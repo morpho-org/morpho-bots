@@ -147,7 +147,7 @@ export function createPendlePtUnwrapper(deps: {
       const markets = await marketsFor()
       return markets.find(entry => isAddressEqual(entry.pt, token))?.underlying ?? null
     },
-    async resolve({ token, amountIn, executor }) {
+    async resolve({ token, amountIn, executor, signal }) {
       const markets = await marketsFor()
       const market = markets.find(entry => isAddressEqual(entry.pt, token))
       if (!market) return null
@@ -159,6 +159,7 @@ export function createPendlePtUnwrapper(deps: {
         ? await client.getJson<ConvertResponse>({
             venue: 'pendle',
             url: `${baseUrl}/v2/sdk/${chainId}/redeem`,
+            signal,
             searchParams: {
               receiver: executor,
               slippage: (slippageBps / Number(BPS)).toString(),
@@ -171,6 +172,7 @@ export function createPendlePtUnwrapper(deps: {
         : await client.getJson<ConvertResponse>({
             venue: 'pendle',
             url: `${baseUrl}/v2/sdk/${chainId}/markets/${market.market}/swap`,
+            signal,
             searchParams: {
               receiver: executor,
               slippage: (slippageBps / Number(BPS)).toString(),

@@ -18,6 +18,7 @@ describe('expectedLoanOut', () => {
       repaidUnits: 0n,
       postMaturityMode: false,
       lif: WAD,
+      impliedSeizedAssets: 1000n,
       impliedRepaidUnits: 1000n,
       oraclePrice: PRICE,
       swapFree: false
@@ -35,6 +36,7 @@ describe('expectedLoanOut', () => {
       repaidUnits: 0n,
       postMaturityMode: false,
       lif: WAD,
+      impliedSeizedAssets: 366n,
       impliedRepaidUnits: 1098n,
       oraclePrice: ORACLE_PRICE_SCALE * 3n,
       swapFree: false
@@ -49,6 +51,7 @@ describe('expectedLoanOut', () => {
       repaidUnits: 0n,
       postMaturityMode: false,
       lif: WAD,
+      impliedSeizedAssets: 1000n,
       impliedRepaidUnits: 1000n,
       oraclePrice: 0n,
       swapFree: false

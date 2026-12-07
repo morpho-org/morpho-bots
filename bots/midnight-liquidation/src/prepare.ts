@@ -257,8 +257,8 @@ export const preparePosition = async (
 
 /**
  * A post-maturity swap's incentive ramps with time, so its send-stage revert says nothing about the
- * next block and holds it only to the next head (TIB-2026-08-28, decision 3). A swap-free slot or a
- * write-off sells nothing, so it cannot fall short of the ramp.
+ * next block and holds it only to the next head. A swap-free slot or a write-off sells nothing, so
+ * it cannot fall short of the ramp.
  */
 const onRamp = (plan: LiquidationPlan) => plan.postMaturityMode && !sellsNothing(plan)
 const RAMP_EXEMPT = ['reverted'] as const

@@ -1,8 +1,5 @@
 import { MathLib } from '@morpho-org/morpho-ts'
 
-// The constants tests check these values against onchain derivations.
-// Chain tuning and swap constants live with the runners, queues, and swap venues.
-
 /** 1e18 fixed-point one ("WAD") — the base scalar for Blue's rate and share math (MathLib.sol). */
 export const WAD = MathLib.WAD
 

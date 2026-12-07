@@ -77,6 +77,7 @@ async function main() {
   if (process.env.ZEROX_API_KEY) apiKeys['0x'] = process.env.ZEROX_API_KEY
   if (process.env.ONEINCH_API_KEY) apiKeys['1inch'] = process.env.ONEINCH_API_KEY
   if (process.env.LIFI_API_KEY) apiKeys.lifi = process.env.LIFI_API_KEY
+  if (process.env.RIALTO_API_KEY) apiKeys.rialto = process.env.RIALTO_API_KEY
   const { venues } = settings
   if (venues.length === 0) {
     logger.warn('quoting.no_routes', {

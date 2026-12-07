@@ -108,8 +108,8 @@ export class ViemSetupStateService implements SetupStateService {
 
   /**
    * Creates a state adapter that derives the signer only when write authority is configured.
-   * @param chain - Current-state Base reader.
-   * @param reference - Archive-capable Base reader.
+   * @param chain - Current-state chain reader.
+   * @param reference - Archive-capable chain reader.
    * @remarks Construction performs no I/O. The JSON transport receives fixed provider IDs and
    * explicit timeouts. Read-only options carry no signer identity and never load a private key.
    */

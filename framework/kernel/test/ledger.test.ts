@@ -203,6 +203,27 @@ describe('the durable ledger', () => {
     expect(h.state.lifecycle.kind).toBe('running')
   })
 
+  it('a cancellation signs only once the kernel holds a next nonce, even from a ledger that records none', () => {
+    const h = withLiveOffer()
+    const stored = { ...decodeLedger(h.disk!), nextNonce: null }
+    h.crash()
+    h.boot('enrolled', stored)
+    h.head()
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'cancel',
+        steps: [{ kind: 'tx', payload: h.entry(G1)!.spec.neutralizer }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.simulate()
+    expect(h.pending('sign')).toEqual([])
+    h.nonceAt(1)
+    expect(h.pending('sign')).toMatchObject([{ intentId: 'cancel', nonce: 1 }])
+  })
+
   it('a fresh enrollment runs only once its first ledger write lands, so running proves the ledger exists', () => {
     const h = new Harness()
     h.boot('enrolling', null)
@@ -284,8 +305,8 @@ describe('the durable ledger', () => {
     const extra = { ...h.entry(G1)!.spec, id: midnightId('g-extra') }
     const greedy: Validator = {
       ...honest,
-      read: (payload, evidence, context) => {
-        const reading = honest.read(payload, evidence, context)
+      read: (payload, witness, context) => {
+        const reading = honest.read(payload, witness, context)
         if (!reading.ok || reading.retires.length === 0) return reading
         return { ...reading, creates: [extra] }
       }
@@ -432,8 +453,8 @@ describe('the durable ledger', () => {
     const rename = (id: string) => (id === G1 ? '$bigint' : id)
     const renamed: Validator = {
       ...base,
-      read: (payload, evidence, context) => {
-        const reading = base.read(payload, evidence, context)
+      read: (payload, witness, context) => {
+        const reading = base.read(payload, witness, context)
         if (!reading.ok) return reading
         return {
           ...reading,

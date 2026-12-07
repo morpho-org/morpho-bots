@@ -11,8 +11,8 @@ import type { Logger } from '../src/logger'
 import type { ProcessProbe } from '../src/process-health'
 
 import { createHealthMeter } from '../src/process-health'
+import { about, leaves, lists, objects } from '../src/testing'
 import { transactionKernelConfig } from '../src/transaction-kernel'
-import { about, leaves, lists, objects } from './log-values'
 
 const lines = (snapshot: () => unknown = () => undefined) => {
   const logged: { fields: Record<string, unknown>; at: unknown }[] = []

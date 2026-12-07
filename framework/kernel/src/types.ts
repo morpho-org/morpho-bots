@@ -174,7 +174,7 @@ export type PlanInput = {
   steps: readonly StepSpec[]
   /**
    * The plan's deadline, the earliest expiry of the evidence it rests on: a plan submitted past it
-   * is refused, and once admitted nothing of it leaves past it.
+   * is refused, and an admitted plan ends at it (SPEC §4.4).
    */
   notAfter: number
   /**
@@ -240,12 +240,12 @@ export type Entry = {
   recoveryAttempts: number
   /** When this process first owed it a withdrawal that has not executed; see the kernel's `owesWithdrawal`. */
   owedSince?: number
-  stuck: boolean
+  exhausted: boolean
   compensate: boolean
   affirmedAt: number
   liveAt?: BlockRef
   observed?: BlockRef & { consumed: bigint; neutralized: boolean }
-  retireEvidence?: BlockRef
+  neutralizedAt?: BlockRef
 }
 
 export type CandidateKind = 'step' | 'neutralizer' | 'fill'
@@ -456,7 +456,7 @@ export type KernelState = {
 export type KernelEvent =
   | {
       type: 'Start'
-      /** Parsed file contents, untrusted until {@link validateLedger} accepts them; `null` when absent. */
+      /** Parsed file contents, untrusted until `validateLedger` accepts them; `null` when absent. */
       ledger: unknown
       enrollment: 'enrolled' | 'enrolling'
       now: number

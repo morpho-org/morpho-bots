@@ -191,7 +191,7 @@ export const routeCostOf = (
   const curve = pair && liveAt(pricing.curves, venuePairKey(pair), now)
   if (!curve) return null
   const reference = expectedLoanOut(plan)
-  const estimates = selectFromCurve(curve, plan.seizedAssets, {
+  const estimates = selectFromCurve(curve, plan.impliedSeizedAssets, {
     referenceAmountOut: reference,
     now
   })

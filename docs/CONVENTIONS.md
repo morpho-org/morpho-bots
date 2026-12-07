@@ -84,23 +84,34 @@ instead.
   subject is a position and the field is `id` (see `lensKey` in `@repo/utils`); a subject that
   subdivides adds a discriminator beside the key rather than changing it, named identically in every
   package that emits it. A key that is also **behavioral** (a map key, a dedupe set) keeps whatever
-  name that role gave it — `PendingQueue`'s `SubmitArgs.label` is logged as `id` but stays `label` in
-  the API, because its value is compared, not just displayed. Never re-derive the key at a call site.
+  name that role gave it in the API that owns it, because its value is compared, not just displayed;
+  its log field is still the subject's one field name. Never re-derive the key at a call site.
 - **Log shapes are not a contract.** No test pins a log line's event name, fields or shape: no
   snapshots of log output, no exact field sets. A BetterStack dashboard or query that parses a field
   never blocks a rename or a simplification. Change the log, and update the bot's
-  `deploy/<bot>/betterstack/staging.ts` in the same PR; the matching `prod.ts` change goes in the
-  bot's pin PR (ADR-2026-11-23). Source label rules are still set by hand: name any the change
-  breaks in the PR. The one exception is the `live.*` lines, a protocol versioned by their `v` field
-  between `@repo/kit`'s live log and the live view; still, no bot test pins one.
+  `deploy/<bot>/betterstack/staging.ts`, where it has one, in the same PR; the matching `prod.ts`
+  change goes in the bot's pin PR (ADR-2026-11-23). Source label rules are still set by hand: name
+  any the change breaks in the PR. The one exception is the `live.*` lines, a protocol versioned by
+  their `v` field between `@repo/kit`'s live log and the live view; still, no bot test pins one.
 - **`tx.included` is not final.** Kernel bots log a successful receipt as `tx.included`
   (`@repo/kit`'s tx reporter); a reorg can still undo the inclusion.
 - **Promises**: Use `tryCatch` from `@repo/utils` to handle promise throws.
 
 ### Environment variables
 
-- **Direct `process.env` access**: Bots read `process.env.VARIABLE_NAME` directly at the point of
-  use. There is no helper wrapper and no runtime schema layer.
+- **Parse in the config module**: A bot parses its settings in its config module before it acts.
+  The parsing function takes the environment as an argument that defaults to `process.env`, so
+  tests pass their own. Most bots parse by hand; a runtime schema works too.
+- **Fail closed**: A required setting that is missing, or a value the parser rejects, stops any
+  command that uses it before it starts, with a named error instead of a guessed default. An
+  optional setting may have a default, or turn its feature off when unset.
+- **Reads outside the config module**: A bot reads only these where it uses them: credentials it
+  keeps out of its parsed settings, which the config module may check are set; best-effort
+  settings whose absence or bad value only turns off a side feature, such as
+  `BETTERSTACK_HEARTBEAT_URL`; build metadata; and the standard `XDG_STATE_HOME` directory. Every
+  other setting, above all one that changes what the bot signs or sends, is parsed at startup, even
+  when it has a default. Shared packages such as `@repo/kit` and `@repo/telemetry` read their
+  own optional settings.
 
 ### RPC efficiency
 
@@ -145,6 +156,7 @@ distinct port.
 | 8551 | Kit kernel (local chain, no fork) |
 | 8553 | Quoter market lens fork           |
 | 8554 | Roller rehearsal fork             |
+| 8555 | Contracts deploy scripts (local)  |
 
 ### Test quality
 

@@ -10,7 +10,6 @@ import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../type
 import { PROBE_TAKER, RIALTO_BASE_URL, RIALTO_ROUTER } from '../constants'
 import { QuoteError } from '../errors'
 
-/** The Rialto arm of the per-collateral swap config. */
 type RialtoEntry = { baseUrl?: string }
 
 // The request's `sell_amount` is a human-readable decimal, but every amount in the response is a raw

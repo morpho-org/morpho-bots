@@ -52,15 +52,18 @@ timestamp required for maturity comparison.
 
 Both strategies run as one static dataflow graph (`src/graph.ts`) on
 `@repo/engine`, with its kernel declared in the graph and the library folds of `@repo/controller`
-around it. See [`docs/framework/AUTHORING.md`](../../../docs/framework/AUTHORING.md).
+around it. Their contracts are [`framework/engine/SPEC.md`](../../../framework/engine/SPEC.md),
+[`framework/kernel/SPEC.md`](../../../framework/kernel/SPEC.md) and
+[`framework/controller/SPEC.md`](../../../framework/controller/SPEC.md).
 
-- **Sources** (`infrastructure/engine/quoter-sources.ts`) read every configured market with the
-  readers each strategy always used: the ladder's lending guard first, then its active quote and
-  market state; the bootstrap position at its own cadence; each market's reference; and setup
-  readiness. Every chain reading carries the kernel epoch it was read at and its block, and the
-  sources read again at once whenever one of the bot's own acts moves that epoch.
+- **Sources** (`infrastructure/engine/quoter-sources.ts`) read the world once per poll: the maker's
+  offer groups and every ladder market's book, then positions, cash and group consumption pinned to
+  one block. Each market's reading derives from that read: a ladder market's lending guard, then
+  its active quote and market state; a bootstrap market's position. References and setup readiness
+  are read beside it, a bootstrap market's reference at its own cadence. When one of the bot's own
+  acts is included or ends, the sources are asked to read again at once.
 - **Decisions** (`application/engine/ladder-decision.ts`, `bootstrap-decision.ts`) are pure. Per
-  market, they keep today's order of checks and reuse the domain's generation and sizing; each
+  market, they check in a fixed order and reuse the domain's generation and sizing; each
   returns the groups to keep live, the quote it desires, and at most one act.
 - **Preparation** is a need: only while a market would publish, the complete book is read, a
   `book-crossed` crossing is rechecked, the unsigned tree is built and API-validated, and the
@@ -68,13 +71,14 @@ around it. See [`docs/framework/AUTHORING.md`](../../../docs/framework/AUTHORING
 - **Acts** are a cancellation, or a replacement that cancels the market's live groups and then
   signs or ratifies and publishes the prepared tree, in one kernel plan. The kernel holds the
   publication after the cancellation lands until a decision read after it still desires the same
-  quote, which is what re-admission did.
+  quote.
 - **The controller** sends one replacement or redemption at a time across both strategies, only from
-  readings at the current epoch, re-affirms only what fresh decisions keep, and withdraws a market
-  whose decision failed or went stale. Its bookkeeping retries a failed act after the fastest market
-  cadence, and the reporter applies the per-market failure budget of five charged poll intervals to
-  the markets' reports, charging a market at most once per interval and charging a failed act until
-  a later report resolves it, halting before that step sends anything.
+  readings at or after the block of its own last book write, re-affirms only what fresh decisions
+  keep, and withdraws a market whose decision failed or went stale. Its bookkeeping retries a failed
+  act after the fastest market cadence, and the reporter applies the per-market failure budget of
+  five charged poll intervals to the markets' reports, charging a market at most once per interval
+  and charging a failed act until a later report resolves it, halting before that step sends
+  anything.
 
 The acting layer's invariants are specified in
 [`src/infrastructure/engine/SPEC.md`](../src/infrastructure/engine/SPEC.md).
@@ -92,9 +96,11 @@ newer act's outcome is the market's. One whose compensation failed counts as fai
 
 ### Explicit invalidation
 
-`OfferInvalidationService` owns a narrower `OfferInvalidationPort`. The production implementation
-uses a cancellation-specific preflight rather than the normal offer-readiness gate, allowing an
-operator to remove unknown maker groups without weakening the readiness rules used by writers.
+`createOfferInvalidation` (`infrastructure/invalidation/offer-invalidation.ts`) implements the
+CLI's `OfferInvalidationService`. It starts the quoter over no market, so its startup withdrawal
+cancels the selected groups through the kernel. It uses a cancellation-specific preflight rather
+than the normal offer-readiness gate, allowing an operator to remove unknown maker groups without
+weakening the readiness rules used by writers.
 
 ## Composition and runtime modes
 
@@ -112,9 +118,9 @@ The root `--readonly` option changes composition rather than adding conditionals
 
 ## State and transaction safety
 
-The kernel's ledger, beside the strategy state, is the only state the bot keeps: what it exposed
-and what it signed at each nonce. Ownership of groups is read from the kernel's entries, with the
-quote behind each publication kept in process memory from the act that published it. A restart
+The kernel's ledger and the run journal are the only state the bot keeps on disk; the ledger
+records what it exposed and what it signed at each nonce. Ownership of groups is read from the
+kernel's entries, with the quote behind each publication kept in process memory from the act that published it. A restart
 withdraws every group an earlier run left before quoting again.
 
 Every write is a kernel plan: each step's payload is read by the Midnight offers validator,
@@ -157,5 +163,6 @@ budget. `QUOTER_STEP_COST_PERIOD_MINUTES` (default 60) sets how often every mark
 shape, so a run that changes any of those four skips the budget tests. A run too short to fit two
 replacements after its first 20 minutes, or a setting out of range, fails before it starts.
 
-Before committing or when performing full validation, follow the repository-level validation suite
-in [CONVENTIONS.md](../../../docs/CONVENTIONS.md).
+Before committing or when performing full validation, run the repository-level checks from the
+repository root: `bun run lint`, `bun run format`, `bun run --filter '*' typecheck`, `bun run knip`
+and `bun run test`.

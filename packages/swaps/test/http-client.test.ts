@@ -251,6 +251,84 @@ describe('createRateLimitedClient', () => {
     expect(calls).toBe(2)
   })
 
+  it('cancels the request in flight once its caller aborts, and retries nothing', async () => {
+    const caller = new AbortController()
+    const sent: AbortSignal[] = []
+    const sleeps: number[] = []
+    const client = fastClient(
+      (_url, init) =>
+        new Promise<Response>((_, reject) => {
+          const signal = init!.signal!
+          sent.push(signal)
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        }),
+      { maxRetries: 2 },
+      sleeps
+    )
+    const pending = client
+      .getJson({ venue: '0x', url: 'https://x/y', signal: caller.signal })
+      .catch(e => (e instanceof QuoteError ? e.reason : 'other'))
+    await new Promise(resolve => setImmediate(resolve))
+    caller.abort()
+    expect(sent.map(signal => signal.aborted)).toStrictEqual([true])
+    expect(await pending).toBe('timeout')
+    expect(sleeps).toStrictEqual([])
+  })
+
+  it('spends neither a token nor a request on a caller that already gave up', async () => {
+    let calls = 0
+    const client = createRateLimitedClient({
+      apiKeys: {},
+      rps: 1e-9,
+      burst: 1,
+      maxRetries: 0,
+      timeoutMs: 1000,
+      fetchImpl: async () => {
+        calls += 1
+        return new Response('{}', { status: 200 })
+      },
+      now: () => 0,
+      sleep: () => new Promise<void>(() => {})
+    })
+    const reason = await client
+      .getJson({ venue: '0x', url: 'https://x/y', signal: AbortSignal.abort() })
+      .catch(e => (e instanceof QuoteError ? e.reason : 'other'))
+    expect(reason).toBe('timeout')
+    expect(await client.getJson({ venue: '0x', url: 'https://x/y' })).toStrictEqual({})
+    expect(calls).toBe(1)
+  })
+
+  it('sends nothing for a caller that gave up while it waited for a token', async () => {
+    let at = 0
+    let calls = 0
+    let release = () => {}
+    const client = createRateLimitedClient({
+      apiKeys: {},
+      rps: 1,
+      burst: 1,
+      maxRetries: 0,
+      timeoutMs: 1000,
+      fetchImpl: async () => {
+        calls += 1
+        return new Response('{}', { status: 200 })
+      },
+      now: () => at,
+      sleep: () => new Promise<void>(resolve => (release = resolve))
+    })
+    await client.getJson({ venue: '0x', url: 'https://x/y' })
+    const caller = new AbortController()
+    const waiting = client
+      .getJson({ venue: '0x', url: 'https://x/y', signal: caller.signal })
+      .catch(e => (e instanceof QuoteError ? e.reason : 'other'))
+    await new Promise(resolve => setImmediate(resolve))
+    caller.abort()
+    at = 1000
+    release()
+    expect(await waiting).toBe('timeout')
+    expect(calls).toBe(1)
+    expect(client.requests?.()).toBe(1)
+  })
+
   it('fails api_error at once on a 503 whose Retry-After outlasts the request deadline', async () => {
     let calls = 0
     const sleeps: number[] = []

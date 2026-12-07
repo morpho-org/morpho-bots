@@ -102,8 +102,8 @@ describe('a restart keeps what it can attribute and never extends it unasked', (
     const honest = config.validators[0]!
     const inflating: Validator = {
       ...honest,
-      read: (payload, evidence, context) => {
-        const reading = honest.read(payload, evidence, context)
+      read: (payload, witness, context) => {
+        const reading = honest.read(payload, witness, context)
         return reading.ok
           ? { ...reading, creates: reading.creates.map(c => ({ ...c, cap: c.cap + 1n })) }
           : reading
@@ -131,8 +131,8 @@ describe('a restart keeps what it can attribute and never extends it unasked', (
     const honest = config.validators[0]!
     const broadcasting: Validator = {
       ...honest,
-      read: (payload, evidence, context) => {
-        const reading = honest.read(payload, evidence, context)
+      read: (payload, witness, context) => {
+        const reading = honest.read(payload, witness, context)
         return reading.ok
           ? {
               ...reading,
@@ -266,9 +266,9 @@ describe('validators read evidence as a restart will', () => {
     const seen: unknown[] = []
     const spying: Validator = {
       ...honest,
-      read: (payload, evidence, context) => {
-        seen.push(evidence)
-        return honest.read(payload, evidence, context)
+      read: (payload, witness, context) => {
+        seen.push(witness)
+        return honest.read(payload, witness, context)
       }
     }
     const t = tree(offer('g1', 300n))

@@ -36,7 +36,7 @@ const claimNameOf = async (release: string) => {
     '--set',
     'serviceAccount.roleArn=arn:aws:iam::000000000000:role/midnight-liquidation',
     '--set',
-    'runtimeSecret.key=midnight-liquidation/dev/8453/runtime'
+    'runtimeSecret.key=midnight-liquidation/runtime'
   ])
   return /^ {2}name: "(.+)"$/m.exec(stdout)?.[1]
 }
@@ -57,7 +57,7 @@ const renderStatefulSet = async (...extra: string[]) => {
     '--set',
     'serviceAccount.roleArn=arn:aws:iam::000000000000:role/midnight-liquidation',
     '--set',
-    'runtimeSecret.key=midnight-liquidation/dev/8453/runtime',
+    'runtimeSecret.key=midnight-liquidation/runtime',
     ...extra
   ])
   return stdout

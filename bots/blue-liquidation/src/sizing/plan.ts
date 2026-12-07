@@ -89,7 +89,7 @@ export type PlanSkipReason =
  * Sizing result: exactly one of `plan` / `reason` is set. A skip carries its reason so the caller can
  * report it (`plan.skipped`) instead of dropping the position silently.
  *
- * A skip is NOT a failure signal: callers must not record backoff or mark a cooldown on one. Every
+ * A skip is NOT a failure signal: callers must not record backoff on one. Every
  * reason here is a fact about the position's current state, and the next lens reading re-derives it
  * for free, so suppressing a skipped position would only delay noticing when it becomes sizeable.
  */

@@ -58,6 +58,26 @@ const protectedIdentity = <Identity extends Exclude<SignerIdentity, { readOnly: 
   })
 }
 
+/**
+ * Reads the signing method `KEY_STORAGE_METHOD` declares, without reading any key material.
+ * @param environment - Merged configuration values after source precedence has been applied.
+ * @returns The declared method, or `undefined` when `KEY_STORAGE_METHOD` is unset or blank.
+ * @throws `ConfigValidationError` when the declared method is not private-key, keystore, or aws.
+ * @remarks Read-only mode calls this alone, so it knows the method but never loads a signer.
+ */
+export const declaredSignerMethod = (environment: Environment): SignerMethod | undefined => {
+  const declared = environment.KEY_STORAGE_METHOD?.trim()
+  if (!declared) return undefined
+  if (!(SIGNER_METHODS as readonly string[]).includes(declared)) {
+    throw new ConfigValidationError(
+      'KEY_STORAGE_METHOD',
+      'unsupported',
+      'KEY_STORAGE_METHOD must be private-key, keystore, or aws'
+    )
+  }
+  return declared as SignerMethod
+}
+
 const required = (values: Environment, name: string) => {
   const value = values[name]?.trim()
   if (!value) throw new ConfigValidationError(name, 'missing', `Missing required env var: ${name}`)
@@ -73,16 +93,8 @@ const required = (values: Environment, name: string) => {
  * @remarks This function performs no filesystem, network, prompt, or signing side effects. The
  * AWS mode calls KMS directly and derives the signer from the configured key.
  */
-// oxlint-disable-next-line complexity
 export const signerIdentity = (environment: Environment, maker: Address): SignerIdentity => {
-  const declared = environment.KEY_STORAGE_METHOD?.trim()
-  if (declared && !(SIGNER_METHODS as readonly string[]).includes(declared)) {
-    throw new ConfigValidationError(
-      'KEY_STORAGE_METHOD',
-      'unsupported',
-      'KEY_STORAGE_METHOD must be private-key, keystore, or aws'
-    )
-  }
+  const declared = declaredSignerMethod(environment)
   const selected = SIGNER_METHODS.filter(candidate => selectsMethod(environment, candidate))
   if (selected.length > 1 || (declared && selected.some(value => value !== declared))) {
     throw new ConfigValidationError(
@@ -91,7 +103,7 @@ export const signerIdentity = (environment: Environment, maker: Address): Signer
       'Exactly one signer key storage method must be configured'
     )
   }
-  const method = (declared ?? selected[0]) as SignerMethod | undefined
+  const method = declared ?? selected[0]
   if (!method) {
     throw new ConfigValidationError(
       'MAKER_PRIVATE_KEY',

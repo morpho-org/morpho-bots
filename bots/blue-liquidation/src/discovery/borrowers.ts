@@ -219,11 +219,13 @@ export function createApiCandidateSource(deps: {
             redirect: 'manual',
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
           })
-          status = response.status
-          // Parse defensively INSIDE the callback so a non-JSON 5xx body still reaches the HTTP
-          // status/Retry-After policy (an `undefined` data on a 2xx throws "parse error" instead).
+          // A 2xx body that never fully arrives throws, before `status` is set, as a network
+          // failure; any other unreadable body reaches the status policy as `undefined`.
           const parsed = await tryCatch(response.json())
-          return { data: parsed.error ? undefined : (parsed.data ?? undefined), response }
+          if (response.ok && parsed.error && !(parsed.error instanceof SyntaxError))
+            throw parsed.error
+          status = response.status
+          return { data: parsed.data ?? undefined, response }
         },
         { label, sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
       )

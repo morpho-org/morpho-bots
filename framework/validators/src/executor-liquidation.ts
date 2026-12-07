@@ -278,7 +278,7 @@ const readBlue = (
 /**
  * Midnight pays the seized collateral to the `receiver` it is told and calls back the `callback`;
  * both must be the Executor, unless the liquidation is a bad-debt write-off, which moves nothing,
- * pays its account, and calls nothing back. The market must be this chain's market on this Midnight.
+ * names its account as receiver, and calls nothing back. The market must be this chain's market on this Midnight.
  */
 const readMidnight = (
   call: InnerCall,

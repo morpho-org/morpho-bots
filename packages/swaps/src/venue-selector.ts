@@ -390,9 +390,8 @@ export function createVenueSelector(deps: {
       // (LiquidSwap, Rialto) can convert base units → a human-readable amountIn.
       const collateralDecimals = await decimalsFor(pair.collateral)
       const ladder = await ladderFor(pair.collateral, collateralDecimals)
-      // Venues run CONCURRENTLY: they hold separate token buckets, so serializing them multiplied the
-      // sweep's wall-clock by the venue count for no rate-limit benefit — and that sweep is what a
-      // liquidatable pair waits behind.
+      // Venues run CONCURRENTLY: they hold separate token buckets, so serializing them would
+      // multiply the sweep's wall-clock by the venue count for no rate-limit benefit.
       const probed = await Promise.all(
         deps.venues.map(venue => probeVenue(venue, pair, { ladder, collateralDecimals }))
       )

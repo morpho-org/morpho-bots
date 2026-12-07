@@ -24,7 +24,7 @@ export type ConfigurationLoadOptions = {
   configPath?: string
   cwd?: string
   fileSystem?: ConfigurationFileSystem
-  /** Selects address-only configuration and suppresses signer-secret loading. */
+  /** Selects address-only identity, keeping only the declared signing method, and loads no signer secret. */
   readOnly?: boolean
   /** Reads a keystore password without echoing it when interactive storage is selected. */
   readPassword?: () => Promise<string>
@@ -325,7 +325,7 @@ const yamlSource = (input: unknown, readOnly: boolean): ConfigurationSource => {
   mapGroup(
     'identity',
     readOnly
-      ? { makerAddress: 'MAKER_ADDRESS' }
+      ? { makerAddress: 'MAKER_ADDRESS', keyStorageMethod: 'KEY_STORAGE_METHOD' }
       : {
           makerAddress: 'MAKER_ADDRESS',
           keyStorageMethod: 'KEY_STORAGE_METHOD',
@@ -536,6 +536,9 @@ const hasSignerEnvironmentOverride = (environment: Environment, key: SignerEnvir
   return value.trim().length > 0
 }
 
+/** Identity keys read-only mode keeps; neither is key material. */
+const readOnlyIdentityKeys: ReadonlySet<string> = new Set(['MAKER_ADDRESS', 'KEY_STORAGE_METHOD'])
+
 const signerMethodSelectors: readonly (readonly [SignerEnvironmentKey, string])[] = [
   ['MAKER_PRIVATE_KEY', 'private-key'],
   ['KEYSTORE_PATH', 'keystore'],
@@ -558,10 +561,14 @@ const removeOverriddenYamlValues = (input: unknown, environment: Environment) =>
   if (environmentMethod !== undefined) {
     const identity = root.identity
     if (typeof identity === 'object' && identity !== null && !Array.isArray(identity)) {
+      const yamlIdentity = identity as Record<string, unknown>
       const retained = new Set(retainedIdentityKeysByMethod[environmentMethod] ?? ['makerAddress'])
+      const yamlMethod = yamlIdentity.keyStorageMethod
+      if (typeof yamlMethod === 'string' && yamlMethod.trim() === environmentMethod)
+        retained.add('keyStorageMethod')
       for (const key of yamlKeys.identity) {
         // oxlint-disable-next-line max-depth
-        if (!retained.has(key)) delete (identity as Record<string, unknown>)[key]
+        if (!retained.has(key)) delete yamlIdentity[key]
       }
     }
   }
@@ -744,7 +751,7 @@ export const loadConfigurationSources = async (
   const source = yamlSource(raw, readOnly)
 
   for (const key of environmentKeys) {
-    if (readOnly && key !== 'MAKER_ADDRESS' && yamlEnvironmentPaths[key]?.[0] === 'identity')
+    if (readOnly && !readOnlyIdentityKeys.has(key) && yamlEnvironmentPaths[key]?.[0] === 'identity')
       continue
     if (
       environment[key] !== undefined &&
@@ -786,7 +793,7 @@ export const configurationFromEnvironment = (
   for (const key of environmentKeys) {
     if (
       options.readOnly &&
-      key !== 'MAKER_ADDRESS' &&
+      !readOnlyIdentityKeys.has(key) &&
       yamlEnvironmentPaths[key]?.[0] === 'identity'
     )
       continue

@@ -330,7 +330,7 @@ export const startBot = async (
     /** How long each firm quote takes, as a venue's latency would. */
     quoteMs?: number
     /** Answers each firm quote, after it is recorded, in place of the world's switches. */
-    quote?: (plan: LiquidationPlan, key: string) => Promise<QuoteOutcome>
+    quote?: (plan: LiquidationPlan, key: string, signal: AbortSignal) => Promise<QuoteOutcome>
     /** How many preparations may start in a window, as `HTTP_RPS` sets it in production. */
     venueBudget?: Budget
     /** How often the miner mines a block once mining. */
@@ -514,10 +514,10 @@ export const startBot = async (
           sweep: async () => {},
           curveOf: () => undefined
         },
-    quoteFor: async (plan, _out, key) => {
+    quoteFor: async (plan, _out, { label: key, signal }) => {
       world.quotes += 1
       world.quotedBy.push(key)
-      if (parameters.quote) return parameters.quote(plan, key)
+      if (parameters.quote) return parameters.quote(plan, key, signal)
       if (parameters.quoteMs) await sleep(parameters.quoteMs)
       if (world.quoteFails) throw new Error('the venue is down')
       if (world.quotesShort) return { kind: 'failed', reason: 'floor_unmet', firmCalls: 1 }

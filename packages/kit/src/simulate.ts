@@ -39,17 +39,17 @@ export const simulateCall = async (
 }
 
 /**
- * Simulates the real liquidation — `Executor.exec_606BaXt(...)` from the liquidator EOA,
- * byte-for-byte what gets broadcast. The Executor self-funds via the in-callback swap, so a success
- * means the seized collateral covered the repay (incl. `amountOutMinimum` slippage) and both tokens
- * swept clean. Any revert — not-liquidatable, swap slippage, repay shortfall — means do not
- * broadcast; the tick gates on `ok` only. No signer; never sends.
+ * Simulates the liquidation's `Executor.exec_606BaXt(...)` calldata as an `eth_call` from the
+ * liquidator EOA, with the target and value that get broadcast, and reports whether it reverted.
+ * Any revert — not-liquidatable, swap slippage, repay shortfall — means do not broadcast; each
+ * liquidator's `prepare` gates on `ok` only. No signer; never sends.
  *
- * The full-drain (zero-residual) invariant is enforced **structurally**: each bot's
- * `encodeLiquidationExec` always appends two skims that transfer the Executor's entire loan +
- * collateral balance to the EOA, so a successful exec ends at zero balance for standard ERC20s. The
- * literal post-tx zero-balance assertion lives in the bots' anvil fork suites — viem 2.47 has no
- * `eth_simulateV1` helper to read post-state balances inline.
+ * A success does not show the Executor ends empty. For a liquidation that moves assets, each
+ * liquidator's `encodeLiquidationExec` appends sweeps of the Executor's whole balance of the loan
+ * token, the seized collateral and every intermediate to the EOA, and
+ * `executorLiquidationValidator` refuses calldata that leaves the loan token, the collateral or a
+ * token the callback approves unswept. A Midnight bad-debt write-off moves nothing and has no
+ * sweeps. The bots' anvil fork suites assert the zero balance for the standard ERC-20s they use.
  */
 export const simulateLiquidationExec = (
   client: Client,

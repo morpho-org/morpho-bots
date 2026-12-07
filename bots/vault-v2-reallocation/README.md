@@ -1,9 +1,8 @@
 # vault-v2-reallocation
 
 Reallocates liquidity between the Morpho Blue Markets of whitelisted Morpho Vault V2 Vaults (via
-each vault's MorphoMarketV1 adapter), migrated from the standalone
-[vault-v2-reallocation-bot](https://github.com/morpho-org/vault-v2-reallocation-bot) repo and built
-on the bot framework ([`framework/`](../../framework/)). Sibling of [vault-v1-reallocation](../vault-v1-reallocation).
+each vault's MorphoMarketV1 adapter), built on the bot framework ([`framework/`](../../framework/)).
+Sibling of [vault-v1-reallocation](../vault-v1-reallocation).
 
 > **Reference bot — not operated by Morpho.** Morpho is not a curator and publishes this bot as
 > open source for curators to run themselves. It is not wired into this repo's CI deploy pipeline;
@@ -35,7 +34,7 @@ uses the key. The whitelist is read at the kernel's first head and then at the f
 `REALLOCATION_INTERVAL_MS` (default 10 min); each vault is its own key, so one vault's reallocation
 never waits on another's. Per read, per whitelisted vault:
 
-1. Fetch a snapshot pinned to the kernel head's block hash in **one** `eth_call` via the deployless lens in
+1. Fetch a snapshot pinned to the kernel head's block hash in **one** batch via the deployless lens in
    [src/state/lens.sol.ts](./src/state/lens.sol.ts): the VaultV2 factory identity, the EOA's
    `isAllocator` bit, the idle balance, the (factory-classified) adapter set, the accrued
    `totalAssets`, and per market the params, accrued Blue state, the adapter's position,
@@ -43,20 +42,20 @@ never waits on another's. Per read, per whitelisted vault:
    collateral, and adapter cap ids. The lens projects each market's accrual read-only (as
    `MorphoBalancesLib.expectedMarketBalances` does, without calling the state-changing
    `Morpho.accrueInterest`), and `totalAssets()` is VaultV2's own view accrual, so the numbers are
-   the state each market would hold once accrued at that block, with no accrual in TypeScript. One vault therefore costs **one billed RPC call per pass**, not the
-   ~40–70 the previous `fetchAccrualVaultV2` fan-out + cap multicall billed for a 20-market vault.
-   No Morpho API dependency. A vault the lens did not serve, or served in an unsupported shape, is
-   failed for that read and keeps its last state.
+   the state each market would hold once accrued at that block, and the whole whitelist is **one
+   batched lens read per pass**. TypeScript only advances the IRM's `rateAtTarget`
+   (`advanceRateAtTarget` from `@repo/utils`). No Morpho API dependency. A vault served in an
+   unsupported shape is marked failed for that read. If the lens declines any vault, the whole read
+   fails and every vault keeps its last reading until that reading expires.
 2. Re-check the snapshot's `isAllocator` bit (`allocator.missing_role` and no act while absent; a
    fresh grant is picked up on the next read), and that the vault's adapter is still the one the
    startup checks resolved (`adapter.changed` and no act until a restart).
 3. Run the strategy — a pure function of that snapshot, emitting **exact-amount deltas**
    (`{allocations, deallocations}`). Legs need not balance: surplus deallocations park in the
    vault's idle balance, and allocations may exceed deallocations by up to the idle balance.
-   Matching the original bot, a plan only fires when BOTH sides have at least one leg — pure idle
-   deployment (all markets above target, nothing to deallocate) does not fire; deploying fresh
-   idle is a deliberate follow-up decision, not an accident of this port:
-   - **`equalize-utilizations`** (default; what production runs): converge every market to the
+   A plan only fires when BOTH sides have at least one leg, so pure idle deployment (all markets
+   above target, nothing to deallocate) does not fire:
+   - **`equalize-utilizations`** (default): converge every market to the
      vault-wide average utilization, `Σborrow / (Σsupply + idle)`. Fires only past
      `MIN_UTILIZATION_DELTA_BIPS`.
    - **`apy-range`**: keep each market's borrow APY inside its configured range by inverting the
@@ -112,8 +111,9 @@ Assumptions and posture:
   cannot be re-entered by this bot until some allocator supplies it again — size deallocations
   accordingly (the strategies never fully exit a market on their own; only the vault-wide target
   math can drive a position to zero).
-- **AdaptiveCurveIRM only**: the `apy-range` math assumes every market uses the canonical
-  AdaptiveCurveIRM.
+- **AdaptiveCurveIRM only, enforced**: the `apy-range` math needs a real `rateAtTarget` to invert the
+  curve, so markets not on the chain's canonical AdaptiveCurveIRM, or reporting a zero
+  `rateAtTarget`, are excluded from both legs. `equalize-utilizations` is utilization-only and keeps them.
 - **Relative-cap staleness**: relative headroom moves with `totalAssets` between read and mine;
   the cap buffer and the kernel's exact-bytes simulation bound the drift.
 - **The bot owns allocations between curator actions**: a replacement re-broadcasts the same calldata
@@ -144,7 +144,7 @@ docker-compose):
 | `REALLOCATION_INTERVAL_MS`                                | no       | `600000`                | min wall-clock ms between passes; at most 604800000 (7 days)                                                                                      |
 | `MIN_APY_DELTA_BIPS`                                      | no       | `25`                    | strategy-config overrides win                                                                                                                     |
 | `MIN_UTILIZATION_DELTA_BIPS`                              | no       | `250`                   | strategy-config overrides win                                                                                                                     |
-| `ALLOW_IDLE_REALLOCATION`                                 | no       | `true`                  | `APY-range` only                                                                                                                                  |
+| `ALLOW_IDLE_REALLOCATION`                                 | no       | `true`                  | `apy-range` only                                                                                                                                  |
 | `DRY_RUN`                                                 | no       | `false`                 | plan + simulate + log, never submit                                                                                                               |
 | `MAX_FEE_GWEI`                                            | yes      | —                       | signer policy and kernel fee ceiling                                                                                                              |
 | `KERNEL_STATE_DIR`                                        | yes      | —                       | kernel ledger directory; must survive a restart                                                                                                   |
@@ -160,12 +160,6 @@ docker-compose):
 Per-vault / per-market APY ranges and min-delta thresholds are **checked-in curator policy** in
 [src/strategy-config.ts](./src/strategy-config.ts) (market > vault > env-default precedence). The
 tables ship empty; changing policy is a reviewed PR + redeploy.
-
-The pre-migration production posture, for reference (set these at deploy time): mainnet
-`VAULT_WHITELIST=0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB,0x8eB67A509616cd6A7c1B3c8C21D48FF57df3d458`
-with `REALLOCATION_INTERVAL_MS=900000`; Base
-`VAULT_WHITELIST=0xbeeF010f9cb27031ad51e3333f9aF9C6B1228183` with `REALLOCATION_INTERVAL_MS=300000`;
-both `equalize-utilizations`.
 
 ## Running
 
@@ -205,23 +199,18 @@ submits. Review a few passes' plans, then flip `DRY_RUN=false`.
 ## Observability
 
 Structured JSON-lines on stderr, one event per line, with `bot`/`chainId`
-stamped on every line. Key events: `startup`, `allocator.missing_role`, `reallocation.found`
-(per-leg direction/collateral/lltv/assets), `reallocation.sim_revert`, `reallocation.dry_run`,
+stamped on every line. Key events: `startup`, `allocator.missing_role`, `vault.inflight` (debug),
+`market.non_adaptive_curve` (debug), `reallocation.found` (per-leg
+direction/collateral/lltv/assets), `reallocation.sim_revert`, `reallocation.dry_run`,
 `reallocation.not_broadcast` (an act that ended without a send), `adapter.changed`, `vault.error`,
 per-read `tick.end` counters (`blockNumber`, `vaults`, `skipped_inflight`, `missing_role`,
 `adapter_changed`, `reallocations_found`, `sim_reverts`, `dry_runs`, `broadcast`, `errors`, and the
 kernel's `oldestPendingMs`, `pendingAtCeiling` and `waitingMaxFeePerGasWei`, described in
-[How a kernel bot bids](../../docs/framework/README.md#how-a-kernel-bot-bids)), the framework's
+[controller SPEC §3](../../framework/controller/SPEC.md)), the framework's
 `act.submitted` / `act.dropped` / `backoff.*` / `kernel.*` events,
 and the `tx.*` / `signer.balance` events. Preparations and sends finish after the read that started
 them, so `sim_reverts`, `dry_runs` and `broadcast` count what finished since the previous
 `tick.end`. BetterStack shipping and heartbeat are opt-in via the env vars above.
-
-Names that changed with the framework port, for queries written against the earlier bot:
-`tx.confirmed` is now `tx.included`; the `tx.*` fee fields `maxFee` and `priority` are now
-`maxFeePerGasWei` and `priorityFeePerGasWei`; `tick.end`'s `submitted` is now `broadcast`, and its `duration_ms` is now the framework's `source.read` `durationMs`. The
-queue-only events `tx.replace_failed`, `tx.send_aborted`, `tx.observer_failed` and
-`tx.onblock_error` are gone.
 
 Every `tx.*` and `act.*` line identifies its vault under `id`: the **vault address, checksummed**,
 which also joins to this bot's own events keyed on `vault`.

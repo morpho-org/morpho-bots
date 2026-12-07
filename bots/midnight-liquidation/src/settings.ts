@@ -26,7 +26,7 @@ const count = z.int().positive()
 const blocks = z.int().nonnegative()
 const bps = z.int().min(0).max(MAX_BPS)
 const wei = z.bigint().positive()
-const venue = z.enum(['lifi', '0x', '1inch'] as const satisfies readonly Venue[])
+const venue = z.enum(['lifi', '0x', '1inch', 'rialto'] as const satisfies readonly Venue[])
 
 const settingsSchema = z.strictObject({
   /** Names this run in its intent ids, so a restart's acts never collide with an earlier run's. */

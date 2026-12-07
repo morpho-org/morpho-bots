@@ -8,7 +8,7 @@ import { ethCallGasCap } from './gas-limits'
 /** Per-request timeout for every kit HTTP transport (the read client and the signer). */
 const RPC_TIMEOUT_MS = 30_000
 
-/** Per-endpoint read budget, matching prime-monorepo's server clients (`web3.config.server.ts`). */
+/** Per-endpoint read budget. */
 const READ_RATE_LIMIT = {
   maxRequestsPerSecond: 100,
   maxBurstRequests: 300,
@@ -28,8 +28,8 @@ export function createHttpTransport(primaryUrl: string, fallbackUrl?: string) {
  * The read transport: `deployless` **inside** each failover branch, not wrapped around the pair.
  *
  * `deployless`'s `gasLimit` states the provider's own `eth_call` cap, and a failover pair may point
- * at two providers whose caps differ — so each branch states its own, looked up from its URL. The
- * previous shape (`deployless(failover([...]))`) could only state one for both.
+ * at two providers whose caps differ — so each branch states its own, looked up from its URL.
+ * Wrapping `deployless` around the pair could state only one cap for both.
  *
  * `failover` types itself `viem-dlc-failover`, so the composed transport is re-labelled: every
  * branch underneath is a `deployless` and the RPC schema is identical, and callers are typed against
@@ -54,10 +54,9 @@ export function createDeploylessTransport(options: {
 }
 
 /**
- * Re-labels a transport as `viem-dlc-deployless`. PORTED from prime-monorepo
- * (`packages/web3/src/configs/rpcs.ts`), which composes the same failover-of-deployless shape.
- * Drops the deployless `value` typing (`{ gasLimit }`) — no consumer reads it through the client,
- * and with one cap per branch there is no single value to report anyway.
+ * Re-labels a transport as `viem-dlc-deployless`. Drops the deployless `value` typing
+ * (`{ gasLimit }`) — no consumer reads it through the client, and with one cap per branch there is
+ * no single value to report anyway.
  */
 function asDeploylessTransport(
   transport: Transport<string, unknown, EIP1193RequestFn<PublicRpcSchema>>

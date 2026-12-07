@@ -1,5 +1,6 @@
 import type { Address, Hex } from 'viem'
 
+import { MorphoAbi } from '@repo/contracts'
 import { runIdAt } from '@repo/controller'
 import { createLedgerStore } from '@repo/kernel'
 import {
@@ -16,7 +17,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { erc20Abi, isAddressEqual } from 'viem'
 import { base } from 'viem/chains'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import type { ForkHandle, TestClient } from './harness'
 
@@ -44,7 +45,8 @@ import {
   seedUnhealthyPosition,
   startFork,
   stopFork,
-  testClient
+  testClient,
+  UNDERWATER_PRICE_BPS
 } from './harness'
 
 // Generous slippage: the `amountOutMinimum` is derived from the lens's ORACLE price, which can
@@ -74,25 +76,23 @@ describe.skipIf(!FORK_URL)(
     let rpcUrl: string
     let executooor: Address
     let stateDirectory: string
-    let borrower: Address
 
-    beforeAll(async () => {
+    beforeEach(async () => {
       const fork = await startFork()
       anvil = fork.anvil
       rpcUrl = fork.rpcUrl
       test = testClient(rpcUrl)
       await fundEth(test, LIQUIDATOR)
       executooor = await deployExecutor(test, rpcUrl)
-      borrower = await seedUnhealthyPosition(test, rpcUrl)
       stateDirectory = await mkdtemp(join(tmpdir(), 'blue-liquidation-fork-'))
     }, 120_000)
 
-    afterAll(async () => {
+    afterEach(async () => {
       await stopFork(anvil)
       if (stateDirectory) await rm(stateDirectory, { recursive: true, force: true })
     })
 
-    it('liquidates through the kernel, records it in the ledger, and finalizes the journal on a clean stop', async () => {
+    const liquidateThroughKernel = async (borrower: Address) => {
       const config = loadConfig({
         CHAIN_ID: String(base.id),
         [`FINALITY_${base.id}`]: FINALITY_DEPTH,
@@ -136,14 +136,6 @@ describe.skipIf(!FORK_URL)(
         runId: settings.runId,
         settings
       })
-      const balanceOf = (token: Address, holder: Address) =>
-        test.readContract({
-          address: token,
-          abi: erc20Abi,
-          functionName: 'balanceOf',
-          args: [holder]
-        })
-      const loanBefore = await balanceOf(MARKET.loanToken, LIQUIDATOR)
 
       const bot = await startLiquidator(settings, {
         journal: journal.journal,
@@ -214,6 +206,21 @@ describe.skipIf(!FORK_URL)(
         clearInterval(mining)
         await bot.runner.abandon()
       }
+      return { kernel, journal }
+    }
+
+    it('liquidates through the kernel, records it in the ledger, and finalizes the journal on a clean stop', async () => {
+      const borrower = await seedUnhealthyPosition(test, rpcUrl)
+      const balanceOf = (token: Address, holder: Address) =>
+        test.readContract({
+          address: token,
+          abi: erc20Abi,
+          functionName: 'balanceOf',
+          args: [holder]
+        })
+      const loanBefore = await balanceOf(MARKET.loanToken, LIQUIDATOR)
+
+      const { kernel, journal } = await liquidateThroughKernel(borrower)
 
       const sentCount = await test.getTransactionCount({ address: LIQUIDATOR })
       for (let nonce = 0; nonce < sentCount; nonce++) {
@@ -233,6 +240,32 @@ describe.skipIf(!FORK_URL)(
       expect(await balanceOf(MARKET.loanToken, LIQUIDATOR)).toBeGreaterThan(loanBefore)
       expect(await balanceOf(MARKET.loanToken, executooor)).toBe(0n)
       expect(await balanceOf(MARKET.collateralToken, executooor)).toBe(0n)
+    }, 180_000)
+
+    it('seizes all the collateral of an underwater position and socializes the residual debt', async () => {
+      const borrower = await seedUnhealthyPosition(test, rpcUrl, UNDERWATER_PRICE_BPS)
+      const id = marketId(MARKET)
+      const totalSupplyAssets = async () => {
+        const market = await test.readContract({
+          address: MORPHO,
+          abi: MorphoAbi,
+          functionName: 'market',
+          args: [id]
+        })
+        return market.totalSupplyAssets
+      }
+      const suppliedBefore = await totalSupplyAssets()
+
+      await liquidateThroughKernel(borrower)
+
+      const position = await test.readContract({
+        address: MORPHO,
+        abi: MorphoAbi,
+        functionName: 'position',
+        args: [id, borrower]
+      })
+      expect(position).toMatchObject({ collateral: 0n, borrowShares: 0n })
+      expect(await totalSupplyAssets()).toBeLessThan(suppliedBefore)
     }, 180_000)
   }
 )

@@ -67,5 +67,5 @@ export type Outcome = Readonly<{
   transactions: readonly Readonly<{ step: number; hash: string; block: number }>[]
 }>
 
-/** A monitor's verdict; any `halt` halts the bot. */
+/** A halt policy's verdict; any `halt` halts the kernel. */
 export type Verdict = Readonly<{ ok: true }> | Readonly<{ ok: false; halt: string }>

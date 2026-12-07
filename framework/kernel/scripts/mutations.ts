@@ -220,7 +220,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'a failed plan keeps its outstanding requests',
-    find: '    withdraw(s, plan)\n    plan.reason = reason',
+    find: '    endInFlight(s, plan)\n    plan.reason = reason',
     replace: '    plan.reason = reason'
   },
   {
@@ -379,6 +379,16 @@ export const MUTATIONS: readonly Mutation[] = [
     replace: '      liveAuthorityDefect(submitted.evidence, submitted.decision)'
   },
   {
+    id: 'live evidence passes with malformed authority',
+    find: '  const defect = authorityDefect(evidence, decision)\n  if (defect) return defect\n',
+    replace: ''
+  },
+  {
+    id: 'an explicit empty evidence list is held to the live checks',
+    find: 'if (!evidence?.length) return undefined',
+    replace: 'if (evidence === undefined) return undefined'
+  },
+  {
     id: 'live evidence may name no basis',
     find: "  if (evidence.some(fact => fact.basis === undefined)) return 'evidence names no basis'\n",
     replace: ''
@@ -495,7 +505,7 @@ export const MUTATIONS: readonly Mutation[] = [
   },
   {
     id: 'recovery ignores its attempt bound',
-    find: '      if (!continued && entry.recoveryAttempts >= config.maxRecoveryAttempts)\n        return markStuck(s, out, entry)\n',
+    find: '      if (!continued && entry.recoveryAttempts >= config.maxRecoveryAttempts)\n        return markExhausted(s, out, entry)\n',
     replace: ''
   },
   {
@@ -1040,5 +1050,523 @@ export const MUTATIONS: readonly Mutation[] = [
     file: 'src/validation.ts',
     find: "typeof config.feeReserve === 'bigint' && config.feeReserve > 0n",
     replace: 'true'
+  },
+  {
+    id: 'live evidence may rest on offchain facts alone',
+    find: "  if (!evidence.some(isChainFact)) return 'evidence names no block'\n",
+    replace: ''
+  },
+  {
+    id: 'a dependent step creates a commitment outside its envelope',
+    find: 'if (!plan.envelope.ids.includes(c.id) || admitted?.intentId !== plan.intentId) {',
+    replace: 'if (!admitted) {'
+  },
+  {
+    id: "a dependent step creates another plan's commitment in its envelope",
+    find: 'if (!plan.envelope.ids.includes(c.id) || admitted?.intentId !== plan.intentId) {',
+    replace: 'if (!plan.envelope.ids.includes(c.id) || !admitted) {'
+  },
+  {
+    id: 'a dependent step creates its own commitment outside its envelope',
+    find: 'if (!plan.envelope.ids.includes(c.id) || admitted?.intentId !== plan.intentId) {',
+    replace: 'if (admitted?.intentId !== plan.intentId) {'
+  },
+  {
+    id: "a dependent step's later creations go unchecked",
+    find: 'for (const c of reading.creates) {\n      const admitted = s.entries[c.id]',
+    replace:
+      'for (const c of reading.creates.slice(0, 1)) {\n      const admitted = s.entries[c.id]'
+  },
+  {
+    id: 'a dependent step re-creates a commitment that is already out',
+    find: "if (admitted.state !== 'intended') return",
+    replace: 'if (false) return'
+  },
+  {
+    id: 'a dependent step creates a commitment past its admitted expiry',
+    find: 'c.expiry > admitted.spec.expiry || ',
+    replace: ''
+  },
+  {
+    id: 'a dependent step creates a commitment beyond its admitted cap',
+    find: ' || c.cap > admitted.spec.cap',
+    replace: ''
+  },
+  {
+    id: 'a dependent step creates a commitment beyond its admitted resources',
+    find: 'c.cap > admitted.spec.cap || larger',
+    replace: 'c.cap > admitted.spec.cap'
+  },
+  {
+    id: 'a dependent step adds a resource its plan never reserved',
+    find: '(admitted.spec.resources[key] ?? 0n)',
+    replace: '(admitted.spec.resources[key] ?? amount)'
+  },
+  {
+    id: "a dependent step's reserved resources count as none",
+    find: '(admitted.spec.resources[key] ?? 0n)',
+    replace: '0n'
+  },
+  {
+    id: 'a plan takes the slot while another holds it',
+    find: '    if (s.slot !== undefined) return\n',
+    replace: ''
+  },
+  {
+    id: 'a plan that stopped executing takes the slot',
+    find: ".filter(p => p.status === 'executing' && p.phase === 'await-slot')",
+    replace: ".filter(p => p.phase === 'await-slot')"
+  },
+  {
+    id: 'a plan in another phase takes the slot',
+    find: ".filter(p => p.status === 'executing' && p.phase === 'await-slot')",
+    replace: ".filter(p => p.status === 'executing' && p.phase !== 'include')"
+  },
+  {
+    id: 'a step parked in ready takes the slot',
+    find: ".filter(p => p.status === 'executing' && p.phase === 'await-slot')",
+    replace: ".filter(p => p.status === 'executing' && ['await-slot', 'ready'].includes(p.phase))"
+  },
+  {
+    id: 'a plan awaiting its flush takes the slot',
+    find: ".filter(p => p.status === 'executing' && p.phase === 'await-slot')",
+    replace: ".filter(p => p.status === 'executing' && ['await-slot', 'commit'].includes(p.phase))"
+  },
+  {
+    id: 'a plan awaiting its broadcast answer takes the slot',
+    find: ".filter(p => p.status === 'executing' && p.phase === 'await-slot')",
+    replace: ".filter(p => p.status === 'executing' && ['await-slot', 'expose'].includes(p.phase))"
+  },
+  {
+    id: 'a step takes the slot ahead of recovery',
+    find: '\n      .toSorted((a, b) => Number(b.recovery !== undefined) - Number(a.recovery !== undefined))',
+    replace: ''
+  },
+  {
+    id: 'the slot skips the decision checks',
+    find: '      const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)\n      if (refusal) {',
+    replace: '      const refusal = reauthorized(s, plan)\n      if (refusal) {'
+  },
+  {
+    id: 'the slot skips the policy in force',
+    find: '      const refusal = stillAuthorized(s, plan) ?? reauthorized(s, plan)\n      if (refusal) {',
+    replace: '      const refusal = stillAuthorized(s, plan)\n      if (refusal) {'
+  },
+  {
+    id: 'a release at the slot follows the transaction path',
+    find: "      if (step.kind === 'release') {\n        commit(s, out, { plan })",
+    replace: '      if (false) {\n        commit(s, out, { plan })'
+  },
+  {
+    id: 'a release that takes the slot leaves it open to the next plan',
+    find: '        commit(s, out, { plan })\n        return\n',
+    replace: '        commit(s, out, { plan })\n        continue\n'
+  },
+  {
+    id: 'a stale simulation is asked to sign',
+    find: "      if (!simFresh(s, plan)) {\n        plan.phase = 'ready'",
+    replace: "      if (false) {\n        plan.phase = 'ready'"
+  },
+  {
+    id: 'the slot skips the check of a recorded nonce',
+    find: 'const unbound = targetRefusal(s, plan, plan.terms?.generation)',
+    replace: 'const unbound = undefined'
+  },
+  {
+    id: 'the slot asks a step that must wait to sign',
+    find: '      const wait = waitingPhase(s, plan)\n',
+    replace: '      const wait = undefined\n'
+  },
+  {
+    id: 'a first bid starts above the first fee level',
+    find: 's.nonces[nonce]?.candidates.map(c => c.feeLevel) ?? []',
+    replace: 's.nonces[nonce]?.candidates.map(c => c.feeLevel) ?? [1]'
+  },
+  {
+    id: 'a bid is asked for before the next nonce is known',
+    find: '      if (nonce === undefined) continue\n',
+    replace: ''
+  },
+  {
+    id: 'a replacement bids at the first fee level',
+    find: 'const feeLevel = 1 + Math.max(0, ...(s.nonces[nonce]?.candidates.map(c => c.feeLevel) ?? []))',
+    replace: 'const feeLevel = 1'
+  },
+  {
+    id: 'a bid is asked for without a usable fee',
+    find: 'if (fee === undefined) {',
+    replace: 'if (false) {'
+  },
+  {
+    id: 'the slot asks a second plan to sign in one pass',
+    find: 'return askToSign(s, out, { plan, terms: { nonce, feeLevel, fee } })',
+    replace: 'askToSign(s, out, { plan, terms: { nonce, feeLevel, fee } })'
+  },
+  {
+    id: 'a recovery candidate is priced as a step',
+    find: "const kind: CandidateKind = plan.recovery?.kind ?? 'step'",
+    replace: "const kind: CandidateKind = 'step'"
+  },
+  {
+    id: 'a step is priced as recovery',
+    find: "const kind: CandidateKind = plan.recovery?.kind ?? 'step'",
+    replace: "const kind: CandidateKind = plan.recovery?.kind ?? 'neutralizer'"
+  },
+  {
+    id: 'the fee policy is told head zero',
+    find: 'head: s.head?.number ?? 0,',
+    replace: 'head: 0,'
+  },
+  {
+    id: 'the fee policy is told its plan was admitted at head zero',
+    find: 'admittedHead: plan.admittedHead ?? 0',
+    replace: 'admittedHead: 0'
+  },
+  {
+    id: 'a recovery candidate is told the current head as its admission head',
+    find: 'admittedHead: plan.admittedHead ?? 0',
+    replace: 'admittedHead: plan.admittedHead ?? s.head?.number ?? 0'
+  },
+  {
+    id: 'the fee policy is told the current head as the admission head',
+    find: 'admittedHead: plan.admittedHead ?? 0',
+    replace: 'admittedHead: s.head?.number ?? 0'
+  },
+  {
+    id: 'the fee policy is told the admission head as the current head',
+    find: 'head: s.head?.number ?? 0,',
+    replace: 'head: plan.admittedHead ?? 0,'
+  },
+  {
+    id: 'a plan ceiling above the policy ceiling raises it',
+    find: ' && plan.maxSpendWei < config.feeReserve',
+    replace: ''
+  },
+  {
+    id: 'a plan ceiling below the policy ceiling is ignored',
+    find: "kind === 'step' && plan.maxSpendWei !== undefined && plan.maxSpendWei < config.feeReserve",
+    replace: 'false'
+  },
+  {
+    id: 'a fee policy that throws prices a step at the ceiling',
+    find: "    } catch {\n      return kind === 'step' ? undefined : ceiling",
+    replace: '    } catch {\n      return ceiling'
+  },
+  {
+    id: 'a fee policy that throws leaves recovery unpriced',
+    find: "    } catch {\n      return kind === 'step' ? undefined : ceiling",
+    replace: '    } catch {\n      return undefined'
+  },
+  {
+    id: 'a non-positive fee is signed',
+    find: "    if (proposed <= 0n) return kind === 'step' ? undefined : ceiling\n",
+    replace: ''
+  },
+  {
+    id: 'a non-positive fee prices a step at the ceiling',
+    find: "if (proposed <= 0n) return kind === 'step' ? undefined : ceiling",
+    replace: 'if (proposed <= 0n) return ceiling'
+  },
+  {
+    id: 'a non-positive fee leaves recovery unpriced',
+    find: "if (proposed <= 0n) return kind === 'step' ? undefined : ceiling",
+    replace: 'if (proposed <= 0n) return undefined'
+  },
+  {
+    id: 'the fee policy is told every candidate is a step',
+    find: '    const context = {\n      kind,\n',
+    replace: "    const context = {\n      kind: 'step' as CandidateKind,\n"
+  },
+  {
+    id: 'the fee policy is told nonce zero',
+    find: '      kind,\n      nonce,\n',
+    replace: '      kind,\n      nonce: 0,\n'
+  },
+  {
+    id: 'the fee policy is told the first level',
+    find: '      nonce,\n      level,\n',
+    replace: '      nonce,\n      level: 1,\n'
+  },
+  {
+    id: 'every fee is priced at the ceiling',
+    find: 'return proposed < ceiling ? proposed : ceiling',
+    replace: 'return ceiling'
+  },
+  {
+    id: 'a fee above the ceiling is signed',
+    find: 'return proposed < ceiling ? proposed : ceiling',
+    replace: 'return proposed'
+  },
+  {
+    id: 'the commit point carries a signature the plan never produced',
+    find: 'if (reading.carries.some(signature => !plan.signatures.includes(signature))) {',
+    replace: 'if (false) {'
+  },
+  {
+    id: 'the commit point exposes a commitment the plan has not signed',
+    find: "if (!reading.exposes.every(id => ours(id, ['signed', 'exposed', 'live']))) {",
+    replace: 'if (false) {'
+  },
+  {
+    id: 'the commit point re-creates a commitment that is already out',
+    find: "if (!reading.creates.every(c => ours(c.id, ['intended', 'signed']) || recreates(c.id))) {",
+    replace: 'if (false) {'
+  },
+  {
+    id: 'the commit point lets a first bid create only through the creator re-bid',
+    find: "reading.creates.every(c => ours(c.id, ['intended', 'signed']) || recreates(c.id))",
+    replace: 'reading.creates.every(c => recreates(c.id))'
+  },
+  {
+    id: 'the commit point refuses every creator re-bid',
+    find: "reading.creates.every(c => ours(c.id, ['intended', 'signed']) || recreates(c.id))",
+    replace: "reading.creates.every(c => ours(c.id, ['intended', 'signed']))"
+  },
+  {
+    id: 'a creator re-bids a commitment that is no longer only exposed',
+    find: "        ours(id, ['exposed']) &&\n",
+    replace: ''
+  },
+  {
+    id: 'a creator re-bid counts every candidate at its nonce as a creator',
+    find: 'candidates.filter(c => c.creates.includes(id))',
+    replace: 'candidates'
+  },
+  {
+    id: 'a step that has created nothing at its nonce passes as a creator re-bid',
+    find: '        creating.length > 0 &&\n',
+    replace: ''
+  },
+  {
+    id: 'the commit point refuses to expose a signed commitment',
+    find: "ours(id, ['signed', 'exposed', 'live'])",
+    replace: "ours(id, ['exposed', 'live'])"
+  },
+  {
+    id: 'the commit point refuses to expose an exposed commitment again',
+    find: "ours(id, ['signed', 'exposed', 'live'])",
+    replace: "ours(id, ['signed', 'live'])"
+  },
+  {
+    id: 'the commit point refuses to release a live commitment',
+    find: "ours(id, ['signed', 'exposed', 'live'])",
+    replace: "ours(id, ['signed', 'exposed'])"
+  },
+  {
+    id: 'the commit point exposes a retired commitment',
+    find: "ours(id, ['signed', 'exposed', 'live'])",
+    replace: "ours(id, ['signed', 'exposed', 'live', 'retired'])"
+  },
+  {
+    id: 'a first bid cannot create an intended commitment',
+    find: "ours(c.id, ['intended', 'signed'])",
+    replace: "ours(c.id, ['signed'])"
+  },
+  {
+    id: 'a first bid cannot create a commitment its plan signed',
+    find: "ours(c.id, ['intended', 'signed'])",
+    replace: "ours(c.id, ['intended'])"
+  },
+  {
+    id: 'a first bid re-creates a live commitment',
+    find: "ours(c.id, ['intended', 'signed'])",
+    replace: "ours(c.id, ['intended', 'signed', 'live'])"
+  },
+  {
+    id: 'a first bid re-creates a commitment being revoked',
+    find: "ours(c.id, ['intended', 'signed'])",
+    replace: "ours(c.id, ['intended', 'signed', 'revoking'])"
+  },
+  {
+    id: 'a first bid re-creates a retired commitment',
+    find: "ours(c.id, ['intended', 'signed'])",
+    replace: "ours(c.id, ['intended', 'signed', 'retired'])"
+  },
+  {
+    id: 'a creator re-bids a commitment being revoked',
+    find: "ours(id, ['exposed'])",
+    replace: "ours(id, ['exposed', 'revoking'])"
+  },
+  {
+    id: 'a creator re-bids a retired commitment',
+    find: "ours(id, ['exposed'])",
+    replace: "ours(id, ['exposed', 'retired'])"
+  },
+  {
+    id: 'the commit point checks only the first signature a reading carries',
+    find: 'reading.carries.some(signature => !plan.signatures.includes(signature))',
+    replace: 'reading.carries.slice(0, 1).some(signature => !plan.signatures.includes(signature))'
+  },
+  {
+    id: 'the commit point checks only the first commitment a reading exposes',
+    find: "reading.exposes.every(id => ours(id, ['signed', 'exposed', 'live']))",
+    replace: "reading.exposes.slice(0, 1).every(id => ours(id, ['signed', 'exposed', 'live']))"
+  },
+  {
+    id: 'the commit point checks only the first commitment a reading creates',
+    find: "reading.creates.every(c => ours(c.id, ['intended', 'signed']) || recreates(c.id))",
+    replace:
+      "reading.creates.slice(0, 1).every(c => ours(c.id, ['intended', 'signed']) || recreates(c.id))"
+  },
+  {
+    id: 'the commit point checks only the first commitment a reading retires',
+    find: 'reading.retires.every(id => owned(s, id))',
+    replace: 'reading.retires.slice(0, 1).every(id => owned(s, id))'
+  },
+  {
+    id: 'a creator re-bid checks only the first creator at its nonce',
+    find: 'creating.every(c => c.intentId === plan.intentId && c.step === plan.cursor)',
+    replace:
+      'creating.slice(0, 1).every(c => c.intentId === plan.intentId && c.step === plan.cursor)'
+  },
+  {
+    id: 'a creator re-bid checks only the first nonce that created its commitment',
+    find: 'creators.every(n => n === nonce)',
+    replace: 'creators.slice(0, 1).every(n => n === nonce)'
+  },
+  {
+    id: 'a dependent step checks only the first resource it creates',
+    find: 'Object.entries(c.resources).some(',
+    replace: 'Object.entries(c.resources).slice(0, 1).some('
+  },
+  {
+    id: 'live evidence checks only its first fact for a basis',
+    find: 'evidence.some(fact => fact.basis === undefined)',
+    replace: 'evidence.slice(0, 1).some(fact => fact.basis === undefined)'
+  },
+  {
+    id: 'live evidence looks for a block only in its first fact',
+    find: 'evidence.some(isChainFact)',
+    replace: 'evidence.slice(0, 1).some(isChainFact)'
+  },
+  {
+    id: "a replacement's fee level counts only the first candidate at its nonce",
+    find: 's.nonces[nonce]?.candidates.map(c => c.feeLevel)',
+    replace: 's.nonces[nonce]?.candidates.slice(0, 1).map(c => c.feeLevel)'
+  },
+  {
+    id: "a creation's expiry is bounded by its admitted cap",
+    find: 'c.expiry > admitted.spec.expiry || ',
+    replace: 'c.expiry > admitted.spec.cap || '
+  },
+  {
+    id: "a creation's cap is bounded by its admitted expiry",
+    find: ' || c.cap > admitted.spec.cap',
+    replace: ' || c.cap > admitted.spec.expiry'
+  },
+  {
+    id: "a creation's resource is bounded by its admitted cap",
+    find: '(admitted.spec.resources[key] ?? 0n)',
+    replace: 'admitted.spec.cap'
+  },
+  {
+    id: 'the fee policy is told the level as the nonce and the nonce as the level',
+    find: '      nonce,\n      level,\n      head: s.head?.number ?? 0,',
+    replace: '      nonce: level,\n      level: nonce,\n      head: s.head?.number ?? 0,'
+  },
+  {
+    id: 'the slot prices a bid with its nonce and level swapped',
+    find: 'feeFor(s, plan, { nonce, level: feeLevel })',
+    replace: 'feeFor(s, plan, { nonce: feeLevel, level: nonce })'
+  },
+  {
+    id: 'the commit point compares the envelope against the committed total the wrong way round',
+    find: 'if (exceeds(plan.envelope.consumes, committed))',
+    replace: 'if (exceeds(committed, plan.envelope.consumes))'
+  },
+  {
+    id: 'the slot considers only the first waiting plan',
+    find: 'for (const plan of waiting) {',
+    replace: 'for (const plan of waiting.slice(0, 1)) {'
+  },
+  {
+    id: 'recovery takes the slot behind a step',
+    find: 'Number(b.recovery !== undefined) - Number(a.recovery !== undefined)',
+    replace: 'Number(a.recovery !== undefined) - Number(b.recovery !== undefined)'
+  },
+  {
+    id: 'the commit point exposes an unsigned commitment',
+    find: "ours(id, ['signed', 'exposed', 'live'])",
+    replace: "ours(id, ['intended', 'signed', 'exposed', 'live'])"
+  },
+  {
+    id: 'the commit point exposes a commitment being revoked',
+    find: "ours(id, ['signed', 'exposed', 'live'])",
+    replace: "ours(id, ['signed', 'exposed', 'live', 'revoking'])"
+  },
+  {
+    id: 'a first bid re-creates an exposed commitment',
+    find: "ours(c.id, ['intended', 'signed'])",
+    replace: "ours(c.id, ['intended', 'signed', 'exposed'])"
+  },
+  {
+    id: 'a creator re-bids a commitment already live',
+    find: "ours(id, ['exposed'])",
+    replace: "ours(id, ['exposed', 'live'])"
+  },
+  {
+    id: "the commit point takes another plan's commitment as its own",
+    find: 'return entry?.intentId === plan.intentId && states.includes(entry.state)',
+    replace: 'return entry !== undefined && states.includes(entry.state)'
+  },
+  {
+    id: 'the commit point takes its commitment as its own in any state',
+    find: 'return entry?.intentId === plan.intentId && states.includes(entry.state)',
+    replace: 'return entry?.intentId === plan.intentId'
+  },
+  {
+    id: 'a creator re-bid passes beside a creator of another plan at its nonce',
+    find: 'creating.every(c => c.intentId === plan.intentId && c.step === plan.cursor)',
+    replace: 'creating.every(c => c.step === plan.cursor)'
+  },
+  {
+    id: 'a creator re-bid passes beside a creator of another step at its nonce',
+    find: 'creating.every(c => c.intentId === plan.intentId && c.step === plan.cursor)',
+    replace: 'creating.every(c => c.intentId === plan.intentId)'
+  },
+  {
+    id: 'a creator re-bid passes for a commitment created at another nonce',
+    find: "required(s.entries[id], 's.entries[id]').creators.every(n => n === nonce)",
+    replace: 'true'
+  },
+  {
+    id: 'the commit point retires a commitment the kernel does not own',
+    find: "if (!reading.retires.every(id => owned(s, id)))\n      return 'neutralizes",
+    replace: "if (false)\n      return 'neutralizes"
+  },
+  {
+    id: 'a re-bid counts its step consumption twice at the commit point',
+    find: 'if (stepCandidates(s, plan).length === 0) addTo(committed, reading.consumes)',
+    replace: 'addTo(committed, reading.consumes)'
+  },
+  {
+    id: 'the commit point lets committed consumption exceed the envelope',
+    find: "if (exceeds(plan.envelope.consumes, committed)) return 'consumes beyond the admitted envelope'",
+    replace: "if (false) return 'consumes beyond the admitted envelope'",
+    coveredBy: {
+      find: 'if (exceeds(unallocated(plan), reading.consumes)) {',
+      replace: 'if (false) {',
+      why: 'known steps sum to the envelope, and a dependent step is built within what they leave unallocated'
+    }
+  },
+  {
+    id: 'the commit point forgets the consumption its plan already committed',
+    find: 'const committed: Record<string, bigint> = { ...plan.committedConsumes }',
+    replace: 'const committed: Record<string, bigint> = {}',
+    coveredBy: {
+      find: 'if (exceeds(unallocated(plan), reading.consumes)) {',
+      replace: 'if (false) {',
+      why: 'a dependent step is built within what the plan has not yet committed or allocated'
+    }
+  },
+  {
+    id: "the commit point leaves a first bid's consumption uncounted",
+    find: '    if (stepCandidates(s, plan).length === 0) addTo(committed, reading.consumes)\n',
+    replace: '',
+    coveredBy: {
+      find: 'if (exceeds(unallocated(plan), reading.consumes)) {',
+      replace: 'if (false) {',
+      why: 'a dependent step is built within what the plan has not yet committed or allocated'
+    }
   }
 ]

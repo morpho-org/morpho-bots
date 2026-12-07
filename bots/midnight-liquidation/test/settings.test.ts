@@ -78,6 +78,12 @@ describe('liquidatorSettings', () => {
 })
 
 describe('parseLiquidatorSettings', () => {
+  it('accepts rialto as a venue', () => {
+    expect(parseLiquidatorSettings({ ...testSettings(), venues: ['rialto'] }).venues).toEqual([
+      'rialto'
+    ])
+  })
+
   it('refuses unknown fields, at any depth, by name', () => {
     const settings = testSettings()
     expect(() =>

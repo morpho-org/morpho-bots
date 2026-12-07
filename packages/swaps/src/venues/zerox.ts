@@ -6,7 +6,6 @@ import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../type
 import { ZEROX_ALLOWANCE_HOLDER, ZEROX_BASE_URL } from '../constants'
 import { QuoteError } from '../errors'
 
-/** The 0x arm of the per-collateral swap config. */
 type ZeroxEntry = { baseUrl?: string }
 
 // Subset of the 0x Swap API v2 (AllowanceHolder) `/quote` response we consume.

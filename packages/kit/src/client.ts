@@ -13,9 +13,9 @@ import { createDeploylessTransport } from './transport'
  * set it when an endpoint rejects large requests; the chain's initcode limit and the frame's gas
  * already bound a chunk.
  *
- * Fails loud on anything it cannot read exactly, matching the bots' own `intEnv`: `parseInt` would
- * take `100kb` as 100 and quietly chunk every lens read to 100 bytes, and a value past 2^53 would
- * lose precision rather than being rejected.
+ * Fails loud on anything it cannot read exactly: `parseInt` would take `100kb` as 100 and quietly
+ * chunk every lens read to 100 bytes, and a value past 2^53 would lose precision rather than being
+ * rejected.
  */
 function maxBatchSize(env: Record<string, string | undefined>): number | undefined {
   const raw = env.MAX_DEPLOYLESS_BATCH_SIZE?.trim()

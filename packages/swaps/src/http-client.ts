@@ -68,6 +68,8 @@ export type RateLimitedClient = {
     venue: HttpVenue
     url: string
     searchParams?: Record<string, string>
+    /** Once it aborts, the request in flight is cancelled and nothing more is sent. */
+    signal?: AbortSignal
   }) => Promise<T>
   /**
    * Requests actually put on the wire since the client was built, monotonic across every venue.
@@ -79,6 +81,11 @@ export type RateLimitedClient = {
    * Optional so a test fake need not implement it; a caller must degrade rather than assume it.
    */
   requests?: () => number
+}
+
+/** A caller that gave up gets no request, and no retry of the one it abandoned. */
+const refuseOnceAborted = (venue: HttpVenue, signal: AbortSignal | undefined) => {
+  if (signal?.aborted) throw new QuoteError('timeout', `${venue} request aborted`)
 }
 
 /** Minimal `fetch` shape the client calls — the global `fetch` satisfies it; test fakes need not. */
@@ -132,6 +139,7 @@ export function createRateLimitedClient(deps: {
       venue: HttpVenue
       url: string
       searchParams?: Record<string, string>
+      signal?: AbortSignal
     }) {
       const url = new URL(args.url)
       for (const [key, value] of Object.entries(args.searchParams ?? {})) {
@@ -141,14 +149,21 @@ export function createRateLimitedClient(deps: {
       refuseWhileCooling(args.venue)
 
       for (let attempt = 0; ; attempt++) {
+        refuseOnceAborted(args.venue, args.signal)
         await bucketFor(args.venue).take()
         refuseWhileCooling(args.venue)
+        refuseOnceAborted(args.venue, args.signal)
         requests += 1
+        const timeout = AbortSignal.timeout(deps.timeoutMs)
         const { data: response, error: networkError } = await tryCatch(
-          fetchImpl(url.toString(), { headers, signal: AbortSignal.timeout(deps.timeoutMs) })
+          fetchImpl(url.toString(), {
+            headers,
+            signal: args.signal ? AbortSignal.any([args.signal, timeout]) : timeout
+          })
         )
 
         if (networkError) {
+          refuseOnceAborted(args.venue, args.signal)
           const isTimeout =
             networkError.name === 'TimeoutError' || networkError.name === 'AbortError'
           if (attempt < deps.maxRetries) {

@@ -55,7 +55,12 @@ const convertBody = {
   data: { amountOut: '10000' }
 }
 
-type Call = { venue: HttpVenue; url: string; searchParams?: Record<string, string> }
+type Call = {
+  venue: HttpVenue
+  url: string
+  searchParams?: Record<string, string>
+  signal?: AbortSignal
+}
 
 // A fake RateLimitedClient dispatching by URL path, recording every request.
 function fakeHttp(bodies: { markets?: () => unknown; convert?: () => unknown }) {
@@ -145,6 +150,22 @@ describe('createPendlePtUnwrapper', () => {
       enableAggregator: 'false'
     })
   })
+
+  it.each([
+    ['an active', FUTURE],
+    ['an expired', PAST]
+  ])(
+    'converts %s PT under its caller signal, and the shared markets list under none',
+    async (_, expiry) => {
+      const { unwrapper, calls } = unwrapperWith({
+        markets: () => marketsBody(expiry),
+        convert: () => convertBody
+      })
+      const { signal } = new AbortController()
+      await unwrapper.resolve({ token: PT, amountIn: 5000n, executor: EXECUTOR, signal })
+      expect(calls.map(call => call.signal)).toStrictEqual([undefined, signal])
+    }
+  )
 
   it('resolves a non-PT to null off ONE cached markets fetch', async () => {
     const { unwrapper, calls } = unwrapperWith({ markets: () => marketsBody(FUTURE) })

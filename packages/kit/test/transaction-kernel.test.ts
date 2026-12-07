@@ -2,11 +2,13 @@ import type { SignedTx, TxBid, TxPayload, TypedPayload, Validator } from '@repo/
 import type { Chain, Hex } from 'viem'
 
 import { MemoryStore, startKernel } from '@repo/kernel/testing'
+import { isDeepStrictEqual } from 'node:util'
 import {
   createPublicClient,
   ExecutionRevertedError,
   HttpRequestError,
   InvalidAddressError,
+  InvalidInputRpcError,
   InvalidParamsRpcError,
   LimitExceededRpcError,
   TimeoutError,
@@ -17,6 +19,7 @@ import {
   MethodNotFoundRpcError,
   numberToHex,
   parseTransaction,
+  ResourceNotFoundRpcError,
   RpcRequestError
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -345,6 +348,74 @@ describe('transactionKernelSpec construction', () => {
     ])
     expect(JSON.stringify(kernel.events)).not.toContain(SECRET)
     expect(JSON.stringify(kernel.events)).not.toContain('rpc.example')
+  })
+})
+
+describe('transactionKernelSpec nonce reads', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const head = {
+    number: 10,
+    hash: `0x${'0a'.repeat(32)}`,
+    parentHash: `0x${'09'.repeat(32)}`,
+    timestamp: 1_010n
+  }
+
+  /**
+   * Reads the nonce twice from a node that finds `head` the first time and fails the second read
+   * pinned to it with `code`, and logs that failure.
+   */
+  const failPinnedRead = async (code: number) => {
+    let pinnedReads = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation((async (
+      _url: unknown,
+      init?: { body?: string }
+    ) => {
+      const body = JSON.parse(init?.body ?? '{}') as { id: number; params: unknown[] }
+      const at = body.params[1]
+      if (at === 'pending') return Response.json({ jsonrpc: '2.0', id: body.id, result: '0x3' })
+      if (!isDeepStrictEqual(at, { blockHash: head.hash, requireCanonical: true }))
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          error: { code: MethodNotFoundRpcError.code, message: 'unpinned nonce read' }
+        })
+      pinnedReads += 1
+      return Response.json(
+        pinnedReads === 1
+          ? { jsonrpc: '2.0', id: body.id, result: '0x2' }
+          : { jsonrpc: '2.0', id: body.id, error: { code, message: SECRET } }
+      )
+    }) as unknown as typeof fetch)
+    const kernel = spec()
+    expect(await kernel.live.chain.nonceAt(head)).toStrictEqual({ latest: 2, pending: 3 })
+    await kernel.live.chain.nonceAt(head).then(
+      () => expect.unreachable('the pinned read failed'),
+      (error: unknown) => kernel.live.onError('nonceAt', error)
+    )
+    expect(JSON.stringify(kernel.events)).not.toContain(SECRET)
+    return kernel.events
+  }
+
+  it.each([
+    ['has not seen', ResourceNotFoundRpcError.code],
+    ['does not hold canonical', InvalidInputRpcError.code]
+  ])('logs a nonce read at a block the node %s at debug, as a lagging node', async (_, code) => {
+    const [line, ...rest] = await failPinnedRead(code)
+    expect(rest).toStrictEqual([])
+    expect(line?.level).toBe('debug')
+    expect(Object.values(line?.fields ?? {})).toEqual(
+      expect.arrayContaining(['nonceAt', 'lagging_node'])
+    )
+  })
+
+  it('logs any other failed nonce read at warn, as before', async () => {
+    const [line, ...rest] = await failPinnedRead(InvalidParamsRpcError.code)
+    expect(rest).toStrictEqual([])
+    expect(line?.level).toBe('warn')
+    expect(Object.values(line?.fields ?? {})).toEqual(
+      expect.arrayContaining(['nonceAt', 'rpc_failed'])
+    )
   })
 })
 

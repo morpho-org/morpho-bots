@@ -6,7 +6,6 @@ import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../type
 import { BPS, LIFI_BASE_URL, LIFI_INTEGRATOR, PROBE_TAKER } from '../constants'
 import { QuoteError } from '../errors'
 
-/** The LiFi arm of the per-collateral swap config. */
 type LiFiEntry = { baseUrl?: string }
 
 // Subset of the LiFi `/quote` response we consume. `transactionRequest` follows the Ethereum JSON-RPC

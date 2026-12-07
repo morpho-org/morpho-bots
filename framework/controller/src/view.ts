@@ -2,17 +2,15 @@ import type { GraphBuilder, Node } from '@repo/engine'
 import type { Id, KernelState } from '@repo/kernel'
 
 import { latest } from '@repo/engine'
-import { latched, occupiesNonce, waitsAtCeiling } from '@repo/kernel'
+import { feeReserves, latched, waitsAtCeiling } from '@repo/kernel'
 
 import { parseIntentId } from './intent'
 
 /**
  * The account's complete risk. `busy` names every key the kernel holds risk for: a send whose nonce
  * record stands until it is pruned at finality, an executing plan, or an unretired entry, `revoking`
- * and adopted ones included. `numReservations`
- * counts what holds a native reservation: every nonce until its transaction resolves, and every
- * executing plan whose current transaction is not counted through a recorded one
- * ({@link occupiesNonce}).
+ * and adopted ones included. `numReservations` is how many fee reserves the kernel's capacity
+ * check holds ({@link feeReserves}).
  * `acceptingNewWork` is whether the kernel admits new risk at all: running, and not latched on an
  * unresolved send. `conflictMarks` is the kernel's: the block of our own last inclusion or release
  * on each conflict id.
@@ -40,6 +38,9 @@ export const pendingFields = (view: KernelView | undefined) => ({
 export const isBusy = (view: KernelView | undefined, key: string) =>
   view?.busy.includes(key) === true
 
+export const acceptsNewWork = (state: KernelState) =>
+  state.lifecycle.kind === 'running' && !latched(state)
+
 /**
  * What the view and the health share: reservations, unresolved nonces and the fee ceiling's wait.
  * Every field but `executing` reaches {@link KernelHealth} as it is, so none may hold free text.
@@ -56,9 +57,8 @@ const pendingOf = (state: KernelState) => {
   return {
     executing,
     unresolvedNonces: unresolved.length,
-    numReservations:
-      unresolved.length + executing.filter(plan => !occupiesNonce(state, plan)).length,
-    acceptingNewWork: state.lifecycle.kind === 'running' && !latched(state),
+    numReservations: feeReserves(state),
+    acceptingNewWork: acceptsNewWork(state),
     ...(unresolved.length > 0 && {
       oldestPendingSince: Math.min(...unresolved.map(record => record.openedAt))
     }),

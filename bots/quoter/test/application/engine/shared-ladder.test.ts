@@ -18,7 +18,8 @@ import {
   withdrawnComponents,
   decideSharedLadder,
   sharedLadderReading,
-  sharedPrepareRequest
+  sharedPrepareRequest,
+  sharedReplacesFirst
 } from '../../../src/application/engine/shared-ladder'
 import { validateLadderConfig } from '../../../src/domain/ladder'
 import { ladderDesks } from '../../../src/domain/ladder-desk'
@@ -229,6 +230,33 @@ describe('a shared lend budget', () => {
       const { buys } = fresh({ reading: reading({ [b]: member(b, out) }) })
       expect(buys!.map(quote => quote.marketId)).toEqual([a])
     }
+  })
+
+  test('replaces before it redeems only while that retires a matured or lend-halted member’s group', () => {
+    const groupId: Hex = `0x${'01'.repeat(32)}`
+    const groups = (...marketIds: Hex[]) => [{ groupId, marketIds }]
+    const live = settled(fresh())
+    for (const out of ['matured', 'halted'] as const) {
+      const members = { [b]: member(b, out) }
+      const replacesFirst = (parameters: Parameters<typeof input>[0]) =>
+        sharedReplacesFirst(input(parameters))
+      expect(
+        replacesFirst({
+          reading: reading(members, { retained: live, held: { buys: groups(a, b) } })
+        })
+      ).toBe(true)
+      expect(replacesFirst({ reading: reading(members, { retained: live }) })).toBe(false)
+      const recenter = {
+        reading: reading(members, {
+          retained: settled(fresh({ reading: reading(members) })),
+          held: { buys: groups(a) }
+        }),
+        references: { [a]: reference(900n) }
+      }
+      expect(request(recenter)).toBeDefined()
+      expect(replacesFirst(recenter)).toBe(false)
+    }
+    expect(sharedReplacesFirst(input({}))).toBe(false)
   })
 
   test('leaves a sell-only member out of the buys, still selling its credit', () => {

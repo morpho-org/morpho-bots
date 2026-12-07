@@ -163,12 +163,14 @@ export const toVaultV2Data = (vault: Address, row: LensVaultOut, chainId: number
 /**
  * Reads EVERY given VaultV2's full reallocation input — factory identity, the EOA's allocator bit, idle
  * balance, adapter set, and per-market Blue state, position, `rateAtTarget`, and all three cap
- * levels — in a single deployless `eth_call` pinned to `at`, so the snapshot is coherent
- * across markets and reproducible. The lens accrues each market onchain inside that call, so there
- * is no client-side accrual and no block-timestamp handling here.
+ * levels — in a single deployless batch pinned to `at`, so the snapshot is coherent
+ * across markets and reproducible. The lens projects each market's accrual read-only inside that
+ * call; only the IRM's `rateAtTarget` is finished off here, by {@link advanceRateAtTarget} from
+ * `@repo/utils`.
  *
- * A revert inside the lens propagates as-is; a non-VaultV2 address or an unsupported adapter shape
- * is carried as that vault's {@link InvalidVaultError} (see {@link toVaultV2Data}).
+ * Throws if the call fails or the lens declines any vault (the reader's default
+ * `declined: 'throw'`); a non-VaultV2 address or an unsupported adapter shape is carried as that
+ * vault's {@link InvalidVaultError} (see {@link toVaultV2Data}).
  */
 export const fetchVaults = async (
   client: Client<Transport<BatchLensTransportType>>,

@@ -68,11 +68,12 @@ import {
 } from './application/engine/market-decision'
 import { marketIdentity } from './application/engine/market-report'
 import { marketKey } from './application/engine/readings'
-import { redemptionOf } from './application/engine/redemption'
+import { redeeming, redemptionOf } from './application/engine/redemption'
 import {
   decideSharedLadder,
   sharedLadderReading,
-  sharedPrepareRequest
+  sharedPrepareRequest,
+  sharedReplacesFirst
 } from './application/engine/shared-ladder'
 import { operatorErrorName } from './application/monitoring/operator-error-name.utils'
 import { readinessVerdict } from './application/setup/setup-check.utils'
@@ -136,8 +137,10 @@ type QuoterGraphOptions = Readonly<{
   /**
    * Whether a market whose maker credit is withdrawable redeems it at par before it quotes. A
    * market redeems only while none of its other acts is in flight, so a workflow under way keeps
-   * the preparation it advances on; a redemption that does not settle is held until the next poll,
-   * so the market quotes meanwhile; a dry run holds each market after its first logged redemption,
+   * the preparation it advances on; a redemption, settled or not, holds the market until it rests on
+   * the newest read requested since, or sends the act such a read decided, so neither credit repaid
+   * between reads nor a redemption that keeps failing can hold off its quote; one that does not settle
+   * also waits for the next poll; a dry run holds each market after its first logged redemption,
    * which never moves its credit.
    */
   redeemWithdrawable: boolean
@@ -288,7 +291,7 @@ const declareReadiness = (
  * a replacement rests on, so a reference that moves within tolerance never stops one, and the
  * workflow advances a ratified tree to publication only while its market still desires it. The
  * acting policy affirms, sends, supersedes and withdraws; the failure budget and setup readiness
- * halt the kernel through monitors. A preparation still running one poll interval
+ * halt the kernel through halt policies. A preparation still running one poll interval
  * (`timing.everyMs`) after it starts answers `TimeoutError`, is reported and counted as a failed
  * `prepare`, and its later answer is discarded.
  * @param g - Graph builder the quoter's nodes are declared on.
@@ -369,35 +372,24 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
       value.type === 'poll' ? { state: foldCompleted(state, value) } : { state }
   })
 
-  const noHolds: Readonly<{
+  type RedemptionHolds = Readonly<{
     unsettled: readonly string[]
     logged: readonly string[]
     flying: Readonly<Record<string, string>>
-  }> = { unsettled: [], logged: [], flying: {} }
-  const redemptionHolds = g.fold('markets.redemption.holds', {
-    reads: { event: every(events), tick: every(poll) },
-    initial: noHolds,
-    applyInput: (holds, input) => {
-      if (input.from === 'tick') return { state: { ...holds, unsettled: [] } }
-      const { value } = input
-      if (value.type === 'submitted')
-        return value.act.kind === 'redeem'
-          ? { state: holds }
-          : { state: { ...holds, flying: { ...holds.flying, [value.intentId]: value.key } } }
-      if (value.type !== 'ended') return { state: holds }
-      const { [value.outcome.intentId]: _landed, ...flying } = holds.flying
-      const add = (keys: readonly string[]) =>
-        keys.includes(value.key) ? keys : [...keys, value.key]
-      if (value.outcome.kind !== 'redeem') return { state: { ...holds, flying } }
-      if (value.outcome.notice !== 'settled')
-        return { state: { ...holds, flying, unsettled: add(holds.unsettled) } }
-      return { state: { ...holds, flying, logged: options.dry ? add(holds.logged) : holds.logged } }
-    }
-  })
-  const redeemsNow = (holds: MapInputs<typeof decisionInputs>['redemptionHolds'], key: string) =>
+    /**
+     * Each market whose redemption ended, settled or not, with the read generation requested by then,
+     * until it rests on the newest read requested since, not merely failing there, or sends the act
+     * such a read decided, named here once decided.
+     */
+    quoting: Readonly<Record<string, Readonly<{ since: number; act?: string }>>>
+    requested: number
+  }>
+  const redemptionHolds = g.reserve<RedemptionHolds>('markets.redemption.holds')
+  const redeemsNow = (holds: RedemptionHolds | undefined, key: string) =>
     holds === undefined ||
     (!holds.unsettled.includes(key) &&
       !holds.logged.includes(key) &&
+      !(key in holds.quoting) &&
       !Object.values(holds.flying).includes(key))
 
   const decisionInputs = {
@@ -408,7 +400,12 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     completed: sample(completed),
     redemptionHolds: sample(redemptionHolds)
   }
-  /** A shared desk's decision: its members read at the world block, each with its own reference. */
+  /**
+   * A shared desk's decision: its members read at the world block, each with its own reference. The
+   * first member with withdrawable credit redeems in place of a replacement, one member per read,
+   * unless the desk's decision fails, which then stands for the desk's failure budget, or the
+   * replacement withdraws a lend-halted or matured member's offers, which then goes first.
+   */
   const decideShared = (
     desk: LadderDesk,
     value: WorldValue,
@@ -436,6 +433,19 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
       ])
     )
     const base = { desk, configs: memberConfigs, reading, references, view: value.view }
+    const redemption =
+      options.redeemWithdrawable && redeemsNow(inputs.redemptionHolds, desk.key)
+        ? desk.marketIds
+            .map(marketId => redemptionOf(value.positions[marketId]))
+            .find(found => found !== undefined)
+        : undefined
+    if (redemption && !sharedReplacesFirst(base)) {
+      const decision = decideSharedLadder({ ...base, prepare: { status: 'unrequested' } })
+      return {
+        decision: decision.detail.status === 'failed' ? decision : redeeming(decision, redemption),
+        completes: false
+      }
+    }
     const params = sharedPrepareRequest(base)
     const digest =
       params === undefined ? undefined : digestOf({ params, generation: basis.generation })
@@ -511,6 +521,67 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     over: world,
     project: decide,
     options: { with: decisionInputs }
+  })
+
+  const noHolds: RedemptionHolds = {
+    unsettled: [],
+    logged: [],
+    flying: {},
+    quoting: {},
+    requested: 0
+  }
+  const quotedOn = (holds: RedemptionHolds, keyed: Keyed<Decided, WorldReadBasis> | undefined) =>
+    Object.fromEntries(
+      Object.entries(holds.quoting).flatMap(([key, hold]) => {
+        const fact = keyed && keyRecord(keyed, key)
+        if (
+          fact?.status !== 'present' ||
+          fact.basis.generation <= hold.since ||
+          fact.basis.generation !== holds.requested
+        )
+          return [[key, hold]]
+        const { act, steady, detail } = fact.value.decision
+        if (steady && detail.status !== 'failed') return []
+        return [[key, act && act.kind !== 'redeem' ? { ...hold, act: act.identity } : hold]]
+      })
+    )
+  g.fold(redemptionHolds, {
+    reads: {
+      event: every(events),
+      tick: every(poll),
+      request: every(worldRequests),
+      decisions: watch(decisions)
+    },
+    initial: noHolds,
+    applyInput: (holds, input) => {
+      if (input.from === 'tick') return { state: { ...holds, unsettled: [] } }
+      if (input.from === 'request') return { state: { ...holds, requested: input.value } }
+      if (input.from === 'decisions')
+        return { state: { ...holds, quoting: quotedOn(holds, input.value.value) } }
+      const { value } = input
+      if (value.type === 'submitted') {
+        if (value.act.kind === 'redeem') return { state: holds }
+        const { [value.key]: hold, ...quoting } = holds.quoting
+        return {
+          state: {
+            ...holds,
+            flying: { ...holds.flying, [value.intentId]: value.key },
+            quoting: hold?.act === value.act.identity ? quoting : holds.quoting
+          }
+        }
+      }
+      if (value.type !== 'ended') return { state: holds }
+      const { [value.outcome.intentId]: _landed, ...flying } = holds.flying
+      const add = (keys: readonly string[]) =>
+        keys.includes(value.key) ? keys : [...keys, value.key]
+      if (value.outcome.kind !== 'redeem') return { state: { ...holds, flying } }
+      const quoting = { ...holds.quoting, [value.key]: { since: holds.requested } }
+      if (value.outcome.notice !== 'settled')
+        return { state: { ...holds, flying, unsettled: add(holds.unsettled), quoting } }
+      return options.dry
+        ? { state: { ...holds, flying, logged: add(holds.logged) } }
+        : { state: { ...holds, flying, quoting } }
+    }
   })
 
   const domain = kernelDomain('quoter')

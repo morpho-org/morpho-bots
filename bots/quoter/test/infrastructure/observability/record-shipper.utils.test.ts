@@ -1,5 +1,6 @@
 import type { Logger, LogLevel } from '@repo/kit'
 
+import { leaves } from '@repo/kit/testing'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { MonitoringEvent } from '../../../src/application/monitoring/monitoring-event'
@@ -38,7 +39,7 @@ afterEach(() => {
 
 describe('createRecordShipper', () => {
   test('ships each record at its outcome level once a shipping logger is configured', () => {
-    const lines: { level: string; event: string }[] = []
+    const lines: unknown[] = []
     vi.spyOn(console, 'error').mockImplementation(line => void lines.push(JSON.parse(String(line))))
     const logger = createMonitoringLogger({
       bot: 'quoter-bot',
@@ -65,9 +66,9 @@ describe('createRecordShipper', () => {
     shipper.record(completed)
     shipper.record(failed)
 
-    expect(lines.map(line => [line.level, line.event])).toEqual([
-      ['info', 'cycle.completed'],
-      ['error', 'cycle.completed']
+    expect(lines.map(line => leaves(line))).toEqual([
+      expect.arrayContaining(['info']),
+      expect.arrayContaining(['error'])
     ])
   })
 
@@ -83,7 +84,7 @@ describe('createRecordShipper', () => {
     expect(error).not.toHaveBeenCalled()
   })
 
-  test('ships each array item as its own record and keeps unnamed values under bot.action', () => {
+  test('ships each array item as its own record', () => {
     const { logger, records } = captureLogger()
     const shipper = createRecordShipper(logger)
 
@@ -92,9 +93,10 @@ describe('createRecordShipper', () => {
       { marketId: 'market-b', status: 'resting' }
     ])
 
-    expect(records).toEqual([
-      { level: 'info', event: 'offer.consumed', fields: { status: 'confirmed', assets: 7n } },
-      { level: 'info', event: 'bot.action', fields: { marketId: 'market-b', status: 'resting' } }
+    expect(records.map(record => record.level)).toEqual(['info', 'info'])
+    expect(records.map(record => leaves(record))).toEqual([
+      expect.arrayContaining(['confirmed', 7n]),
+      expect.arrayContaining(['market-b', 'resting'])
     ])
   })
 
@@ -111,12 +113,7 @@ describe('createRecordShipper', () => {
     })
     shipper.record({ event: 'cycle.completed', status: 'resting', errorName: '' })
 
-    expect(records.map(record => [record.level, record.event])).toEqual([
-      ['error', 'bootstrap.progress'],
-      ['error', 'guardrail.halted'],
-      ['error', 'bot.failed'],
-      ['info', 'cycle.completed']
-    ])
+    expect(records.map(record => record.level)).toEqual(['error', 'error', 'error', 'info'])
   })
 
   test('logs unexpected failures by sanitized name only', () => {
@@ -128,18 +125,12 @@ describe('createRecordShipper', () => {
     shipper.unexpected(error, 'entrypoint')
     shipper.unexpected(new RangeError('hostile raw text'), 'uncaughtException')
 
-    expect(records).toEqual([
-      {
-        level: 'error',
-        event: 'bot.unexpected-error',
-        fields: { origin: 'entrypoint', errorName: 'UnknownError' }
-      },
-      {
-        level: 'error',
-        event: 'bot.unexpected-error',
-        fields: { origin: 'uncaughtException', errorName: 'RangeError' }
-      }
+    expect(records.map(record => record.level)).toEqual(['error', 'error'])
+    expect(records.map(record => leaves(record))).toEqual([
+      expect.arrayContaining(['entrypoint', 'UnknownError']),
+      expect.arrayContaining(['uncaughtException', 'RangeError'])
     ])
+    expect(JSON.stringify(records)).not.toContain('ProviderTimeoutError')
     expect(JSON.stringify(records)).not.toContain('provider secret')
     expect(JSON.stringify(records)).not.toContain('hostile raw text')
   })

@@ -87,7 +87,9 @@ non-zero; with `--json`, that error is one `quoter-bot.error` JSON record with o
 details. Any failed check throws `SetupFailedError` and identifies the failed check names. The check is
 strictly read-only; remediation transaction descriptions are reported but never submitted. With
 `--readonly`, signer-only checks are reported as `not-required`; maker balance, allowance, ratifier,
-chain, market, reference, and active-offer observations still run.
+chain, market, reference, and active-offer observations still run. Read-only keeps
+`KEY_STORAGE_METHOD` and drops all key material, so with `aws` it skips the maker balance, as AWS
+write mode does.
 
 Read-only writer commands never sign or submit an operation. Each act they would have sent is
 reported as a `cycle.completed` record with `status: "logged"`, its action and reason, and the
@@ -158,8 +160,12 @@ charges nor clears it, while one that does not settle counts as any failed act. 
 waiting one poll interval after the book was first held from it is reported once as `book.held`,
 with the last plan that executed while holding the book, which may have ended since, and the time
 since the first hold. The trade-off: a waiting market shows no offers until its turn, rather than
-stale offers at terms it no longer wants. A normal SIGINT or SIGTERM returns `status: "stopped"`; a
-halt, a failed decision graph, or a kernel that could not withdraw everything returns `status:
+stale offers at terms it no longer wants. A market redeems again after a redemption, settled or
+not, only once it rests on the newest read requested since, or sends the act such a read decided,
+so neither credit repaid between reads nor a redemption that keeps failing can hold off its quote.
+One that does not settle also waits for the next poll. A normal SIGINT or SIGTERM
+returns `status: "stopped"`;
+a halt, a failed decision graph, or a kernel that could not withdraw everything returns `status:
 "halted"` with the controller's halt reason and the last poll that held a failure, and exits with
 code `1`.
 
@@ -259,7 +265,7 @@ broadcasts outside it.
   Kubernetes restarts it either way. The fee ceiling is the lower of `MAX_FEE_GWEI` and the per-gas
   fee `MAX_TRANSACTION_SPEND_WEI` pays for a nonce fill, and each bid also stays within
   `MAX_TRANSACTION_SPEND_WEI`. To clear a lasting spike, raise whichever of the two limits the bid,
-  within your approved spend, and restart ([fee ceiling](../../../docs/framework/README.md)).
+  within your approved spend, and restart ([fee ceiling](../../../framework/kernel/SPEC.md), kernel SPEC §6).
 
 ## Deploy
 
@@ -326,7 +332,7 @@ unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from a
 | `RPC_URL`                           | `chain.rpcUrl`                        | Required. Current-state JSON-RPC endpoint for the configured chain, used for blocks, balances, allowances, positions, contract reads, simulation, transaction submission, and receipts.                                                                                                                                                                                                                                                                |
 | `REFERENCE_RPC_URL`                 | `chain.archiveRpcUrl`                 | Required when the selected command has an active `variable_rate_avg` target. Archive-capable JSON-RPC endpoint for the configured chain, used to read the reference Morpho Blue Market at historical blocks. It must retain state for at least `REFERENCE_LOOKBACK_SECONDS`.                                                                                                                                                                           |
 | `MAKER_ADDRESS`                     | `identity.makerAddress`               | Required funded principal used as every offer maker and Midnight `onBehalf` value. It matches local signers and differs from an AWS signer.                                                                                                                                                                                                                                                                                                            |
-| `KEY_STORAGE_METHOD`                | `identity.keyStorageMethod`           | Optional only for backward-compatible `MAKER_PRIVATE_KEY` use; otherwise `private-key`, `keystore`, or `aws`. Exactly one effective source is required in write mode.                                                                                                                                                                                                                                                                                  |
+| `KEY_STORAGE_METHOD`                | `identity.keyStorageMethod`           | Optional only for backward-compatible `MAKER_PRIVATE_KEY` use; otherwise `private-key`, `keystore`, or `aws`. Exactly one effective source is required in write mode. Read-only mode keeps this method and drops every other signer setting.                                                                                                                                                                                                           |
 | `MAKER_PRIVATE_KEY`                 | `identity.makerPrivateKey`            | Local private-key source. Must be a 0x-prefixed 32-byte secp256k1 key. `--private-key` overrides config. Never include it in committed configuration or logs.                                                                                                                                                                                                                                                                                          |
 | `KEYSTORE_PATH`                     | `identity.keystorePath`               | Encrypted Web3 Secret Storage file used by the `keystore` method. CLI equivalent: `--keystore <path>`.                                                                                                                                                                                                                                                                                                                                                 |
 | `KEYSTORE_PASSWORD`                 | `identity.keystorePassword`           | Keystore password. Exactly one direct or interactive mode is required; see the argv exposure warning above. Never logged or included in diagnostics.                                                                                                                                                                                                                                                                                                   |
@@ -342,7 +348,7 @@ unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from a
 | `REFERENCE_MARKET_ID`               | `markets.referenceMarketId`           | Required when the selected command has an active `variable_rate_avg` target. Must be a 0x-prefixed bytes32 Morpho Blue Market ID.                                                                                                                                                                                                                                                                                                                      |
 | `REFERENCE_LOOKBACK_SECONDS`        | `markets.referenceLookbackSeconds`    | Optional window, in seconds, that the `variable_rate_avg` target averages the reference market over; defaults to `259200` (three days) and accepts `3600` through `2592000`. Widening it trades responsiveness for immunity to transient spikes that can walk the ladder into the resting book. The archive endpoint must retain state for the whole window.                                                                                           |
 | `V0_OFFER_GROUP_IDS`                | `markets.v0OfferGroupIds`             | Optional comma-separated list of unique, explicitly strategy-owned bytes32 offer-group IDs; defaults to empty. Use it to adopt known pre-existing groups safely.                                                                                                                                                                                                                                                                                       |
-| `NATIVE_RESERVE_WEI`                | `setup.nativeReserveWei`              | Required unsigned integer in read-only mode, and positive in private-key or keystore write mode. Minimum maker native-token balance, in wei, required by readiness for transaction fees. Ignored in AWS write mode, where the maker sends no transactions.                                                                                                                                                                                             |
+| `NATIVE_RESERVE_WEI`                | `setup.nativeReserveWei`              | Required unsigned integer in read-only mode, and positive in private-key or keystore write mode. Minimum maker native-token balance, in wei, required by readiness for transaction fees. Not required in AWS write mode, or in read-only mode when `KEY_STORAGE_METHOD` is `aws`, because the maker sends no transactions.                                                                                                                             |
 | `SIGNER_NATIVE_RESERVE_WEI`         | `setup.signerNativeReserveWei`        | Required positive integer in AWS write mode. Minimum signer native-token balance in wei.                                                                                                                                                                                                                                                                                                                                                               |
 | `MAX_FEE_GWEI`                      | `setup.maxFeeGwei`                    | Required positive decimal gwei in write mode. Maximum EIP-1559 fee per gas. Keep it well above twice the chain's base fee: once it clamps a first send, the first bump drops. Startup refuses a cap that leaves no room for a bid under `MAX_TRANSACTION_SPEND_WEI`, such as 1 wei.                                                                                                                                                                    |
 | `MAX_TRANSACTION_SPEND_WEI`         | `setup.maxTransactionSpendWei`        | Required positive integer in write mode. Maximum `gas × maxFeePerGas` for one transaction.                                                                                                                                                                                                                                                                                                                                                             |
@@ -495,7 +501,8 @@ market from 300 seconds before its `sellOnlyFrom` on reports `sellOnly: true` th
 publication prepared in that window reports its buys as `guardrail.side-withdrawn` `higher`.
 
 A shared desk's `cycle.completed` also carries `deskId`, `marketIds`, and, once it sizes buys,
-`bindingMarketId` and `bindingCapacityAssets`; its `marketId` is its first member. Each member still
+`bindingMarketId` and `bindingCapacityAssets`; its `marketId` is its first member, except that a
+redemption's records name the member it redeems. Each member still
 ships the per-market records an ordinary ladder ships, under its own `marketId`, with `deskId`
 added. A shared buy group's consumption is one count across its members, so its fill ships once,
 as `offer.consumed` under the first member that reports it. A desk-wide record such as
@@ -504,8 +511,9 @@ that member as `failedMarketId`. A ladder whose group is being withdrawn
 outside an operation reports `action: "withdrawing"`.
 Review these dashboards and queries before running a shared lend budget:
 
-- liveness alerts and per-market `cycle.completed` panels, which see a shared desk only under its
-  first member;
+- liveness alerts and per-market `cycle.completed` panels, which see a shared desk under its first
+  member, except a redemption cycle, which appears under the member it redeems, so group desk
+  liveness by `deskId`;
 - the failure budget panels, which count a shared desk's failures under that same first member;
 - panels grouped by `action`, which gain `withdrawing`;
 - position, book, and fill panels, which may group or filter by `deskId`.
@@ -662,7 +670,7 @@ after outer environment whitespace is trimmed.
 Setup verifies all of the following from the typed configuration:
 
 - Configured chain identity and configured Midnight bytecode.
-- The maker emergency-gas reserve (not in AWS write mode), loan-token allowance, and ratifier
+- The maker emergency-gas reserve (not with AWS signing), loan-token allowance, and ratifier
   authorization.
   Startup fails when the maker has no allowance to Midnight while any buy is configured, and warns without blocking when the
   allowance is below one full deployment of the configured buy exposure. Each ladder market
@@ -1040,6 +1048,13 @@ failed read of any member withdraws the buys, and that member's sells when its m
 book cannot be read; the failure is reported under the desk and counts toward its failure budget. A
 member whose reference is not yet read makes the desk wait, and a failed or stale reference halts
 the bot. A desk never replaces for a crossed book, though every publication still clears the book.
+
+While `REDEEM_WITHDRAWABLE` is on, the first member with withdrawable credit redeems it at par in
+place of a replacement, and the desk replaces once the redemption lands. Like a single market, the
+desk then redeems again, its next member included, only once it rests on the newest read requested
+since or sends the act such a read decided. A desk redeems nothing while a member's read fails, so
+that failure still counts. A replacement that withdraws a lend-halted or matured member's offers
+goes first, and the desk redeems once it rests.
 
 An operation parked between its stages sends no successor while its preparation is pending or
 fails, or while a member or reference read cannot be used. It then ends at its stage deadline and
@@ -1442,8 +1457,8 @@ does not hold (for example after a lost ledger volume) are not covered; readines
 about unattributable groups.
 
 It does not cover a same-block ordering in which a searcher places the loss-causing `liquidate`
-before a take of a resting buy. Only take-time onchain enforcement closes that, which is tracked as
-BOTS-238.
+before a take of a resting buy. Only take-time onchain enforcement closes that, and the bot has none
+yet.
 
 The guard itself runs only in cycles. A writer that fails before its first cycle withdraws every
 offer the kernel holds before it exits; see [Writer startup failure](#writer-startup-failure).

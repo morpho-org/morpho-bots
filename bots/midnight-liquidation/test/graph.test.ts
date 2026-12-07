@@ -109,3 +109,30 @@ describe('a source failing in the running graph', () => {
     }
   })
 })
+
+describe('a preparation in the running graph', () => {
+  it('aborts its venue quote when the preparation is aborted', async () => {
+    const quotes: AbortSignal[] = []
+    const bot = await startBot({
+      inMemory: true,
+      quote: (_plan, _key, signal) => {
+        quotes.push(signal)
+        return new Promise(resolve =>
+          signal.addEventListener('abort', () => resolve({ kind: 'failed', reason: 'timeout' }), {
+            once: true
+          })
+        )
+      }
+    })
+    try {
+      await until(() => bot.state().lifecycle.kind === 'running', 'the kernel running')
+      bot.alive.set(KEY, position)
+      bot.chain.mine(false)
+      await until(() => quotes.length > 0, 'the quote')
+      expect(quotes.map(signal => signal.aborted)).toStrictEqual([false])
+    } finally {
+      await bot.shutdown()
+    }
+    expect(quotes.map(signal => signal.aborted)).toStrictEqual([true])
+  })
+})

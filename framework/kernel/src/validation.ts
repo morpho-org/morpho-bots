@@ -109,7 +109,6 @@ export const payloadDefect: Check = (v, at) => {
   return `${at} is not a payload`
 }
 
-/** The first rule that does not hold names the defect; rules are evaluated in order. */
 const firstBroken = (rules: readonly (readonly [boolean | (() => boolean), string])[]) => {
   for (const [holds, defect] of rules)
     if (!(typeof holds === 'function' ? holds() : holds)) return defect

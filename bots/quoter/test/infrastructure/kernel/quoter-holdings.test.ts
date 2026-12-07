@@ -93,7 +93,7 @@ const entryOf = (
   },
   consumedFinal: 0n,
   recoveryAttempts: 0,
-  stuck: false,
+  exhausted: false,
   compensate: false,
   affirmedAt: 0,
   ...(adopted ? { adopted: true as const } : {})

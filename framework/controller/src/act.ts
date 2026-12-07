@@ -194,7 +194,7 @@ export const act = <D extends string>(
 }
 
 /**
- * A plan carrying no evidence, decided at `basisBlock`, which nothing of leaves past `expiresAt`.
+ * A plan carrying no evidence, decided at `basisBlock`, that ends at `expiresAt` (kernel SPEC §4.4).
  * The kernel never refuses a risk-reducing plan for its evidence, and admits one that is not on
  * its validators' readings alone.
  */

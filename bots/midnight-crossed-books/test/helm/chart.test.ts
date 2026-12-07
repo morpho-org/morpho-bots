@@ -5,8 +5,8 @@ import { promisify } from 'node:util'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 const chartPath = fileURLToPath(new URL('../../helm/midnight-crossed-books/', import.meta.url))
-const runtimeSecretKey = 'midnight-crossed-books/dev/8453/runtime'
-const roleArn = 'arn:aws:iam::534545247992:role/tools-midnight-crossed-books-dev-8453'
+const runtimeSecretKey = 'midnight-crossed-books/runtime'
+const roleArn = 'arn:aws:iam::000000000000:role/midnight-crossed-books'
 
 const renderChart = (overrides: string[] = []) =>
   execa(
@@ -16,11 +16,11 @@ const renderChart = (overrides: string[] = []) =>
       'midnight-crossed-books',
       chartPath,
       '--set',
-      'image.repository=534545247992.dkr.ecr.eu-west-3.amazonaws.com/bots/midnight-crossed-books',
+      'image.repository=example/midnight-crossed-books',
       '--set',
       'image.tag=deadbeef',
       '--set',
-      'serviceAccount.name=midnight-crossed-books-dev-8453',
+      'serviceAccount.name=example-crossed-books-sa',
       '--set',
       `serviceAccount.roleArn=${roleArn}`,
       '--set',
@@ -54,7 +54,7 @@ const claimNameOf = async (release: string) => {
     '--set',
     'serviceAccount.roleArn=arn:aws:iam::000000000000:role/midnight-crossed-books',
     '--set',
-    'runtimeSecret.key=midnight-crossed-books/dev/8453/runtime'
+    'runtimeSecret.key=midnight-crossed-books/runtime'
   ])
   return /^ {2}name: "(.+)"$/m.exec(stdout)?.[1]
 }
@@ -73,7 +73,7 @@ const render = async (...extra: string[]) => {
     '--set',
     'serviceAccount.roleArn=arn:aws:iam::000000000000:role/midnight-crossed-books',
     '--set',
-    'runtimeSecret.key=midnight-crossed-books/dev/8453/runtime',
+    'runtimeSecret.key=midnight-crossed-books/runtime',
     ...extra
   ])
   return stdout
@@ -94,10 +94,12 @@ describe('midnight-crossed-books Helm chart', () => {
     expect(exitCode).toBe(0)
 
     expect(resource(stdout, 'ExternalSecret')).toContain(`key: "${runtimeSecretKey}"`)
-    expect(resource(stdout, 'ServiceAccount')).toContain(`eks.amazonaws.com/role-arn: "${roleArn}"`)
+    const serviceAccount = resource(stdout, 'ServiceAccount')
+    expect(serviceAccount).toContain('name: "example-crossed-books-sa"')
+    expect(serviceAccount).toContain(`eks.amazonaws.com/role-arn: "${roleArn}"`)
     const secretStore = resource(stdout, 'SecretStore')
     expect(secretStore).toContain('service: SecretsManager')
-    expect(secretStore).toContain('name: "midnight-crossed-books-dev-8453"')
+    expect(secretStore).toContain('name: "example-crossed-books-sa"')
     expect(stdout).toContain('clusterIP: None')
     expect(stdout).toContain('app.kubernetes.io/name: midnight-crossed-books')
   })

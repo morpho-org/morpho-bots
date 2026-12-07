@@ -40,7 +40,7 @@ export type Source<T, K extends SourceKind = SourceKind> = Node<
   Readonly<{ source: K }>
 
 /**
- * A level write is the complete current value at a read point its source defines; a failed read is
+ * A level write is the complete current value at a basis its source defines; a failed read is
  * `unknown` or `failed`, never an empty value.
  */
 export type LevelWrite<T> =
@@ -61,7 +61,7 @@ export type Latest<T, S extends Shape = Shape> = Readonly<{
 }>
 /**
  * What of a write its reader acts on, by which a write is judged as pushed and as the journal holds
- * it; throws {@link WriteRefusedError} for a write the reader cannot act on.
+ * it; throws `WriteRefusedError` for a write the reader cannot act on.
  */
 export type WriteJudge = (node: string, write: unknown) => Data
 export type Every<T> = Readonly<{ mode: 'every'; node: Stream<T>; judge?: WriteJudge }>
@@ -189,7 +189,10 @@ export type Samples<S extends Sampled> = {
 }
 
 export type EffectContext<R, S extends Sampled = {}> = Readonly<{
-  /** Aborts on a cancel naming this request, and on stop; writes made after it are dropped. */
+  /**
+   * Aborts on stop, abandon and a failed runner, and on a degrade for an effect outside the
+   * recovery scope; writes made after it are dropped.
+   */
   signal: AbortSignal
   identity: string
   /** The stamp of the step that delivered this request. */
@@ -207,7 +210,7 @@ export type EffectContext<R, S extends Sampled = {}> = Readonly<{
  * Every request of one effect is admitted in the order its inputs delivered them, whichever input
  * each came in on, so several inputs never become several independently scheduled effects. Its lane
  * policies (`identify`, `sequence`, `recovery`, `ready`) must not call the runner or a runner
- * context: one that does fails the graph with {@link PolicyReentryError}.
+ * context: one that does fails the graph with `PolicyReentryError`.
  */
 export type EffectSpec<Q extends Requests, R, S extends Sampled = {}> = Readonly<{
   requests: Q
@@ -291,8 +294,8 @@ export const sourceWrite = <T, K extends SourceKind>(
 ): SourceWrite => ({ node, value })
 
 /**
- * What a recovery scope pushes to wind itself down after a failure outside every recovery scope, or
- * `undefined` when it holds nothing to wind down.
+ * What the recovery scope pushes to wind itself down after a failure outside it, or `undefined` when
+ * it holds nothing to wind down.
  */
 export type OnFailure = (
   error: unknown,
@@ -301,9 +304,8 @@ export type OnFailure = (
 ) => readonly SourceWrite[] | undefined
 
 /**
- * One recovery scope: the operators, effects and clocks it declared, by id, which keep running when
- * any operator or effect outside every recovery scope fails. A failure inside any recovery scope
- * still stops the runner at once.
+ * A graph's recovery scope: the operators, effects and clocks it declared, by id, which keep running
+ * when any operator or effect outside it fails. A failure inside it still stops the runner at once.
  */
 export type Recovery = Readonly<{ members: readonly string[]; onFailure: OnFailure }>
 type FoldOperator = Extract<OperatorSpec, { kind: 'fold' }>

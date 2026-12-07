@@ -1,9 +1,9 @@
 export {
   available,
   createKernel,
+  feeReserves,
   holds,
   latched,
-  occupiesNonce,
   querySubmission,
   waitsAtCeiling
 } from './kernel'

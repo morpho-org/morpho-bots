@@ -17,6 +17,7 @@ const KNOWN_NAMES = [
   'FinalityBeyondWindowError',
   'NoCommitmentsError',
   'KernelConfigError',
+  'LaggingNodeError',
   'LedgerRefusedError',
   'ActFailedError',
   'QuoterReadingUnavailableError',

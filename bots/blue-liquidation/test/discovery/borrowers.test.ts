@@ -148,6 +148,13 @@ describe('discoverCandidates', () => {
 describe('createApiCandidateSource', () => {
   const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers })
+  const bodyTimesOut = (status: number) =>
+    new Response(
+      new ReadableStream({
+        start: controller => controller.error(new DOMException('timed out', 'TimeoutError'))
+      }),
+      { status }
+    )
   const source = (fetchImpl: (url: string, init: RequestInit) => Promise<Response>) =>
     createApiCandidateSource({
       url: URL,
@@ -288,6 +295,21 @@ describe('createApiCandidateSource', () => {
   it('throws a 200 whose body is not JSON as an invalid response, not an outage', async () => {
     const fetchPage = source(async () => new Response('<html>maintenance</html>', { status: 200 }))
     await expect(fetchPage(null)).rejects.toBeInstanceOf(CandidatesApiResponseError)
+  })
+
+  it('throws a 200 whose body stream errors as an unavailable API, not an invalid response', async () => {
+    const fetchPage = source(async () => bodyTimesOut(200))
+    await expect(fetchPage(null)).rejects.toBeInstanceOf(CandidatesApiUnavailableError)
+  })
+
+  it('throws a 401 whose body stream errors as a refusal after one attempt', async () => {
+    let attempts = 0
+    const fetchPage = source(async () => {
+      attempts += 1
+      return bodyTimesOut(401)
+    })
+    await expect(fetchPage(null)).rejects.toBeInstanceOf(CandidatesApiRefusedError)
+    expect(attempts).toBe(1)
   })
 
   it('throws rather than reading a missing or empty cursor as the last page', async () => {

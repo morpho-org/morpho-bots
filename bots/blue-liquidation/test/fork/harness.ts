@@ -48,6 +48,11 @@ const COLLATERAL = parseEther('1')
 const BORROW_BPS = 9_500n
 /** The oracle price the position is made unhealthy at, against the real one. */
 const PRICE_DROP_BPS = 9_000n
+/**
+ * Under {@link BORROW_BPS} × LLTV, the debt's share of the collateral's value, so the collateral
+ * can't cover the debt.
+ */
+export const UNDERWATER_PRICE_BPS = 5_000n
 const BPS = 10_000n
 const ORACLE_PRICE_SCALE = 10n ** 36n
 const WAD = 10n ** 18n
@@ -186,10 +191,14 @@ const constantPriceOracle = (price: bigint): Hex =>
 
 /**
  * Opens a {@link MARKET} position for a fresh borrower at {@link BORROW_BPS} of its LLTV, then makes
- * it unhealthy by replacing the market's oracle with one quoting {@link PRICE_DROP_BPS} of the real
- * price. Blue and the lens read only the oracle's `price()`, so the stand-in changes nothing else.
+ * it unhealthy by replacing the market's oracle with one quoting `priceBps` of the real price. Blue
+ * and the lens read only the oracle's `price()`, so the stand-in changes nothing else.
  */
-export async function seedUnhealthyPosition(test: TestClient, rpcUrl: string): Promise<Address> {
+export async function seedUnhealthyPosition(
+  test: TestClient,
+  rpcUrl: string,
+  priceBps = PRICE_DROP_BPS
+): Promise<Address> {
   const account = privateKeyToAccount(generatePrivateKey())
   await fundEth(test, account.address)
   const wallet = createWalletClient({ account, chain: base, transport: http(rpcUrl) })
@@ -236,7 +245,7 @@ export async function seedUnhealthyPosition(test: TestClient, rpcUrl: string): P
   )
   await test.setCode({
     address: MARKET.oracle,
-    bytecode: constantPriceOracle(mulDivDown(price, PRICE_DROP_BPS, BPS))
+    bytecode: constantPriceOracle(mulDivDown(price, priceBps, BPS))
   })
   await test.mine({ blocks: 1 })
   return account.address

@@ -16,8 +16,8 @@ type FetchLike = (request: Request) => Promise<Response>
 const REQUEST_TIMEOUT_MS = 5_000
 
 /**
- * Fixed-point scale for USD figures: `1e8`, matching the `USD_PRICE_SCALE` the Blue profitability-gate
- * design settled on for this same endpoint, so the two can converge without a rescale.
+ * Fixed-point scale for USD figures: `1e8`, the scale the venue selector's USD ladder reads
+ * (`USD_LADDER_PRICE_DECIMALS` in `@repo/swaps`).
  */
 export const USD_PRICE_SCALE_DECIMALS = 8
 

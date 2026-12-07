@@ -13,6 +13,7 @@ import { blocksFor } from './block-time'
 import {
   FeeLimitError,
   FinalityBeyondWindowError,
+  LaggingNodeError,
   NoCommitmentsError,
   NoTypedSignerError,
   PolicyViolationError,
@@ -92,6 +93,7 @@ const kernelErrorCode = (error: unknown) => {
     if (error instanceof SignWithdrawnError) return 'sign_withdrawn'
     if (error instanceof NoTypedSignerError) return 'typed_sign_refused'
     if (error instanceof SignerAccountError) return 'signer_account'
+    if (error instanceof LaggingNodeError) return 'lagging_node'
     if (error instanceof BaseError && error.walk(isRevert)) return 'reverted'
   } catch {
     return 'unknown'
@@ -219,8 +221,10 @@ export const transactionKernelSpec = (parameters: {
     pollMs: TRANSACTION_KERNEL_POLL_MS,
     effectTimeoutMs: parameters.effectTimeoutMs,
     reorgDepth: reorgDepthFor(chain),
-    onError: (source, error) =>
-      logger.warn('kernel.error', { source, code: kernelErrorCode(error) })
+    onError: (source, error) => {
+      const code = kernelErrorCode(error)
+      logger[code === 'lagging_node' ? 'debug' : 'warn']('kernel.error', { source, code })
+    }
   }
   return { live }
 }

@@ -19,7 +19,7 @@ import {
   W
 } from './fixtures'
 import { Harness } from './harness'
-import { midnightId } from './validators'
+import { midnightId, treeRoot } from './validators'
 
 const FACT = 'liquidatable/p1'
 const P1 = 'position:p1'
@@ -211,6 +211,12 @@ describe('an offchain fact', () => {
     })
   })
 
+  it('admits an explicit empty evidence list as it admits none', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: liquidationPlan('liq', { evidence: [] }) })
+    expect(h.notices('liq')).toEqual(['admitted'])
+  })
+
   it('refuses an act resting on offchain facts alone', () => {
     const h = new Harness().start()
     submit(h, liquidation(h, 'unanchored', { evidence: [quote(h)] }), [quoted()])
@@ -218,6 +224,12 @@ describe('an offchain fact', () => {
       code: 'malformed',
       reason: 'evidence names no block'
     })
+  })
+
+  it('admits offchain facts listed ahead of the chain fact that anchors them', () => {
+    const h = new Harness().start()
+    submit(h, liquidation(h, 'anchored', { evidence: [quote(h), fact(h)] }), [seen(), quoted()])
+    expect(h.notices('anchored')).toEqual(['admitted'])
   })
 
   it('is never refused for predating our own effect', () => {
@@ -242,6 +254,30 @@ describe('evidence before and after a nonce', () => {
     h.simulate()
     expect(h.lastReason('liq')).toBe(`evidence ${FACT} changed`)
     expect(h.commands('sign')).toHaveLength(0)
+  })
+
+  it('refuses a release whose fact changes while it waits for the slot', () => {
+    const h = new Harness().start()
+    submit(h, liquidation(h, 'liq'))
+    h.simulate()
+    submit(h, {
+      intentId: 'rel',
+      steps: [
+        {
+          kind: 'release',
+          payload: { kind: 'release', channel: 'midnight-api', message: { root: treeRoot(T) } },
+          witness: T
+        }
+      ],
+      notAfter: 1_000_000,
+      basisBlock: h.block,
+      evidence: [fact(h)]
+    })
+    expect(h.state.plans.rel?.phase).toBe('await-slot')
+    change(h)
+    h.sign()
+    expect(h.lastReason('rel')).toBe(`evidence ${FACT} changed`)
+    expect(h.commands('release')).toHaveLength(0)
   })
 
   it('tells the signer not to sign once a fact changed, and discards a signature that comes back', () => {

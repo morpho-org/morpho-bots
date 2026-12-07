@@ -13,12 +13,9 @@ export const BASE_CHAIN_ID = base.id
 /**
  * Exact keccak256 runtime-bytecode hashes of each canonical ratifier, keyed by chain and kind.
  * @remarks Ratifier bytecode embeds its immutable Midnight target, so every chain has distinct
- * hashes and a Base hash must never be accepted on mainnet. The Base values are the deployment
- * hashes previously pinned in `viem-setup-state.utils.ts`
- * (morpho-org/deployments@24c04410 address-book.json); the mainnet values were read from mainnet
- * runtime code with the Base hashes recomputed alongside as a control, reproducing the pinned
- * constants exactly. The Morpho SDK address registry carries deployment addresses but not runtime
- * hashes, so these stay local and must be updated whenever a ratifier is redeployed.
+ * hashes and a Base hash must never be accepted on mainnet. Each value is the deployed ratifier's
+ * runtime-code hash on that chain. The Morpho SDK address registry carries deployment addresses but
+ * not runtime hashes, so these stay local and must be updated whenever a ratifier is redeployed.
  */
 const RATIFIER_RUNTIME_HASHES = {
   [BASE_CHAIN_ID]: {

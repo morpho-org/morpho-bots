@@ -4,10 +4,7 @@ export type EndpointKind = 'alchemy' | 'erpc'
 /**
  * Per-(chainId, endpointKind) `eth_call` gas-limit floor — the largest `gas` the endpoint accepts
  * when the request is replicated enough times to hit every upstream an aggregator might delegate to.
- *
- * PORTED from prime-monorepo (`packages/web3/src/configs/chains/gas-limits.ts`), which measured these
- * with a saturation probe against each endpoint. Refresh from viem-dlc's `gas_limit_observed` on the
- * wide event rather than re-guessing.
+ * viem-dlc's wide event reports the cap it observes as `gas_limit_observed`.
  */
 const RPC_GAS_LIMITS: Record<number, Partial<Record<EndpointKind, number>>> = {
   1: { alchemy: 550_000_000, erpc: 550_000_000 },

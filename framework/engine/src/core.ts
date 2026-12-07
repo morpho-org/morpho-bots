@@ -392,7 +392,7 @@ export const createCore = (graph: Graph, onWrite: OnWrite = () => undefined, met
   }
 
   /**
-   * Runs one step: `wakes` names nodes whose watchers see them again, as {@link due} found them.
+   * Runs one step: `wakes` names nodes whose watchers see them again, as `due` found them.
    * Readers get `stamp` frozen, with its fields in the order a journal reads them back.
    */
   const run = (writes: readonly Pending[], stamp: Stamp, wakes: readonly string[] = []) => {

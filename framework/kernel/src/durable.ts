@@ -101,7 +101,6 @@ const reviver = (_key: string, value: unknown): unknown => {
 /** The on-disk codec: JSON with tagged bigints, so no two distinct storable values encode alike. */
 export const encodeStored = (value: unknown): string => JSON.stringify(value, replacer)
 
-/** Written tmp → fsync → rename → fsync dir. */
 export const encodeLedger = (ledger: DurableLedger): string => encodeStored(ledger)
 
 export const decodeLedger = (text: string): DurableLedger =>

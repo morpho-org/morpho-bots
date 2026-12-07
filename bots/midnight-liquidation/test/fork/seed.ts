@@ -51,8 +51,8 @@ const WAD = 10n ** 18n
 // Offer price ~0.99 (must be ≤ 1 WAD for priceToTick); position health uses the ORACLE price, not this.
 const OFFER_PRICE = 990_000_000_000_000_000n
 // 10 USDC target debt with a 20% health buffer → comfortably over-collateralized, so post-maturity the
-// seize-exact plan caps the repay at the debt (repaidUnits derived by the contract) and turns a profit
-// that pays for the liquidation's gas at FORK_BLOCK, as the gas check requires.
+// plan caps the repay at the debt and turns a profit that pays for the liquidation's gas at FORK_BLOCK,
+// as the gas check requires.
 const DEBT_TARGET_UNITS = 10_000_000n // 10 USDC (6 decimals)
 const DRAWDOWN_BPS = 2000
 // Large, RCF-exempt threshold so the bot repays the full debt in one liquidation (mirrors the seeder).

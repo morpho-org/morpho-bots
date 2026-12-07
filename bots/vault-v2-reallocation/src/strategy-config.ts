@@ -49,7 +49,7 @@ for (const [table, name] of [
 export const resolveApyRange = (chainId: number, vault: Address, marketId: Hex): ApyRangePercent =>
   marketApyRanges[chainId]?.[marketId] ?? vaultApyRanges[chainId]?.[vault] ?? DEFAULT_APY_RANGE
 
-/** ApyRange firing threshold (bips); precedence: market override > vault override > `fallback`. */
+/** `apy-range` firing threshold (bips); precedence: market override > vault override > `fallback`. */
 export const resolveMinApyDeltaBips = (
   chainId: number,
   vault: Address,
@@ -57,7 +57,7 @@ export const resolveMinApyDeltaBips = (
 ): number =>
   marketMinApyDeltaBips[chainId]?.[marketId] ?? vaultMinApyDeltaBips[chainId]?.[vault] ?? fallback
 
-/** EqualizeUtilizations firing threshold (bips); precedence: vault override > `fallback`. */
+/** `equalize-utilizations` firing threshold (bips); precedence: vault override > `fallback`. */
 export const resolveMinUtilizationDeltaBips = (
   chainId: number,
   vault: Address,

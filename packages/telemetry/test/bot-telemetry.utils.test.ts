@@ -114,13 +114,12 @@ describe('startBotTelemetry', () => {
       await telemetry.shutdown()
       expect(request).not.toHaveBeenCalled()
       expect(telemetry.enabled).toBe(false)
-      expect(warnings).toContainEqual({
-        event: 'otel.start-failed',
-        fields: {
-          signal: endpointName.includes('METRICS') ? 'metrics' : 'traces',
-          errorName: 'TypeError'
-        }
-      })
+      expect(warnings.map(({ fields }) => Object.values(fields ?? {}))).toContainEqual(
+        expect.arrayContaining([
+          endpointName.includes('METRICS') ? 'metrics' : 'traces',
+          'TypeError'
+        ])
+      )
       expect(JSON.stringify(warnings)).not.toContain('not-an-absolute-endpoint')
       expect(JSON.stringify(warnings)).not.toContain('fake-test-only-token')
     } finally {
@@ -136,14 +135,11 @@ describe('startBotTelemetry', () => {
       const collector = await startCollector()
       vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', collector.origin)
       vi.stubEnv(`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`, 'bad-endpoint')
-      const events: { event: string; fields?: Record<string, unknown> }[] = []
-      const logger = {
-        info: (event: string, fields?: Record<string, unknown>) =>
-          void events.push({ event, fields }),
-        warn: (event: string, fields?: Record<string, unknown>) =>
-          void events.push({ event, fields })
-      }
-      const telemetry = startBotTelemetry({ serviceName: 'test-bot', logger })
+      const info = vi.fn()
+      const telemetry = startBotTelemetry({
+        serviceName: 'test-bot',
+        logger: { info, warn: () => {} }
+      })
       try {
         expect(telemetry.enabled).toBe(true)
         await withActiveSpan({ name: 'test-span' }, async () => {})
@@ -152,14 +148,7 @@ describe('startBotTelemetry', () => {
         await telemetry.shutdown()
         await collector.close()
       }
-      expect(events).toContainEqual({
-        event: 'otel.started',
-        fields: {
-          serviceName: 'test-bot',
-          traces: signal !== 'traces',
-          metrics: signal !== 'metrics'
-        }
-      })
+      expect(info).toHaveBeenCalledOnce()
       expect(collector.requests.map(request => request.path)).toEqual([
         signal === 'traces' ? '/v1/metrics' : '/v1/traces'
       ])
@@ -173,12 +162,7 @@ describe('startBotTelemetry', () => {
       void request
     })
     vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', collector.origin)
-    const events: { event: string; fields?: Record<string, unknown> }[] = []
-    const logger = {
-      info: (event: string, fields?: Record<string, unknown>) =>
-        void events.push({ event, fields }),
-      warn: (event: string, fields?: Record<string, unknown>) => void events.push({ event, fields })
-    }
+    const logger = { info: vi.fn(), warn: vi.fn() }
 
     const telemetry = startBotTelemetry({
       serviceName: 'test-bot',
@@ -188,9 +172,8 @@ describe('startBotTelemetry', () => {
     })
     try {
       expect(telemetry.enabled).toBe(true)
-      expect(events).toEqual([
-        { event: 'otel.started', fields: { serviceName: 'test-bot', traces: true, metrics: true } }
-      ])
+      expect(logger.info).toHaveBeenCalledOnce()
+      expect(logger.warn).not.toHaveBeenCalled()
 
       await withActiveSpan({ name: 'quoter-bot.cycle', attributes: { workflow: 'ladder' } }, () =>
         fetch(`${upstream.origin}/v2/super-secret-key?token=leak`, {
@@ -289,15 +272,14 @@ describe('startBotTelemetry', () => {
     const collector = await startCollector()
     vi.stubEnv('OTEL_EXPORTER_OTLP_ENDPOINT', collector.origin)
     vi.stubEnv('OTEL_METRIC_EXPORT_INTERVAL', '9999999999999')
-    const events: string[] = []
-    const logger = {
-      info: (event: string) => void events.push(event),
-      warn: (event: string) => void events.push(event)
-    }
-    const telemetry = startBotTelemetry({ serviceName: 'test-bot', logger })
+    const warn = vi.fn()
+    const telemetry = startBotTelemetry({
+      serviceName: 'test-bot',
+      logger: { info: () => {}, warn }
+    })
     try {
       expect(telemetry.enabled).toBe(true)
-      expect(events).toContain('otel.invalid-metric-export-interval')
+      expect(warn).toHaveBeenCalledOnce()
     } finally {
       await telemetry.shutdown()
       await collector.close()

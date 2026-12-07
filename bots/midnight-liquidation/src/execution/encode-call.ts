@@ -99,8 +99,8 @@ export function encodeLiquidationExec(params: {
   const plan = params.plan
 
   // Midnight transfers collateral before the callback. Convert it to fund repayment and approve
-  // by balance because `repaidUnits` is derived onchain. The balance is drained after each
-  // transaction, leaving no funds against any residual allowance.
+  // by balance, because `liquidate` derives whichever amount the plan does not pin. The balance is
+  // drained after each transaction, leaving no funds against any residual allowance.
   const callbackQueue: Hex[] = [
     ...plan.steps.flatMap(step => stepCalls(step, executor)),
     ...approvePair(loanToken, midnight, executor)

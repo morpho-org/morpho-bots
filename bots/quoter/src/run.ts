@@ -379,7 +379,7 @@ const unclaimed = (entry: Entry) =>
  * that retires the entry executed, so it awaits only finality, or it already retired.
  */
 const neutralized = (entry: Entry) =>
-  entry.state === 'retired' || (entry.state === 'revoking' && entry.retireEvidence !== undefined)
+  entry.state === 'retired' || (entry.state === 'revoking' && entry.neutralizedAt !== undefined)
 
 /**
  * A group the kernel withdrew, with the transaction that executed its cancellation while the kernel

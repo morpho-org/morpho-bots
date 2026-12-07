@@ -8,9 +8,8 @@ liquidations, simulates the final Executor call, and broadcasts only simulation-
 
 v0. Unit-tested across the core modules. The production read path (lens compile → deployless deploy →
 IRM accrual sim → oracle → health → decode) is **validated against 256 live Base positions** via
-`probe:lens`, and the lens gas model is **measured** (see `state/lens.sol.ts`). The end-to-end
-fork suite liquidates a position it seeds on a Base fork through the real kernel (see
-[Testing](#testing)).
+`probe:lens`. The end-to-end fork suite liquidates a position it seeds on a Base fork through the
+real kernel (see [Testing](#testing)).
 
 ## Architecture
 
@@ -29,7 +28,7 @@ liquidation. Around them:
 
 ## Prerequisites
 
-- **Bun** `1.4.5` (package manager) and **Node** `24.22.3` (`.nvmrc`).
+- **Bun** `1.4.5` (package manager) and **Node** `24.23.0` (`.nvmrc`).
 - A chain RPC that both reads and _relays_ transactions — **not** `rpc.morpho.dev/realtime`, which
   acknowledges sends but never broadcasts them.
 - A **funded EOA** (native gas) — the liquidator and the recipient of the end-of-exec token sweeps.
@@ -48,7 +47,7 @@ Env vars (fail-loud on a missing required var, an unknown chain, or a malformed 
 | ------------------------------------------------------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `CHAIN_ID`                                                          | yes      | —               | Must be in the chain map (`8453`, `4663`)                                                                                                                                                                                                                                                                                                        |
 | `RPC_URL`                                                           | yes      | —               | Primary RPC (reads, simulation, sends)                                                                                                                                                                                                                                                                                                           |
-| `RPC_URL_FALLBACK`                                                  | no       | —               | Optional viem-dlc `failover` endpoint; each branch states its own `eth_call` gas cap                                                                                                                                                                                                                                                             |
+| `RPC_URL_FALLBACK`                                                  | no       | —               | Optional failover RPC for reads, simulation, and transaction preparation; in the deployless read client, each viem-dlc `failover` branch states its own `eth_call` gas cap. A signed transaction is broadcast through `RPC_URL` alone                                                                                                            |
 | `MAX_DEPLOYLESS_BATCH_SIZE`                                         | no       | —               | Caps one chunk's `eth_call` data in bytes. Only set it when an endpoint rejects large requests                                                                                                                                                                                                                                                   |
 | `LIQUIDATOR_PRIVATE_KEY`                                            | yes      | —               | EOA hex key (`0x` + 32-byte hex)                                                                                                                                                                                                                                                                                                                 |
 | `KERNEL_STATE_DIR`                                                  | yes      | —               | Directory holding the signing kernel's ledger (`kernel-<chainId>-<account>.json`). Must survive restarts; the chart mounts a volume there.                                                                                                                                                                                                       |
@@ -148,22 +147,9 @@ root so the Bun workspace resolves.
 
 ## Deploying
 
-The bot runs on the AWS tools Kubernetes cluster, one StatefulSet per chain, deployed by Argo CD
-from the chart at [`helm/blue-liquidation`](./helm/blue-liquidation). The Argo CD applications live
-in morpho-infra:
-
-- `dev-8453` follows `bots` main and takes its `env` and `replicas` from the deployment config's
-  `values-dev-<chain>.yaml`.
-- `prd-8453` and `prd-4663` read the chart and values from `bots` main too, so a chart change
-  reaches production on merge. The platform team
-  owns their `replicas`, the production kill switch, in morpho-infra; a `replicas` value in the
-  deployment config has no effect.
-
-Every push to main publishes `bots/blue-liquidation:<commit>` to ECR, built with
-`BUILD_REVISION=<commit>`. A `Releases blue-liq` release's `Image` job adds the tag
-`blue-liq-<PR#>` to that image. Production pins only a release tag, never a commit tag, in the
-deployment config, and a pin merges only after its release's `Image` job succeeded: a pin to a tag
-with no image takes the bot offline. Rollback pins an earlier release tag.
+The chart at [`helm/blue-liquidation`](./helm/blue-liquidation) runs the bot as one StatefulSet per
+chain. Morpho's own deployment of the bot, with its cluster, release pins, secret names, access and
+journal retrieval, is documented in `deploy/README.md`, which is not published.
 
 ### Release values
 
@@ -187,8 +173,8 @@ byte count.
 
 ### Runtime secret
 
-Each release reads the AWS Secrets Manager secret `blue-liquidation/<env>/<chainId>/runtime`
-(`eu-west-3`), named by `runtimeSecret.key`, into the pod's environment. It is a JSON object with
+Each release reads the AWS Secrets Manager secret named by `runtimeSecret.key` (`eu-west-3`) into
+the pod's environment. It is a JSON object with
 unsuffixed keys:
 
 - `RPC_URL`, and optionally `RPC_URL_FALLBACK`.
@@ -206,7 +192,7 @@ The ExternalSecret refreshes it every five minutes, and a change restarts the po
 
 ### Kernel state
 
-The claim `<statefulset>-state` (for example `prd-8453-blue-liquidation-state`) holds the kernel's
+The claim `<statefulset>-state` holds the kernel's
 ledger, `kernel-<chainId>-<account>.json`, and the journal. It is an EBS volume in one availability
 zone, so the pod schedules there. Neither `helm uninstall`, deleting the Argo CD application, nor an
 Argo CD prune deletes it.
@@ -233,9 +219,6 @@ that wrote it, the file alone rebuilds that graph and replays the run (`src/repl
 A failure that stopped the run is journaled with a code naming its error's class, such as
 `lane_overflow`, or `unknown` (`src/failure.ts`), never the error's text.
 
-To get a run's journal after an incident, ask Platform to follow
-[Copy a run's journal off a bot pod](../../docs/JOURNAL-RETRIEVAL.md).
-
 `KERNEL_ENROLLMENT` is `enrolling` for the first start of an account with no ledger and `enrolled`
 for every start after it. The kernel refuses an enrollment over an existing ledger and an enrolled
 start with none: it logs `kernel.stopped` with `outcome: refused` and the reason, and exits.
@@ -243,10 +226,8 @@ start with none: it logs `kernel.stopped` with `outcome: refused` and the reason
 A refusing pod restarts into the same refusal and is never Ready. The StatefulSet rolls out in
 order (`podManagementPolicy: OrderedReady`), so it waits on that pod and never replaces it: a
 corrected `KERNEL_ENROLLMENT` synced through Argo CD does not reach the pod by itself. Each recovery
-below therefore ends with Platform deleting the release's one pod, so the StatefulSet recreates it
-from the synced spec. Argo CD shows its name, `<statefulset>-0`: for release `prd-8453`, it is
-`prd-8453-blue-liquidation-0`. The Argo CD liquidation-bot operator role can sync, restart, and
-read logs, but cannot delete a pod or exec into one.
+below therefore ends with deleting the release's one pod, `<statefulset>-0`, so the StatefulSet
+recreates it from the synced spec.
 
 To start an account for the first time:
 
@@ -259,8 +240,8 @@ To start an account for the first time:
 4. Set `KERNEL_ENROLLMENT=enrolled` and sync, before anything else restarts the pod. The sync
    replaces the running pod with one that starts `enrolled`.
 
-Three mistakes refuse to start, and each recovers the same way: set the value shown, sync, and ask
-Platform to delete the pod.
+Three mistakes refuse to start, and each recovers the same way: set the value shown, sync, and
+delete the pod.
 
 - **Restarted while still `enrolling`** after `kernel.running`, with `account already has a ledger`:
   set `enrolled`.
@@ -289,7 +270,10 @@ logs `kernel.stopped` at error with `outcome: unsafe` and the reason `the head j
 the R-block reorg window: restart to resume`, and exits 1. Kubernetes restarts it, the new start
 links only the current window, and the records it left open resolve from the chain: no operator
 step. A crash loop on this reason means the RPC is still lagging or flapping: check its head
-against a second provider and the pod's `kernel.error` lines.
+against a second provider and the pod's `kernel.error` lines. A nonce read that misses the head
+because a node behind the provider's load balancer trails it logs there at debug, as
+`lagging_node`; misses that go on more than 30 seconds after a nonce read first found the head log
+at warn.
 
 **Losing the ledger.** The ledger is the kernel's record of the transactions it signed and has not
 seen settle. If the claim is lost or replaced, the next `enrolled` start refuses, because it finds
@@ -310,6 +294,9 @@ the key. The kernel refuses to start on an unexplained nonce, a ledger for anoth
 `enrolled` with no ledger, or finality lagging past its reorg window.
 
 ### The graph
+
+[`GRAPH.md`](./GRAPH.md) lists every node, read and effect in the graph, generated from its listing
+fixture.
 
 [src/graph.ts](./src/graph.ts): each head the kernel's chain delivers starts a world
 read ([src/sources.ts](./src/sources.ts)) — discovery, then the lens for exactly those pairs
@@ -436,7 +423,7 @@ then simulates the exact bytes at its head, signs through `@repo/kit`'s kernel s
 transaction stuck for 8s at a higher fee, and records every nonce in its ledger before it acts.
 When no bid fits under `MAX_FEE_GWEI`, the bot stays live but lands nothing new until fees fall,
 and `tick.end` reports `pendingAtCeiling` and `oldestPendingMs`
-([How a kernel bot bids](../../docs/framework/README.md#how-a-kernel-bot-bids)). It signs one
+([kernel SPEC §6](../../framework/kernel/SPEC.md)). It signs one
 transaction at a time, but several may be pending, as many as its native reservations allow: one per nonce until its
 transaction resolves, at the per-transaction spend ceiling. Liquidations sharing a swap route are not reserved
 against each other: a squeezed route reverts at simulation or onchain, at the cost of gas.
@@ -487,7 +474,7 @@ per world reading (`discover.*`, `lens.read`, `source.read`, `tick.end`, `tick.e
 The `live.*` lines (`live.graph`, `live.flow`, `live.record`, `live.snapshot`, `live.gap`) are the
 live log (`declareLiveLog` in `@repo/kit`): the graph's nodes and edges, and what changed in it at
 each step, read back by the live view. They name nodes, keys and statuses, and show only the values
-of `liquidations.phase` and `kernel.health`. They are a versioned protocol between kit and the live view, not an operator log.
+of `liquidations.phase` and `kernel.health`. They are a versioned protocol between kit and the live view, not an operator log, so they go to Better Stack only, and nowhere when shipping is off.
 
 #### Changes from the pre-kernel bot
 
@@ -522,14 +509,13 @@ For queries and dashboards written against the bot before it ran on the kernel:
   It opens a position in Base's WETH/USDC market near its LLTV, swaps the market's oracle for one
   quoting 90% of the real price, then runs the liquidator with its real kernel and asserts the
   liquidation lands, the ledger records its nonce, a clean stop finalizes the journal, the EOA gains
-  the loan token, and the Executor ends holding zero of both tokens.
-  - Two fork assertions are not written yet. (1) An underwater position, asserting the
-    collateral-binds path drives `position.collateral` to 0 and socializes the residual (supplier
-    `totalSupplyAssets` drops): nothing blocks it, and it can reuse `seedUnhealthyPosition` with a
-    price drop deep enough that the collateral cannot cover the debt; meanwhile the `plan.test.ts`
-    underflow sweep covers the safety property. (2) A kernel replacement: the fork mines each
-    transaction as it arrives, so none stays pending long enough to be replaced; the kit's
-    `kernel.anvil` suite covers replacement against a local node instead.
+  the loan token, and the Executor ends holding zero of both tokens. A second case quotes 50%, so the
+  collateral can't cover the debt, and asserts the liquidation seizes all of it and Blue socializes
+  the residual: the position ends with no collateral or debt, and the market's `totalSupplyAssets`
+  drops.
+  - A kernel replacement is not asserted on the fork: the fork mines each transaction as it arrives,
+    so none stays pending long enough to be replaced; the kit's `kernel.anvil` suite covers
+    replacement against a local node instead.
 
 ## Important operational notes
 
@@ -548,10 +534,10 @@ For queries and dashboards written against the bot before it ran on the kernel:
   429, from a bad `MORPHO_API_KEY` or URL, is a fatal `startup.error` with code
   `candidates_api_refused` instead).
   Grep those first, then per reading: `discover.error` (the read fails and no position changes; its
-  `code` says where to look: `api_unavailable` is an API outage that clears on its own, `api_refused`
-  means the API rejected the key, refused the request or redirected it, which an operator fixes in
-  the runtime secret, `api_response_invalid` means the API answered with a body the bot can't read, from a
-  changed schema or a misconfigured endpoint, and `market_params_unread` means the RPC failed to read a market's params), `discover.dropped` (malformed rows
+  `code` says where to look: `api_unavailable` is an API outage or a response too slow to arrive,
+  which clears on its own, `api_refused` means the API rejected the key, refused the request or
+  redirected it, which an operator fixes in the runtime secret, `api_response_invalid` means the API
+  answered with a body the bot can't parse, from a changed schema or a misconfigured endpoint, and `market_params_unread` means the RPC failed to read a market's params), `discover.dropped` (malformed rows
   or ids that don't resolve on this chain's singleton — API schema drift or a wrong-deployment
   mismatch), and `discover.max_pages` (pagination backstop hit — under-inclusion, investigate
   immediately). There is no indexer-lag signal anymore: API indexing latency is a coverage concern

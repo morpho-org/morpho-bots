@@ -66,14 +66,13 @@ const isAdaptiveCurveMarket = (irm: Address, rateAtTarget: bigint, chainId: numb
 
 /**
  * Reads EVERY given vault's full reallocation input — roles, withdraw queue, and per-market Blue
- * state, cap, position, and `rateAtTarget` — in ONE deployless `eth_call` pinned to `at`,
+ * state, cap, position, and `rateAtTarget` — in ONE deployless batch pinned to `at`,
  * so the snapshot is coherent across vaults and markets alike. The lens projects each market's
  * accrual read-only inside that call; only the IRM's `rateAtTarget` is finished off here, by
  * {@link advanceRateAtTarget} from `@repo/utils`.
  *
- * Keyed by lower-cased vault address. A vault the lens declined is absent rather than throwing —
- * the reader's `declined: 'throw'` default means that can only happen if the envelope itself could
- * not serve it, which the read reports as that vault failing.
+ * Keyed by lower-cased vault address. Throws if the lens declines any vault (the reader's default
+ * `declined: 'throw'`), so a returned map holds a row for every vault.
  */
 export const fetchVaults = async (
   client: Client<Transport<BatchLensTransportType>>,

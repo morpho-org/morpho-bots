@@ -183,7 +183,7 @@ files over `--set` for the `config` block for the same reason.
 `SecretStore` (AWS Secrets Manager, authenticating as the chart-managed ServiceAccount through
 `auth.jwt.serviceAccountRef`) and an `ExternalSecret` `<fullname>-runtime` that `dataFrom`
 extracts a flat JSON object of environment variables from `externalSecret.remoteKey` (a secret
-name or ARN, e.g. `quoter-bot/prd/1/runtime`). The rendered Secret is appended to `envFrom`
+name or ARN, e.g. `quoter-bot/runtime`). The rendered Secret is appended to `envFrom`
 after any `envFrom` entries, so its keys override `config` like any other environment variable.
 
 Prerequisites:
@@ -204,12 +204,15 @@ Prerequisites:
 serviceAccount:
   create: true
   annotations:
-    eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/tools-quoter-bot-<env>-<chain>
+    eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/<role-name>
 externalSecret:
   enabled: true
-  remoteKey: quoter-bot/prd/1/runtime
+  remoteKey: quoter-bot/runtime
   region: eu-west-3
 ```
+
+Morpho's own production values for these settings are in `deploy/README.md`, which is not
+published.
 
 ## Parameters
 
@@ -296,8 +299,8 @@ externalSecret:
   this release name fails Helm's ownership validation loudly — select one deliberately with
   `persistence.existingClaim`. Chain truth wins for everything else on restart.
 - **No probes.** The bot exposes no ports; it fails loudly and exits non-zero, and Kubernetes
-  restarts it. Watch the structured `tx.*`/cycle events in the JSON Lines log stream, or
-  configure Better Stack shipping through `env`.
+  restarts it. Watch the `transaction.lifecycle`, `transaction.settled` and `cycle.completed`
+  records in the JSON Lines log stream, or configure Better Stack shipping through `env`.
 - **Upgrades.** `helm upgrade` with a changed `config` rolls the pod (SIGTERM drain, offer
   cleanup, then start); expect the transition to take up to the grace period. With an
   unchanged pod template nothing restarts, so a moved `latest` image is only picked up after

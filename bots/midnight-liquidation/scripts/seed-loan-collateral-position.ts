@@ -53,6 +53,7 @@ import type { Offer } from './seed/offers'
 import { BPS, ORACLE_PRICE_SCALE, WAD } from '../src/constants'
 import { createListedMarketFilter } from '../src/discovery/markets'
 import { mulDivDown, mulDivUp } from '../src/sizing/math'
+import { maxSeizeForCap } from '../src/sizing/plan'
 import { readMidnightLiquidationLens } from '../src/state/lens.sol'
 import { ORACLE_ABI } from './seed/abis'
 import { encodeRatifierData, hashOffer, isLeaf, signOfferTree, toId } from './seed/offers'
@@ -84,12 +85,6 @@ const OFFER_START_BACKDATE = 300n
  * borrower after liquidation, so it is not a cost.
  */
 const DEFAULT_COLLATERAL_MULTIPLE_BPS = 10_500n
-
-/**
- * `SEIZE_CAP_MARGIN_BPS` for Base, mirrored from the bot's chain config so the projected seize this
- * script prints is the one the bot will actually compute.
- */
-const SEIZE_CAP_MARGIN_BPS = 30n
 
 // Up to five sequential txs, each with up to SIMULATE_RETRIES * RETRY_DELAY_MS of re-simulation,
 // must land before `take`, which reverts post-maturity.
@@ -181,14 +176,12 @@ function findLoanCollateralSlot(market: Market): number {
 }
 
 /**
- * The seize the bot will compute for this position in post-maturity mode at the start of the LIF
- * ramp — `maxSeizeForCap(cap, price, WAD)` against the margin-shaved debt. Printed and asserted
- * non-zero because a seize that floors to zero is silently skipped as `seize_rounds_to_zero`, which
- * is exactly how the existing dust positions on staging never get liquidated.
+ * The seize the chain derives for the bot's repay-exact plan of this whole debt at the start of the
+ * LIF ramp: `maxSeizeForCap(debt, price, WAD)`. Printed and asserted non-zero, because the bot never
+ * sends a plan whose seize floors to zero.
  */
 function projectedSeize(debt: bigint, price: bigint): bigint {
-  const cap = mulDivDown(debt, BPS - SEIZE_CAP_MARGIN_BPS, BPS)
-  return mulDivDown(mulDivDown(cap, WAD, WAD), ORACLE_PRICE_SCALE, price)
+  return maxSeizeForCap(debt, price, WAD)
 }
 
 // oxlint-disable-next-line complexity

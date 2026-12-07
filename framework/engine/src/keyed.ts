@@ -6,8 +6,7 @@ import { GraphDefinitionError, WriteRefusedError } from './errors'
 import { every, latest } from './graph'
 
 /**
- * One key's current value: present or known absent, with its read point `B` and expiry, or
- * unknown.
+ * One key's current value: present or known absent, with its basis `B` and expiry, or unknown.
  */
 export type KeyRecord<T, B extends Data = Data> =
   | Readonly<{ status: 'present'; value: T; digest: string; basis: B; expiry?: number }>

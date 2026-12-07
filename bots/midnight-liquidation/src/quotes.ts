@@ -52,7 +52,11 @@ export function composeQuoting(deps: {
   excludeCollaterals: readonly Address[]
   logger: Logger
 }): {
-  quoteFor: (plan: LiquidationPlan, out: LensOut, label: string) => Promise<QuoteOutcome>
+  quoteFor: (
+    plan: LiquidationPlan,
+    out: LensOut,
+    context: Readonly<{ label: string; signal?: AbortSignal }>
+  ) => Promise<QuoteOutcome>
   /**
    * The pair `collateral` is sold through for `loan`, through the same unwrap chain and operator
    * opt-out `quoteFor` applies, so the graph prices the pair the firm quote will really use. Its size
@@ -88,7 +92,7 @@ export function composeQuoting(deps: {
       return token === null || isAddressEqual(token, loan) ? null : { collateral: token, loan }
     },
 
-    async quoteFor(plan, out, label) {
+    async quoteFor(plan, out, { label, signal }) {
       const collateral = out.market.collateralParams[plan.collateralIndex]
       // `firmCalls: 0` explicitly: an absent count reads as UNKNOWN, and these paths provably spent
       // nothing (see {@link QuoteOutcome.firmCalls}).
@@ -107,14 +111,15 @@ export function composeQuoting(deps: {
       return quoteRequest({
         collateralToken: collateral.token,
         loanToken: out.market.loanToken,
-        amountIn: plan.seizedAssets,
+        amountIn: plan.impliedSeizedAssets,
         referenceAmountOut: expectedLoanOut(plan),
         // Break-even, straight off the plan: the repay `liquidate` will pull for this seize at the LIF
         // the plan was sized at. Read rather than recomputed — the matured-and-unhealthy branch picks a
         // mode by surplus, so the LIF is not recoverable from `postMaturityMode` or from chain time.
         minAcceptableAmountOut: plan.impliedRepaidUnits,
         id: label,
-        candidate: candidateOf(plan)
+        candidate: candidateOf(plan),
+        signal
       })
     }
   }

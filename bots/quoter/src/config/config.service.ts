@@ -43,7 +43,7 @@ import {
   ladderConfigsValue,
   type MarketCollaterals
 } from './market-collections'
-import { signerIdentity } from './signer-identity.utils'
+import { declaredSignerMethod, signerIdentity } from './signer-identity.utils'
 import { requiresMaxRatificationGas } from './write-policy.utils'
 
 export type { SignerIdentity } from './signer-identity.utils'
@@ -194,6 +194,7 @@ export class ConfigService {
     const identity: SignerIdentity = readOnly
       ? { readOnly: true, maker }
       : signerIdentity(environment, maker)
+    const signerMethod = identity.readOnly ? declaredSignerMethod(environment) : identity.method
     const ratifier = addressValue(environment, 'RATIFIER_ADDRESS')
     if (
       !identity.readOnly &&
@@ -219,16 +220,18 @@ export class ConfigService {
         chainId,
         maker,
         midnight: addressValue(environment, 'MIDNIGHT_ADDRESS'),
-        nativeReserve: identity.readOnly
-          ? unsignedBigIntValue(environment, 'NATIVE_RESERVE_WEI')
-          : identity.method === 'aws'
+        nativeReserve:
+          signerMethod === 'aws'
             ? undefined
-            : positiveBigIntValue(environment, 'NATIVE_RESERVE_WEI'),
+            : identity.readOnly
+              ? unsignedBigIntValue(environment, 'NATIVE_RESERVE_WEI')
+              : positiveBigIntValue(environment, 'NATIVE_RESERVE_WEI'),
         signerNativeReserve:
           !identity.readOnly && identity.method === 'aws'
             ? positiveBigIntValue(environment, 'SIGNER_NATIVE_RESERVE_WEI')
             : undefined,
         signerMode: identity.readOnly ? 'read-only' : identity.method,
+        declaredSignerMode: identity.readOnly ? signerMethod : undefined,
         loanAsset: addressValue(environment, 'LOAN_ASSET_ADDRESS'),
         ratifier,
         marketIds,
@@ -298,12 +301,12 @@ export class ConfigService {
     return this.values.setup.chainId
   }
 
-  /** Exposes the redaction-sensitive current RPC endpoint. @returns Current-state Base RPC URL; callers must not include it in reports or logs. */
+  /** Exposes the redaction-sensitive current RPC endpoint. @returns Current-state RPC URL; callers must not include it in reports or logs. */
   get rpcUrl() {
     return this.values.rpcUrl
   }
 
-  /** Exposes the redaction-sensitive archive RPC endpoint. @returns Archive-capable Base RPC URL; callers must keep it out of errors and reports. */
+  /** Exposes the redaction-sensitive archive RPC endpoint. @returns Archive-capable RPC URL; callers must keep it out of errors and reports. */
   get referenceRpcUrl() {
     return this.values.referenceRpcUrl
   }

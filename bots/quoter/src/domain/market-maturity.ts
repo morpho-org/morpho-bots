@@ -8,8 +8,7 @@ type MaturityObservation = { maturityTimestamp?: bigint; observedTimestamp?: big
  * @param observation - Fresh market read carrying maturity and its observation timestamp.
  * @returns Whether the observed timestamp is at or after the market's maturity.
  * @remarks Both values come from one read, so no wall clock is consulted; an observation missing
- * either value is treated as not matured and left to the workflow's normal quoting path, which
- * keeps adapters that cannot report maturity behaving exactly as before.
+ * either value is treated as not matured and left to the workflow's normal quoting path.
  */
 export const marketObservationMatured = (observation: MaturityObservation) =>
   observation.maturityTimestamp !== undefined &&

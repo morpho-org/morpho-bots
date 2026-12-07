@@ -6,7 +6,6 @@ import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../type
 import { ONEINCH_BASE_URL, ONEINCH_ROUTER } from '../constants'
 import { QuoteError } from '../errors'
 
-/** The 1inch arm of the per-collateral swap config. */
 type OneInchEntry = { baseUrl?: string }
 
 // Subset of the 1inch Classic Swap v6 `/swap` response we consume.
@@ -76,8 +75,7 @@ export async function quoteOneInch(
     amountIn: { source: 'fixed', value: params.amountIn },
     expectedAmountOut,
     // The absolute `minReturn` we asked for, which the router enforces — the same trust boundary as
-    // 0x's `minBuyAmount` or LiFi's `toAmountMin`, and unlike the old `slippage` path this is not a
-    // reconstruction of a percentage the API applied to its own quote.
+    // 0x's `minBuyAmount` or LiFi's `toAmountMin`.
     amountOutMinimum: params.minAcceptableAmountOut,
     minOutSource: 'venue'
   }

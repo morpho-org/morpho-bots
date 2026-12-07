@@ -11,6 +11,7 @@ levels and occurrences, and the kernel authorizes against declared evidence", an
   spec.
 - [`test/`](./test) holds the scenario tests as vitest tests (§17).
 - Run them with `bun run --cwd framework/engine test` and `bun run --cwd framework/engine typecheck`.
+- The [framework glossary](../kernel/GLOSSARY.md) defines the terms the framework's packages share.
 
 The engine builds and runs one static graph of data nodes, pure operators and effects. It knows no
 chains and no kernel: it has no runtime dependencies (§14). It never undoes a write, never infers
@@ -413,8 +414,8 @@ No effect starts while a step is pending or an expiry is overdue (§5, §6). A s
 `handle(request, context)`; its promise settling, or its return, is the request's work done. A throw
 or rejection fails the graph at the effect (§11). The context gives:
 
-- `signal`: aborted on stop, abandon, a halt, and, for an effect outside the recovery scope, when the graph
-  degrades (§11). Writes made after it are dropped. Work that must land ignores it; stop waits for
+- `signal`: aborted on stop, abandon, when the runner fails, and, for an effect outside the recovery
+  scope, when the graph degrades (§11). Writes made after it are dropped. Work that must land ignores it; stop waits for
   the handler's promise either way (untested).
 - `identity`, `stamp` (the stamp of the step that delivered the request), `now()` (untested).
 - `samples`: each sampled node's value read when the function is called, not when the request was
@@ -444,8 +445,8 @@ policy throws after catching it", "never starts the effect outside a recovery sc
 
 An effect with `finishOnStop`, for a reporter with no side effect on funds, keeps its queued
 requests on a clean stop: they run, with an aborted signal, within the lane's concurrency, and the
-stop settles only after them. A halt or an abandon drops them, while a degrade keeps those in the
-recovery scope. One started after the stop failing drops the rest and rejects the stop with its
+stop settles only after them. A failed runner or an abandon drops them, while a degrade keeps those in
+the recovery scope. One started after the stop failing drops the rest and rejects the stop with its
 error (§16 for one already running) ("runs its queued requests after a clean stop, before the
 stop settles, and drops the rest", "drops its queued requests when a failure stops the runner",
 "drops its queued requests when the runner is abandoned", "drops the rest and rejects the stop
@@ -656,8 +657,13 @@ The file reader streams the file, decoding and validating its header, frames and
 at a time. It yields the header, then each entry with its line number, then the file's outcome, and
 holds only the line being read and each keyed node's last complete write, never the whole file. It
 reports a truncated final frame as a crash tail, but a malformed newline-terminated frame or a
-semantically invalid delta chain as corruption, after the valid prefix (review). Startup leaves old run files untouched; the reader validates an old run
-only when a person or agent asks to read it (review).
+semantically invalid delta chain as corruption, after the valid prefix (review). Before it creates a
+run's file, kit deletes earlier runs whole: each file over `KEPT_RUN_MAX_CAPS` run caps and, taking
+the rest newest first, every run from the first that would bring the kept total past
+`KEPT_JOURNAL_RUN_CAPS` run caps (`journal-file.ts`). It counts only regular files named like a
+run's, leaving a symlink or directory by that name alone, and judges them by name and size alone,
+so it never reads or rewrites a run it keeps. The reader validates an old run only when a person or
+agent asks to read it (review).
 Invalid capacity is refused before a file is created (review). The opener returns a deadline-bound
 `finalize` for the startup caller to close a sink when runner construction throws (review).
 
@@ -715,7 +721,7 @@ failure"), or a closed journal (§9.2). Its **origin** is the operator, effect, 
 happened at. A step observer's throw is not a failure (§5.1).
 
 - **Without a recovery scope**, or when the origin is inside the one there is, or, once the graph
-  is degraded, when the origin is a member or unnamed, the runner **halts**: it journals the
+  is degraded, when the origin is a member or unnamed, the runner **fails** at once: it journals the
   failure, aborts every effect, drops every
   waiting request, clears every clock, and `stopped` rejects with the error once every running
   effect has settled ("stops at once when the recovery itself fails").
@@ -726,7 +732,7 @@ happened at. A step observer's throw is not a failure (§5.1).
   rolled back, if one was, is re-run with the rest of the graph left out, so each member folds from
   the state that step left; then `onFailure(error, origin, read)` of the scope gives the writes
   that wind it down, which are pushed as a step before any effect starts. A member that throws
-  during the re-run, or an `onFailure` that throws, halts the runner with that error ("keeps only
+  during the re-run, or an `onFailure` that throws, fails the runner with that error ("keeps only
   its recovery running after an operator outside it fails, until it winds down", "winds its
   recovery down after an effect outside it rejects", and "is journaled, cause then consequence" for
   each of "a member that throws during the re-run", "a recovery callback that throws").
@@ -829,9 +835,10 @@ exports are the package root, `@repo/engine/replay` and `@repo/engine/testing`.
 
 - **A bound on a blocked map's `every` buffers** (§3). They grow until the map runs.
 - **A second recovery scope.** One scope, one wind-down, one stop; a composite stop does not exist.
-- **Journal retention and rotation.** The file container is built, but automatic rotation,
-  checkpointing and retention are not. A process start creates a new run; operators rotate by
-  restarting and retain or delete whole finalized runs (review).
+- **Journal checkpointing.** A run replays from its first entry (§8). Rotation and retention work
+  on whole runs, outside the engine: each process start creates a new run, a bot asks for its normal
+  stop once its run file reaches the run cap (kit's `runCapReached`) so that its restart begins the
+  next run, and kit deletes earlier runs past its budget (§9.3) (review).
 - **Memoized evaluation and graphs whose shape depends on data**, as the dataflow ADR left them.
 - **Dropped work.** No lane, queue or journal drops work silently: each refuses and stops. The step
   observer is not work, and is the one thing the engine drops (§5.1).
@@ -866,7 +873,8 @@ exports are the package root, `@repo/engine/replay` and `@repo/engine/testing`.
 - **A `sequence` position is not validated.** `NaN` passes the comparison, and once admitted, every
   later position passes too.
 - **An operator may reuse an earlier effect's id.** A `failed` entry's `origin` is then ambiguous,
-  and a failure of a non-member operator named like a member effect halts instead of degrading.
+  and a failure of a non-member operator named like a member effect fails the runner instead of
+  degrading the graph.
 - **The builder is not consumed by `build()`.** The graph shares the builder's collections, so a
   declaration after `build()` changes the built graph; treat the builder as consumed.
 - **A slow step observer slows every step.** It runs synchronously inside the step, and nothing

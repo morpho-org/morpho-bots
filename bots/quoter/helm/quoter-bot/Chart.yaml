@@ -4,7 +4,7 @@
 apiVersion: v2
 name: quoter-bot
 description: >-
-  Morpho Midnight maker bot: validates Base and Midnight setup, bootstraps target lending
+  Morpho Midnight maker bot: validates its chain and Midnight setup, bootstraps target lending
   positions, and maintains two-sided rate ladders from one long-running container.
 type: application
 version: 0.4.0

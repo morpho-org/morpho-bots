@@ -47,7 +47,10 @@ Configuration is identical in every distribution: the CLI discovers `quoter-bot.
 reads the environment variables documented below — see [Configuration](#configuration). The
 [Docker image](#deploy) `morphoorg/quoter` and the workspace invocation below run the same CLI, so
 every `morpho-quoter <arguments>` example in this document can also be run as
-`bun run --cwd bots/quoter start -- <arguments>` from a repository checkout.
+`bun run --cwd bots/quoter start -- <arguments>` from a repository checkout. That form runs the CLI
+in `bots/quoter`, not in your shell's directory: it discovers the configuration file there,
+resolves relative paths such as `--config` and `--keystore` from there, and loads
+`bots/quoter/.env` when that file exists.
 
 ## Run
 
@@ -79,13 +82,13 @@ place secrets in argv, where process listings and shell history may expose them.
 # Emit compact JSON Lines for automation instead of the default human-readable output.
 bun run --cwd bots/quoter start -- --json setup-check
 
-# One live position-bootstrap cycle.
+# Bootstrap every market until it is steady, then exit and leave the offers live.
 bun run --cwd bots/quoter start -- bootstrap
 
-# One address-only cycle that logs desired make operations without submitting them.
+# The same run, address-only: log each operation it would send, and submit none.
 bun run --cwd bots/quoter start -- --readonly bootstrap
 
-# Repeat bootstrap every minute; SIGINT/SIGTERM drains the current cycle and removes owned offers.
+# Repeat bootstrap every minute; SIGINT/SIGTERM withdraws every owned offer.
 bun run --cwd bots/quoter start -- bootstrap --monitor
 
 # Stream full safe diagnostics and emit publication/cancellation hashes as soon as submitted.
@@ -97,7 +100,7 @@ bun run --cwd bots/quoter start -- --readonly bootstrap --monitor
 # Validate and continuously render ladder decisions without loading a private key or submitting.
 bun run --cwd bots/quoter start -- ladder --monitor --verbose --readonly
 
-# Sign, broadcast, and confirm one ladder reconciliation cycle.
+# Reconcile every ladder market until it is steady, then exit and leave the offers live.
 bun run --cwd bots/quoter start -- ladder
 
 # Continuously reconcile the live ladder and remove owned offers on SIGINT/SIGTERM.
@@ -119,6 +122,16 @@ bun run --cwd bots/quoter start -- invalidate 0x<64-hex-characters>
 bun run --cwd bots/quoter start -- invalidate --readonly
 ```
 
+A one-shot `bootstrap` or `ladder` runs until every market is steady, with nothing in flight, then
+prints each market's final report and exits without withdrawing anything: its offers stay live on
+the book. SIGINT or SIGTERM after startup also exits without withdrawing. The next start on the
+same ledger without `--readonly` withdraws them before it quotes (see
+[Signing kernel](#signing-kernel)), and so does `invalidate` run while the bot is stopped; a
+`--readonly` run only logs what it would withdraw. A halt or a failed act takes the kernel's stop
+path instead, as a monitored run does at shutdown; the Stop, Outage and Fee spike entries under
+[Signing kernel](#signing-kernel) say what that path withdraws and when it cannot. For a signal
+during startup, see [Writer startup failure](#writer-startup-failure).
+
 Success exits zero and writes human-readable output to standard output. Add the root `--json` flag for
 compact JSON Lines suitable for automation. In JSON mode, ordinary commands emit one report record;
 a monitoring command emits its records before its final report. Consumers must parse stdout one line at a time rather than as one JSON document. Bigints are
@@ -127,7 +140,9 @@ non-zero; with `--json`, that error is one `quoter-bot.error` JSON record with o
 details. Any failed check throws `SetupFailedError` and identifies the failed check names. The check is
 strictly read-only; remediation transaction descriptions are reported but never submitted. With
 `--readonly`, signer-only checks are reported as `not-required`; maker balance, allowance, ratifier,
-chain, market, reference, and active-offer observations still run.
+chain, market, reference, and active-offer observations still run. Read-only keeps
+`KEY_STORAGE_METHOD` and drops all key material, so with `aws` it skips the maker balance, as AWS
+write mode does.
 
 A running writer repeats the same read-only observation every minute and halts on a failed report.
 A report containing only explicitly transient provider failures is retried up to two times within
@@ -138,24 +153,23 @@ must not cost the book. To watch readiness without a key, run `--readonly start`
 Read-only writer commands never sign or submit an operation. Each act they would have sent is
 reported as a `cycle.completed` record with `status: "logged"`, its action and reason, and the
 `condition` it would have signed.
-The `--readonly bootstrap` command executes one complete observational decision cycle after deriving
-its exact tick, comparing the prospective offer with the complete current maker book, and applying
-the SDK's live Mempool-policy validation without signing or broadcasting.
+The `--readonly bootstrap` command runs until every market is steady, as a live one does. It derives
+each offer's exact tick, compares the prospective offer with the complete current maker book, and
+applies the SDK's live Mempool-policy validation without signing or broadcasting.
 The corresponding final cycle outcome uses `status: "logged"` rather than `"applied"`.
 
 `bootstrap --monitor` requires at least one explicit `bootstrap` / `BOOTSTRAP_MARKETS` entry. Each
 market independently selects `targetRate.strategy: variable_rate_avg` (the existing Morpho Blue
 variable-rate average) or `hardcoded` with `hardcodedRateBps`; `premiumBps` — plus the optional
-`maturityPremium` term derived from the market's live time to maturity — is then added to derive
-the published offer rate. It serially runs a cycle every minute
-and streams each result. `SIGINT` or `SIGTERM` lets an in-flight cycle finish, then stops the
-kernel, which withdraws every offer the kernel holds; see [Signing kernel](#signing-kernel). The final record reports the number of cycles and whether cleanup was applied, logged, or
-failed. Read-only monitoring logs the cleanup request and never loads a private key. In live mode,
-the kernel signs an Ecrecover bootstrap tree and publishes it in one transaction. For Setter
-bootstrap it confirms any replacement cancellations, submits and confirms `setIsRootRatified`,
-revalidates the exact final proof payload with the Mempool API, then publishes it in a second
-transaction. A post-approval validation failure does not publish, and the kernel withdraws the
-ratified group.
+`maturityPremium` term derived from the market's live time to maturity — is then added to derive the
+published offer rate. It serially runs a cycle every minute and streams each result. `SIGINT` or
+`SIGTERM` stops the kernel, which withdraws every offer it holds; see
+[Signing kernel](#signing-kernel). The final record says how the run stopped, in its `status` and
+`reason`. Read-only monitoring logs the cleanup request and never loads a private key. In live mode,
+the kernel signs an Ecrecover bootstrap tree and publishes it in one transaction. For Setter bootstrap
+it confirms any replacement cancellations, submits and confirms `setIsRootRatified`, revalidates the
+exact final proof payload with the Mempool API, then publishes it in a second transaction. A
+post-approval validation failure does not publish, and the kernel withdraws the ratified group.
 
 Add `--verbose` to either one-shot or monitored bootstrap mode to add what each market observed to
 its printed report: its credit and credit target, reference and premium-adjusted target rate, and
@@ -208,6 +222,10 @@ does not settle counts as any failed act. A market still waiting one poll interv
 was first held from it is reported once as `book.held`, with the last plan that executed while
 holding the book, which may have ended since, and the time since the first hold. The trade-off: a
 waiting market shows no offers until its turn, rather than stale offers at terms it no longer wants.
+A market redeems again after a redemption, settled or not, only once it rests on the newest read
+requested since, or sends the act such a read decided, so neither credit repaid between reads nor a
+redemption that keeps failing can hold off its quote. One that does not settle also waits for the
+next poll.
 A normal SIGINT or SIGTERM returns
 `status: "stopped"`; a halt, a failed decision graph, or a kernel that could not withdraw everything
 returns `status: "halted"` with the controller's halt reason and, when a counted market failed, each
@@ -216,7 +234,7 @@ market's last counted report, and exits with code `1`.
 `invalidate` is an explicit recovery command and does not run the normal offer-readiness gate. It
 starts the signer's kernel, so run it only while the bot is stopped: two processes on one ledger
 are not detected. With no group argument it cancels every active group the API lists for the
-maker, including configured `V0_OFFER_GROUP_IDS`, and every group the ledger holds, through the
+maker, whether or not `V0_OFFER_GROUP_IDS` names it, and every group the ledger holds, through the
 kernel, in as few transactions as fit the `MAX_CANCELLATION_GAS` and `MAX_BATCH_CANCELLATION_*`
 limits, one after another, and waits until each cancellation is final. It reports each group with
 the hash of the transaction that cancelled it; if a later transaction fails, the groups earlier
@@ -275,9 +293,8 @@ broadcasts outside it.
 - **Ledger.** `$XDG_STATE_HOME/morpho-quoter-bot/kernel-<chain>-<signer>.json`, written and fsynced
   before every irreversible act. Run one replica per ledger volume: two processes on one ledger are
   not detected.
-- **Journal.** `$XDG_STATE_HOME/morpho-quoter-bot/journal`, one file per run. To get a run's
-  journal after an incident, ask Platform to follow
-  [Copy a run's journal off a bot pod](../../docs/JOURNAL-RETRIEVAL.md).
+- **Journal.** `$XDG_STATE_HOME/morpho-quoter-bot/journal`, one file per run. How Morpho retrieves
+  one from its own deployment is in `deploy/README.md`, which is not published.
 - **Enrollment.** Set `KERNEL_ENROLLMENT=enrolling` for the first start of a fresh signer, then
   `enrolled` for every later start. An enrolled start that finds no ledger (a lost volume) refuses
   to start, as does an enrolling start that finds one.
@@ -289,8 +306,10 @@ broadcasts outside it.
   `MAX_CONTINUOUS_FEE_CAP`, which defaults to the protocol maximum: offers sign the market's own
   continuous fee, which Midnight never sets above it.
 - **Stop.** Shutdown, a halt, and a failed startup stop the kernel, which withdraws every offer it
-  holds and waits until each withdrawal is final. A workflow that wedges stops affirming its offers,
-  and the kernel withdraws them once three monitor intervals and receipt timeouts pass unaffirmed.
+  holds and waits until each withdrawal is final. A one-shot `bootstrap` or `ladder` that ends
+  steady, or on a signal after startup, exits without that stop, so its offers stay live; see
+  [Run](#run). A workflow that wedges stops affirming its offers, and the kernel withdraws them once
+  three monitor intervals and receipt timeouts pass unaffirmed.
 - **Restart.** A writer withdraws the offers its kernel adopted from the ledger before quoting,
   because it holds no quote for them, then publishes afresh. The kernel withdraws by itself an offer
   the current configuration no longer allows, such as one signed above a lowered
@@ -312,7 +331,7 @@ broadcasts outside it.
   Kubernetes restarts it either way. The fee ceiling is the lower of `MAX_FEE_GWEI` and the per-gas
   fee `MAX_TRANSACTION_SPEND_WEI` pays for a nonce fill, and each bid also stays within
   `MAX_TRANSACTION_SPEND_WEI`. To clear a lasting spike, raise whichever of the two limits the bid,
-  within your approved spend, and restart ([fee ceiling](../../docs/framework/README.md)).
+  within your approved spend, and restart ([fee ceiling](../../framework/kernel/SPEC.md), kernel SPEC §6).
 
 ## Deploy
 
@@ -448,10 +467,10 @@ Use [`quoter-bot.example.yaml`](./quoter-bot.example.yaml) as the complete YAML 
 example filename.
 
 ```sh
-# Explicit file; relative paths resolve from the invocation working directory.
+# Explicit file; this form resolves a relative path from bots/quoter.
 bun run --cwd bots/quoter start -- --config ./quoter-bot.yml setup-check
 
-# Default discovery in the current working directory.
+# Default discovery in bots/quoter.
 bun run --cwd bots/quoter start -- setup-check
 
 # Address-only mode works with either configuration source.
@@ -472,7 +491,7 @@ unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from a
 | `RPC_URL`                           | `chain.rpcUrl`                        | Required. Current-state JSON-RPC endpoint for the configured chain, used for blocks, balances, allowances, positions, contract reads, simulation, transaction submission, and receipts.                                                                                                                                                                                                                                                                |
 | `REFERENCE_RPC_URL`                 | `chain.archiveRpcUrl`                 | Required when the selected command has an active `variable_rate_avg` target. Archive-capable JSON-RPC endpoint for the configured chain, used to read the reference Morpho Blue Market at historical blocks. It must retain state for at least `REFERENCE_LOOKBACK_SECONDS`.                                                                                                                                                                           |
 | `MAKER_ADDRESS`                     | `identity.makerAddress`               | Required. Funded principal retained as every offer maker and Midnight `onBehalf` value. It must match a local or keystore signer and differ from an AWS signer.                                                                                                                                                                                                                                                                                        |
-| `KEY_STORAGE_METHOD`                | `identity.keyStorageMethod`           | Optional only for backward-compatible `MAKER_PRIVATE_KEY` use; otherwise `private-key`, `keystore`, or `aws`. Exactly one effective source is required in write mode.                                                                                                                                                                                                                                                                                  |
+| `KEY_STORAGE_METHOD`                | `identity.keyStorageMethod`           | Optional only for backward-compatible `MAKER_PRIVATE_KEY` use; otherwise `private-key`, `keystore`, or `aws`. Exactly one effective source is required in write mode. Read-only mode keeps this method and drops every other signer setting.                                                                                                                                                                                                           |
 | `MAKER_PRIVATE_KEY`                 | `identity.makerPrivateKey`            | Local private-key source. Must be a 0x-prefixed 32-byte secp256k1 key. `--private-key` overrides config. Never include it in committed configuration or logs.                                                                                                                                                                                                                                                                                          |
 | `KEYSTORE_PATH`                     | `identity.keystorePath`               | Encrypted Web3 Secret Storage file used by the `keystore` method. CLI equivalent: `--keystore <path>`.                                                                                                                                                                                                                                                                                                                                                 |
 | `KEYSTORE_PASSWORD`                 | `identity.keystorePassword`           | Keystore password. Exactly one direct or interactive mode is required; see the argv exposure warning above. Never logged or included in diagnostics.                                                                                                                                                                                                                                                                                                   |
@@ -488,7 +507,7 @@ unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from a
 | `REFERENCE_MARKET_ID`               | `markets.referenceMarketId`           | Required when the selected command has an active `variable_rate_avg` target. Must be a 0x-prefixed bytes32 Morpho Blue Market ID.                                                                                                                                                                                                                                                                                                                      |
 | `REFERENCE_LOOKBACK_SECONDS`        | `markets.referenceLookbackSeconds`    | Optional window, in seconds, that the `variable_rate_avg` target averages the reference market over; defaults to `259200` (three days) and accepts `3600` through `2592000`. Widening it trades responsiveness for immunity to transient spikes that can walk the ladder into the resting book. The archive endpoint must retain state for the whole window.                                                                                           |
 | `V0_OFFER_GROUP_IDS`                | `markets.v0OfferGroupIds`             | Optional comma-separated list of unique, explicitly strategy-owned bytes32 offer-group IDs; defaults to empty. Use it to adopt known pre-existing groups safely.                                                                                                                                                                                                                                                                                       |
-| `NATIVE_RESERVE_WEI`                | `setup.nativeReserveWei`              | Required unsigned integer in read-only mode, and positive in private-key or keystore write mode. Minimum maker native-token balance, in wei, required by readiness for transaction fees. Ignored in AWS write mode, where the maker sends no transactions.                                                                                                                                                                                             |
+| `NATIVE_RESERVE_WEI`                | `setup.nativeReserveWei`              | Required unsigned integer in read-only mode, and positive in private-key or keystore write mode. Minimum maker native-token balance, in wei, required by readiness for transaction fees. Not required in AWS write mode, or in read-only mode when `KEY_STORAGE_METHOD` is `aws`, because the maker sends no transactions.                                                                                                                             |
 | `SIGNER_NATIVE_RESERVE_WEI`         | `setup.signerNativeReserveWei`        | Required positive integer in AWS write mode. Minimum signer native-token balance in wei.                                                                                                                                                                                                                                                                                                                                                               |
 | `MAX_FEE_GWEI`                      | `setup.maxFeeGwei`                    | Required positive decimal gwei in write mode. Maximum EIP-1559 fee per gas. Keep it well above twice the chain's base fee: once it clamps a first send, the first bump drops. Startup refuses a cap that leaves no room for a bid under `MAX_TRANSACTION_SPEND_WEI`, such as 1 wei.                                                                                                                                                                    |
 | `MAX_TRANSACTION_SPEND_WEI`         | `setup.maxTransactionSpendWei`        | Required positive integer in write mode. Maximum `gas × maxFeePerGas` for one transaction.                                                                                                                                                                                                                                                                                                                                                             |
@@ -553,8 +572,8 @@ The `live.*` lines (`live.graph`, `live.flow`, `live.record`, `live.snapshot`, `
 live log (`declareLiveLog` in `@repo/kit`), shipped through the same logger: the graph's nodes and
 edges, and what changed in it at each step, read back by the live view. They name nodes, keys and statuses, and show only the
 values of `quoter.acts.phase` (each market's phase) and `kernel.health`. They are a versioned
-protocol between kit and the live view, not monitoring records, and are not shipped when shipping is
-off.
+protocol between kit and the live view, not monitoring records: they never reach stderr, and are not
+shipped when shipping is off.
 
 Useful Better Stack source queries/filters include:
 
@@ -612,7 +631,8 @@ market from 300 seconds before its `sellOnlyFrom` on reports `sellOnly: true` th
 publication prepared in that window reports its buys as `guardrail.side-withdrawn` `higher`.
 
 A shared desk's `cycle.completed` also carries `deskId`, `marketIds`, and, once it sizes buys,
-`bindingMarketId` and `bindingCapacityAssets`; its `marketId` is its first member. Each member still
+`bindingMarketId` and `bindingCapacityAssets`; its `marketId` is its first member, except that a
+redemption's records name the member it redeems. Each member still
 ships the per-market records an ordinary ladder ships, under its own `marketId`, with `deskId`
 added. A shared buy group's consumption is one count across its members, so its fill ships once,
 as `offer.consumed` under the first member that reports it. A desk-wide record such as
@@ -621,8 +641,9 @@ that member as `failedMarketId`. A ladder whose group is being withdrawn
 outside an operation reports `action: "withdrawing"`.
 Review these dashboards and queries before running a shared lend budget:
 
-- liveness alerts and per-market `cycle.completed` panels, which see a shared desk only under its
-  first member;
+- liveness alerts and per-market `cycle.completed` panels, which see a shared desk under its first
+  member, except a redemption cycle, which appears under the member it redeems, so group desk
+  liveness by `deskId`;
 - the failure budget panels, which count a shared desk's failures under that same first member;
 - panels grouped by `action`, which gain `withdrawing`;
 - position, book, and fill panels, which may group or filter by `deskId`.
@@ -705,11 +726,11 @@ failed request or cycle span carries only an error status plus low-cardinality c
 (`error.type`, the allowlisted `errorName`) — raw error text never reaches the exporter. A cycle
 whose result reports a handled failure — a `failed`/`halted` market result, a not-ready readiness
 report — carries the same error status, and one-shot `setup-check`, `bootstrap`, and `ladder`
-invocations wrap their single cycle in the same span and mirror their result into the same flat
+invocations wrap their whole run in the same span and mirror their result into the same flat
 monitoring records for the sinks (never onto stdout, whose one-shot contract stays a single
 result), so trace and metric coverage match the monitors. Monitor and `start` service
 construction — withdrawing adopted offers and the readiness preflight that run before the
-first cycle — is traced as a `quoter-bot.startup` span. AWS KMS and quoter-signer Lambda calls use the AWS SDK's `node:http` stack, not
+first cycle — is traced as a `quoter-bot.startup` span. AWS KMS calls use the AWS SDK's `node:http` stack, not
 undici, so they appear inside the cycle span's duration but not as child spans.
 
 **Metrics.** The `quoter_bot.*` instruments are derived from the same shipped monitoring records
@@ -802,7 +823,7 @@ after outer environment whitespace is trimmed.
 Setup verifies all of the following from the typed configuration:
 
 - Configured chain identity and configured Midnight bytecode.
-- The maker emergency-gas reserve (not in AWS write mode), loan-token allowance, and ratifier
+- The maker emergency-gas reserve (not with AWS signing), loan-token allowance, and ratifier
   authorization.
   Startup fails when the maker has no allowance to Midnight while any buy is configured, and warns without blocking when the
   allowance is below one full deployment of the configured buy exposure. Each ladder market
@@ -938,9 +959,9 @@ ladder:
     targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' }
 ```
 
-`morpho-quoter bootstrap` first runs the same one-shot readiness gate as `setup-check`, then executes
-exactly one position-bootstrap cycle and prints its
-bigint-safe JSON result. `morpho-quoter bootstrap --monitor` uses the same gate, repeats non-overlapping
+`morpho-quoter bootstrap` first runs the same one-shot readiness gate as `setup-check`, then runs
+until every market is steady, prints each market's final report, and exits, leaving its offers live
+(see [Run](#run)). `morpho-quoter bootstrap --monitor` uses the same gate, repeats non-overlapping
 cycles every minute, and performs owned-group cleanup after its shutdown signal.
 `morpho-quoter bootstrap --verbose` adds safe rate, offer, transaction-hash, configuration, and
 before/after position diagnostics to each result. `morpho-quoter ladder --monitor` similarly repeats at the shortest configured ladder cadence,
@@ -1179,7 +1200,7 @@ poll.
 Monitoring is interval-based rather than fill-event-driven. With `loopIntervalSeconds: "60"`, a
 consumption is normally reconciled by the next cycle after the current cycle and interval finish;
 provider reads and receipt confirmation add to that wall-clock time. A direct one-shot `ladder`
-command performs the same reconciliation once.
+command reconciles until every market is steady, then exits.
 
 #### Shared lend budget
 
@@ -1207,6 +1228,13 @@ failed read of any member withdraws the buys, and that member's sells when its m
 book cannot be read; the failure is reported under the desk and counts toward its failure budget. A
 member whose reference is not yet read makes the desk wait, and a failed or stale reference halts
 the bot. A desk never replaces for a crossed book, though every publication still clears the book.
+
+While `REDEEM_WITHDRAWABLE` is on, the first member with withdrawable credit redeems it at par in
+place of a replacement, and the desk replaces once the redemption lands. Like a single market, the
+desk then redeems again, its next member included, only once it rests on the newest read requested
+since or sends the act such a read decided. A desk redeems nothing while a member's read fails, so
+that failure still counts. A replacement that withdraws a lend-halted or matured member's offers
+goes first, and the desk redeems once it rests.
 
 An operation parked between its stages sends no successor while its preparation is pending or
 fails, or while a member or reference read cannot be used. It then ends at its stage deadline and
@@ -1491,6 +1519,14 @@ still adds credit, even once the cap is used up. So any known cash-capped buy th
 fails the exposure snapshot with `adapterOperation: "cash-capped-buy-group"`, and the bot lends
 nothing until it is cancelled with `morpho-quoter invalidate <group>`.
 
+### Upgrading to unit-capped offers
+
+Every offer is capped in credit units, so `OFFER_CAP_KIND` and YAML `markets.offerCapKind` are
+retired, and the bot refuses a configuration that still sets either. Unset both. Every release that
+accepted them predates the kernel, so follow [Upgrading to the kernel](#upgrading-to-the-kernel)
+to upgrade from one. An indexed cash-capped buy that survives halts lending until it is cancelled;
+see [Units of each limit](#units-of-each-limit).
+
 ### Upgrading to the kernel
 
 This is a major version: the bot signs only through the kernel, and the kernel ledger replaces the
@@ -1550,9 +1586,6 @@ has written an entry, an earlier release cannot start on its ledger. To roll bac
 - The local stdout records `bootstrap.transaction-submitted`, `ladder.transaction-submitted` and
   `readonly.make` are gone; `cycle.completed` and `kernel.notice` carry what they reported. A write
   that fails to reach the log is reported once on stderr as `monitoring.write-failed`.
-
-An indexed cash-capped buy that survives halts lending until it is cancelled; see
-[Units of each limit](#units-of-each-limit).
 
 ### Exposure guarantee
 
@@ -1747,8 +1780,8 @@ does not hold (for example after a lost ledger volume) are not covered; readines
 about unattributable groups.
 
 It does not cover a same-block ordering in which a searcher places the loss-causing `liquidate`
-before a take of a resting buy. Only take-time onchain enforcement closes that, which is tracked as
-BOTS-238.
+before a take of a resting buy. Only take-time onchain enforcement closes that, and the bot has none
+yet.
 
 The guard itself runs only in cycles. A writer that fails before its first cycle withdraws every
 offer the kernel holds before it exits; see [Writer startup failure](#writer-startup-failure).
@@ -1763,9 +1796,10 @@ gate.
 - Earlier failures cannot cancel anything and exit without cleanup: configuration errors, signer
   creation, and a signer that does not match the maker. An empty strategy configuration is a
   configuration error too.
-- A `SIGINT` or `SIGTERM` that interrupts startup is a normal stop, not a failure, and exits
-  without cleanup. Any other startup error still cleans up, even if a signal arrives at the same
-  time.
+- A `SIGINT` or `SIGTERM` before the kernel starts exits without cleanup. Once the kernel has
+  started, a signal stops it as a failure does, so it withdraws what it holds; a clean stop then
+  exits as a normal stop, not a failure, without `startup.owned-offers-cancelled`. Any other
+  startup error still cleans up, even if a signal arrives at the same time.
 - A signer transaction the ledger never recorded refuses the kernel's start, so nothing is
   cancelled and cleanup fails; see [Signing kernel](#signing-kernel).
 - On success the bot writes `startup.owned-offers-cancelled` (terminal only) with the startup

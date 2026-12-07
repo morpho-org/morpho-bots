@@ -1,3 +1,4 @@
+import { MarketUtils } from '@morpho-org/midnight-sdk'
 import { describe, expect, test } from 'vitest'
 
 import type { MarketReport } from '../../../src/application/engine/market-report'
@@ -5,7 +6,7 @@ import type { Read } from '../../../src/application/engine/readings'
 import type { WorldPosition } from '../../../src/application/engine/world'
 
 import { redeeming, redemptionOf } from '../../../src/application/engine/redemption'
-import { marketId, marketParams } from './world.fixtures'
+import { marketId, marketParams, otherMarketId } from './world.fixtures'
 
 const position = (redeemableCredit: bigint, withdrawable: bigint): Read<WorldPosition> => ({
   ok: true,
@@ -56,6 +57,7 @@ describe('redemptionOf', () => {
 
 describe('redeeming', () => {
   const redemption = { params: marketParams, units: 40n }
+  const redeemedId = MarketUtils.toId(marketParams)
 
   test('redeems in place of a decision that would not act, keeping what it keeps', () => {
     const decision = redeeming(idle, redemption)
@@ -64,13 +66,13 @@ describe('redeeming', () => {
       steady: false,
       act: {
         kind: 'redeem',
-        identity: `redeem:${marketId}:40`,
+        identity: `redeem:${redeemedId}:40`,
         payload: { params: marketParams, units: 40n },
         condition: 'redeem: 40 units'
       },
       detail: {
         workflow: 'ladder',
-        marketId,
+        marketId: redeemedId,
         status: 'observed',
         action: 'queued',
         redeemedUnits: 40n
@@ -78,6 +80,46 @@ describe('redeeming', () => {
     })
     expect(decision.desire).toBe(decision.act!.identity)
     expect(redeeming({ ...idle, desire: 'quote' }, redemption).desire).toBe('quote')
+  })
+
+  test("names the shared desk's member it redeems, keeping the desk and its members' facts and halts", () => {
+    const memberFacts = {
+      [otherMarketId]: { bounds: { minimumRateBps: 100n, maximumRateBps: 1_000n } },
+      [redeemedId]: { bounds: { minimumRateBps: 100n, maximumRateBps: 1_000n } }
+    }
+    const memberHalts = {
+      [otherMarketId]: {
+        lossFactor: 7n,
+        acceptedLossFactor: 0n,
+        defaulted: true,
+        direction: 'above' as const
+      }
+    }
+    const desk: MarketReport = {
+      workflow: 'ladder',
+      marketId: otherMarketId,
+      deskId: 'ladder:0xdesk',
+      marketIds: [otherMarketId, redeemedId],
+      memberFacts,
+      memberHalts,
+      memberWithdrawnSides: { [otherMarketId]: ['higher'] },
+      bindingMarketId: otherMarketId,
+      status: 'observed',
+      action: 'rest'
+    }
+    const decision = redeeming({ ...idle, detail: desk }, redemption)
+    expect(decision.act?.identity).toBe(`redeem:${redeemedId}:40`)
+    expect(decision.detail).toStrictEqual({
+      workflow: 'ladder',
+      marketId: redeemedId,
+      deskId: 'ladder:0xdesk',
+      marketIds: [otherMarketId, redeemedId],
+      memberFacts,
+      memberHalts,
+      status: 'observed',
+      action: 'queued',
+      redeemedUnits: 40n
+    })
   })
 
   test('leaves a decision that acts or halts to go first', () => {

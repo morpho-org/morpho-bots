@@ -21,7 +21,7 @@ const claimNameOf = async (release: string) => {
     '--set',
     'serviceAccount.roleArn=arn:aws:iam::000000000000:role/blue-liquidation',
     '--set',
-    'runtimeSecret.key=blue-liquidation/dev/8453/runtime'
+    'runtimeSecret.key=blue-liquidation/runtime'
   ])
   return /^ {2}name: "(.+)"$/m.exec(stdout)?.[1]
 }
@@ -40,7 +40,7 @@ const render = async (...extra: string[]) => {
     '--set',
     'serviceAccount.roleArn=arn:aws:iam::000000000000:role/blue-liquidation',
     '--set',
-    'runtimeSecret.key=blue-liquidation/dev/8453/runtime',
+    'runtimeSecret.key=blue-liquidation/runtime',
     ...extra
   ])
   return stdout

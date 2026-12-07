@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import type { KernelConfig, OkValidatorReading, PlanInput, TxPayload, Validator } from '../src'
+import type {
+  CommitmentSpec,
+  KernelConfig,
+  OkValidatorReading,
+  Payload,
+  PlanInput,
+  TxPayload,
+  TypedPayload,
+  Validator
+} from '../src'
 
 import { waitsAtCeiling } from '../src'
 import { argsOf, encodeCall, fnOf } from './codec'
@@ -16,6 +25,7 @@ import {
   publish,
   ratify,
   setterPlan,
+  signatureOf,
   signTree,
   T,
   transfer,
@@ -93,6 +103,49 @@ describe('an untrusted plan cannot hide or understate a commitment', () => {
     expect(h.commands('flush').filter(c => c.ledger.entries[G1])).toHaveLength(0)
     expect(h.commands('broadcast')).toHaveLength(0)
     expect(h.state.slot).toBeUndefined()
+  })
+
+  it('a neutralizer whose reading carries a signature no plan produced is refused at the commit point', () => {
+    const config = makeConfig()
+    const model = config.validators[0]!
+    const { data } = cancel()
+    const h = new Harness({
+      ...config,
+      validators: [
+        {
+          ...model,
+          read: (payload, witness, context) => {
+            const reading = model.read(payload, witness, context)
+            return reading.ok && payload.kind === 'tx' && payload.data === data
+              ? { ...reading, carries: ['sig(forged)'] }
+              : reading
+          }
+        },
+        ...config.validators.slice(1)
+      ]
+    })
+      .start()
+      .liveOffer()
+    h.send({ type: 'Stop' })
+    h.simulate()
+    expect(h.pending('sign')).toMatchObject([{ kind: 'neutralizer' }])
+    h.sign()
+    h.flush()
+    expect(h.candidates().filter(c => c.kind === 'neutralizer')).toEqual([])
+    expect(h.broadcastsTo('setConsumed')).toHaveLength(0)
+  })
+
+  it('a cancellation of a commitment that retired after its admission is refused at the commit point', () => {
+    const h = withLiveOffer()
+    h.send({ type: 'Submit', plan: cancelPlan(h) })
+    h.observe(G1, 300n)
+    h.finalize(h.block)
+    expect(h.entry(G1)?.state).toBe('retired')
+    h.drive()
+    expect(h.notices('cancel')).toEqual(['admitted', 'abandoned'])
+    expect(h.lastReason('cancel')).toBe('neutralizes a commitment the kernel does not own')
+    expect(h.entry(G1)?.state).toBe('retired')
+    expect(h.broadcastsTo('setConsumed')).toHaveLength(0)
   })
 
   it('a ratification whose preimage does not hash to its root is refused at admission', () => {
@@ -278,6 +331,101 @@ describe('an untrusted plan cannot hide or understate a commitment', () => {
     expect(h.available(W.loan)).toBe(1000n)
   })
 
+  it('a first creating transaction may create a commitment its plan signed', () => {
+    const config = makeConfig()
+    const honest = config.validators[0]!
+    const inclusion: Validator = {
+      ...honest,
+      read: (payload, witness, context) => {
+        const reading = honest.read(payload, witness, context)
+        return reading.ok && payload.kind === 'typed'
+          ? {
+              ...reading,
+              creates: reading.creates.map(c => ({ ...c, exposure: 'inclusion' as const }))
+            }
+          : reading
+      }
+    }
+    const h = new Harness({
+      ...config,
+      validators: [inclusion, ...config.validators.slice(1)]
+    }).start()
+    const ratified = tree(offer('g1', 300n, { ratifier: W.setter }))
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [
+          { kind: 'sign' },
+          { kind: 'tx', payload: ratify(treeRoot(ratified)), witness: ratified }
+        ],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    const command = h.pending('materialize')[0]!
+    h.send({ type: 'Materialized', request: command.request, payload: signTree(T), witness: T })
+    h.sign()
+    expect(h.entry(G1)?.state).toBe('signed')
+    h.drive()
+    expect(h.broadcastsTo('setIsRootRatified')).toHaveLength(1)
+  })
+
+  it('a validator that reads a signature on inclusion still cannot let a ratification re-create the offer it released', () => {
+    const config = makeConfig()
+    const honest = config.validators[0]!
+    const oneMode: Validator = {
+      ...honest,
+      read: (payload, witness, context) => {
+        const reading = honest.read(payload, witness, context)
+        return reading.ok && payload.kind === 'typed'
+          ? {
+              ...reading,
+              creates: reading.creates.map(c => ({ ...c, exposure: 'inclusion' as const }))
+            }
+          : reading
+      }
+    }
+    const h = new Harness({
+      ...config,
+      validators: [oneMode, ...config.validators.slice(1)]
+    }).start()
+    const ratified = tree(offer('g1', 300n, { ratifier: W.setter }))
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [
+          { kind: 'sign' },
+          { kind: 'release' },
+          { kind: 'tx', payload: ratify(treeRoot(ratified)), witness: ratified }
+        ],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    const materialize = (payload: Payload) => {
+      const command = h.pending('materialize').at(-1)!
+      h.send({ type: 'Materialized', request: command.request, payload, witness: T })
+    }
+    materialize(signTree(T))
+    h.sign()
+    materialize({
+      kind: 'release',
+      channel: 'midnight-api',
+      message: { root: treeRoot(T), signature: `sig(${treeRoot(T)})` }
+    })
+    h.flush()
+    h.release()
+    expect(h.entry(G1)?.state).toBe('exposed')
+    expect(h.entry(G1)?.creators).toEqual([])
+    h.head()
+    h.advance('q')
+    h.drive()
+    expect(h.lastReason('q')).toBe('creates a commitment that is already out')
+    expect(h.broadcastsTo('setIsRootRatified')).toHaveLength(0)
+  })
+
   it('the tree root binds the loan token, so evidence cannot re-point a reservation', () => {
     const h = new Harness().start()
     const real = tree(offer('g1', 300n, { ratifier: W.setter, loanToken: '0xWETH' }))
@@ -335,6 +483,146 @@ describe('an untrusted plan cannot hide or understate a commitment', () => {
   })
 })
 
+describe('a dependent step may create only what its plan was admitted with', () => {
+  const STATED = '0xStated'
+  /** Reads typed data as creating the commitment its witness states, so a trace sets each bound apart. */
+  const stated: Validator = {
+    id: 'stated',
+    version: 1,
+    claims: p => p.kind === 'typed' && p.domain.verifyingContract === STATED,
+    read: (_, witness) => ({
+      ok: true,
+      creates: [witness as CommitmentSpec],
+      exposes: [],
+      carries: [],
+      retires: [],
+      consumes: {}
+    }),
+    confirm: () => true
+  }
+  const payload: TypedPayload = {
+    kind: 'typed',
+    domain: { verifyingContract: STATED },
+    types: {},
+    primaryType: 'Stated',
+    message: {}
+  }
+  const admitted: CommitmentSpec = {
+    id: 'stated:1',
+    exposure: 'broadcast',
+    resources: { [W.loan]: 50n },
+    cap: 100n,
+    expiry: 200n,
+    neutralizer: cancel()
+  }
+
+  /** A plan whose later known step creates `admitted`, its first step then built as creating `spec`. */
+  const built = (spec: CommitmentSpec, before: (h: Harness) => void = () => {}) => {
+    const config = makeConfig()
+    const h = new Harness({ ...config, validators: [...config.validators, stated] }).start()
+    before(h)
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [{ kind: 'sign' }, { kind: 'sign', payload, witness: admitted }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    for (const command of h.pending('materialize'))
+      h.send({ type: 'Materialized', request: command.request, payload, witness: spec })
+    return h
+  }
+
+  it('refuses a commitment outside the admitted envelope behind one inside it', () => {
+    const h = new Harness().start()
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [{ kind: 'sign' }, { kind: 'sign', payload: signTree(T), witness: T }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    const t = tree(...T.offers, offer('g2', 100n))
+    const command = h.pending('materialize')[0]!
+    h.send({ type: 'Materialized', request: command.request, payload: signTree(t), witness: t })
+    expect(h.lastReason('q')).toBe(`creates ${G2} outside the admitted envelope`)
+    expect(h.commands('sign')).toHaveLength(0)
+  })
+
+  it('refuses a commitment outside the admitted envelope', () => {
+    const h = built({ ...admitted, id: 'stated:2' })
+    expect(h.lastReason('q')).toBe('creates stated:2 outside the admitted envelope')
+    expect(h.commands('sign')).toHaveLength(0)
+  })
+
+  it('refuses a commitment another plan reserved, as outside the admitted envelope', () => {
+    const reserved = { ...admitted, id: 'stated:2' }
+    const h = built(reserved, h =>
+      h.send({
+        type: 'Submit',
+        plan: {
+          intentId: 'other',
+          steps: [{ kind: 'sign', payload, witness: reserved }],
+          notAfter: 1_000_000,
+          basisBlock: 0
+        }
+      })
+    )
+    expect(h.entry('stated:2')).toMatchObject({ intentId: 'other', state: 'intended' })
+    expect(h.lastReason('q')).toBe('creates stated:2 outside the admitted envelope')
+    expect(h.commands('sign').filter(c => c.intentId === 'q')).toHaveLength(0)
+  })
+
+  it.each([
+    ['its own, outside its envelope', { id: G2, t: tree(offer('g2', 300n)), owner: 'q' }],
+    ["another plan's, inside its envelope", { id: G1, t: T, owner: 'other' }]
+  ] as const)(
+    'refuses to create a commitment a second Start loads as %s',
+    (_, { id, t, owner }) => {
+      const ledger = new Harness().start().liveOffer(t, owner).ledger()!
+      const h = new Harness().start()
+      h.send({
+        type: 'Submit',
+        plan: {
+          intentId: 'q',
+          steps:
+            owner === 'q'
+              ? [{ kind: 'sign' }]
+              : [{ kind: 'sign' }, { kind: 'sign', payload: signTree(T), witness: T }],
+          notAfter: 1_000_000,
+          basisBlock: 0
+        }
+      })
+      expect(h.state.plans.q?.phase).toBe('materialize')
+      h.boot('enrolled', ledger)
+      h.nonceAt(0, 1, 0)
+      h.observe(id)
+      for (const c of ledger.nonces[0]!.candidates) h.send({ type: 'Seen', hash: c.hash })
+      expect(h.state.lifecycle.kind).toBe('running')
+      expect(h.entry(id)).toMatchObject({ state: 'exposed', intentId: owner })
+      const command = h.pending('materialize')[0]!
+      h.send({ type: 'Materialized', request: command.request, payload: signTree(t), witness: t })
+      expect(h.lastReason('q')).toBe(`creates ${id} outside the admitted envelope`)
+      expect(h.commands('sign')).toHaveLength(0)
+    }
+  )
+
+  it.each([
+    ['cap', { cap: 101n }],
+    ['expiry', { expiry: 201n }],
+    ['resource', { resources: { [W.loan]: 51n } }],
+    ['unreserved resource', { resources: { [W.loan]: 50n, 'loan:0xDAI': 1n } }]
+  ])('refuses a commitment whose %s alone exceeds what was admitted', (_, raised) => {
+    const h = built({ ...admitted, ...raised })
+    expect(h.lastReason('q')).toBe('creates stated:1 beyond its admitted bounds')
+    expect(h.commands('sign')).toHaveLength(0)
+  })
+})
+
 describe('a reading may claim only what its act records', () => {
   const LEAKY = '0xLeaky'
   const reads = (reading: Partial<OkValidatorReading>): Validator => ({
@@ -342,7 +630,8 @@ describe('a reading may claim only what its act records', () => {
     version: 1,
     claims: p =>
       (p.kind === 'release' && p.channel === 'leaky') ||
-      (p.kind === 'typed' && p.domain.verifyingContract === LEAKY),
+      (p.kind === 'typed' && p.domain.verifyingContract === LEAKY) ||
+      (p.kind === 'tx' && p.to === LEAKY),
     read: () => ({
       ok: true,
       creates: [],
@@ -386,6 +675,93 @@ describe('a reading may claim only what its act records', () => {
       code: 'unauthorized',
       reason: `a ${steps[kind].payload!.kind} payload reads effects its act does not record`
     })
+  })
+
+  it('a dependent release that exposes a commitment its plan has not signed yet is refused at the commit point', () => {
+    const config = makeConfig()
+    const h = new Harness({
+      ...config,
+      validators: [...config.validators, reads({ exposes: [G1] })]
+    }).start()
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [{ kind: 'release' }, { kind: 'sign', payload: signTree(T), witness: T }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    expect(h.entry(G1)).toMatchObject({ intentId: 'q', state: 'intended' })
+    for (const command of h.pending('materialize'))
+      h.send({ type: 'Materialized', request: command.request, payload: steps.release.payload! })
+    h.flush()
+    expect(h.lastReason('q')).toBe('exposes a commitment this plan has not signed')
+    expect(h.commands('release')).toHaveLength(0)
+  })
+
+  const signedThenReleased = (reading: Partial<OkValidatorReading>, after: PlanInput['steps']) => {
+    const config = makeConfig()
+    const h = new Harness({ ...config, validators: [...config.validators, reads(reading)] }).start()
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [{ kind: 'sign', payload: signTree(T), witness: T }, { kind: 'release' }, ...after],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.sign()
+    for (const command of h.pending('materialize'))
+      h.send({ type: 'Materialized', request: command.request, payload: steps.release.payload! })
+    h.flush()
+    return h
+  }
+
+  it('a dependent release carrying a forged signature beside its own is refused at the commit point', () => {
+    const h = signedThenReleased(
+      { exposes: [G1], carries: [signatureOf(signTree(T)), 'sig(forged)'] },
+      []
+    )
+    expect(h.lastReason('q')).toBe('carries a signature this plan did not produce')
+    expect(h.commands('release')).toHaveLength(0)
+  })
+
+  it('a dependent release that exposes a signed commitment beside one its plan has not signed yet is refused at the commit point', () => {
+    const t = tree(offer('g2', 50n))
+    const h = signedThenReleased({ exposes: [G1, G2] }, [
+      { kind: 'sign', payload: signTree(t), witness: t }
+    ])
+    expect(h.lastReason('q')).toBe('exposes a commitment this plan has not signed')
+    expect(h.commands('release')).toHaveLength(0)
+  })
+
+  it('a cancellation of two commitments, one retired after its admission, is refused at the commit point', () => {
+    const config = makeConfig()
+    const h = new Harness({
+      ...config,
+      validators: [...config.validators, reads({ retires: [G1, G2] })],
+      policy: { ...config.policy, targets: [...config.policy.targets, LEAKY] }
+    })
+      .start()
+      .liveOffer(tree(offer('g1', 300n), offer('g2', 100n)))
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'cancel',
+        steps: [{ kind: 'tx', payload: encodeCall(LEAKY, 'cancelBoth', { args: {} }) }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.observe(G2, 100n)
+    h.finalize(h.block)
+    expect(h.entry(G1)?.state).toBe('live')
+    expect(h.entry(G2)?.state).toBe('retired')
+    h.drive()
+    expect(h.lastReason('cancel')).toBe('neutralizes a commitment the kernel does not own')
+    expect(h.broadcastsTo('cancelBoth')).toHaveLength(0)
   })
 })
 
@@ -477,6 +853,25 @@ describe('checks before every irreversible act', () => {
     expect(h.state.nextNonce).toBe(0)
   })
 
+  it('a supersession while a plan waits for the slot keeps it from signing once the slot frees', () => {
+    const h = new Harness().start()
+    const t = tree(offer('g1', 300n, { ratifier: W.setter }))
+    h.send({ type: 'Submit', plan: setterPlan('q', t) })
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xsetIsRootRatified').hash)
+    h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+    h.simulate()
+    h.advance('q')
+    h.simulate()
+    expect(h.state.plans.q?.phase).toBe('await-slot')
+    h.send({ type: 'Submit', plan: liquidationPlan('next', { supersedes: 'q' }) })
+    h.sign()
+    h.flush()
+    h.broadcast()
+    expect(h.commands('sign').filter(c => c.intentId === 'q')).toHaveLength(1)
+  })
+
   it('a simulation that ages past the lag bound while signing is redone, and the signed bytes never leave', () => {
     const h = new Harness().start()
     h.send({ type: 'Submit', plan: liquidationPlan('liq') })
@@ -489,6 +884,44 @@ describe('checks before every irreversible act', () => {
     expect(h.pending('simulate')).toHaveLength(1)
     expect(h.notices('liq')).toEqual(['admitted'])
   })
+
+  it.each([
+    [
+      'a re-bid',
+      '0xexec',
+      () => {
+        const h = new Harness().start()
+        h.send({ type: 'Submit', plan: liquidationPlan('liq') })
+        h.drive()
+        h.stall()
+        h.simulate()
+        return h
+      }
+    ],
+    [
+      'a neutralizer',
+      '0xsetConsumed',
+      () => {
+        const h = new Harness().start().liveOffer()
+        h.send({ type: 'Stop' })
+        h.simulate()
+        return h
+      }
+    ]
+  ])(
+    'a simulation that ages past the lag bound while %s is signed is redone, and the signed bytes never leave',
+    (_, prefix, simulated) => {
+      const h = simulated()
+      const signed = () => h.candidates().filter(c => c.hash.startsWith(prefix))
+      const before = signed()
+      expect(h.pending('sign')).toHaveLength(1)
+      h.head()
+      h.head()
+      h.sign()
+      expect(signed()).toEqual(before)
+      expect(h.pending('simulate')).toHaveLength(1)
+    }
+  )
 
   it.each(['hash', 'raw', 'bid', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas'] as const)(
     'refuses a signer completion missing %s before recording a nonce or dispatching bytes',
@@ -941,6 +1374,16 @@ describe('what a plan read and what its own effect changed', () => {
       'evidence names no basis'
     ],
     [
+      'evidence whose second fact names no basis',
+      {
+        evidence: [
+          { id: 'g', version: 'v', basis: { block: 1, blockHash: '0x1' } },
+          { id: 'f', version: 'v' }
+        ]
+      },
+      'evidence names no basis'
+    ],
+    [
       'evidence whose basis is neither a block nor an observation time',
       { evidence: [{ id: 'f', version: 'v', basis: { observedAt: -1 } }] },
       'evidence basis is neither a block nor an observation time'
@@ -1336,7 +1779,7 @@ describe('compensation', () => {
     h.advance('q')
     h.simulate(false)
     for (let i = 0; i < 3; i++) h.simulate(false)
-    expect(h.entry(G1)).toMatchObject({ state: 'live', stuck: true })
+    expect(h.entry(G1)).toMatchObject({ state: 'live', exhausted: true })
     expect(h.state.lifecycle).toMatchObject({ kind: 'recovering', reason: 'compensation_failed' })
     expect(h.notices('q')).toEqual(['admitted', 'advanced', 'compensating', 'failed'])
     h.tick(60_000)
@@ -1392,7 +1835,7 @@ describe('compensation', () => {
       kind: 'recovering',
       reason: 'a commitment stayed owed its withdrawal past the recovery bound'
     })
-    expect(h.entry(G1)).toMatchObject({ recoveryAttempts: 1, stuck: false })
+    expect(h.entry(G1)).toMatchObject({ recoveryAttempts: 1, exhausted: false })
   })
 
   it('enters bounded recovery once a neutralizer the node rejected stays refused for a stale simulation past the bound', () => {
@@ -1427,7 +1870,7 @@ describe('compensation', () => {
       kind: 'recovering',
       reason: 'a commitment stayed owed its withdrawal past the recovery bound'
     })
-    expect(h.entry(G1)).toMatchObject({ state: 'revoking', stuck: false })
+    expect(h.entry(G1)).toMatchObject({ state: 'revoking', exhausted: false })
   })
 
   it('never stops the withdrawal clock for a neutralizer that won its nonce but reverted', () => {

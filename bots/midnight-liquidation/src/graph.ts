@@ -2,7 +2,7 @@ import type { Backoff, Bot, KernelView } from '@repo/controller'
 import type { GraphBuilder, Keyed, KeyedWrite, Node, Stream } from '@repo/engine'
 import type { KernelHead, KernelHostOptions } from '@repo/kernel'
 import type { Logger } from '@repo/kit'
-import type { PairCurve } from '@repo/swaps'
+import type { PairCurve, QuoteOutcome } from '@repo/swaps'
 
 import { defineBot, isBackedOff, isBusy, logBackoff, logTasks, tasks } from '@repo/controller'
 import { emitTo, every, keyedLevel, lane, latest, watch } from '@repo/engine'
@@ -17,7 +17,9 @@ import type { PrepareDeps } from './prepare'
 import type { RouteRequest, RouteResolution, RouteSources } from './routes'
 import type { PlanSkipLog } from './runner/plan-skip-log'
 import type { LiquidatorSettings } from './settings'
+import type { LiquidationPlan } from './sizing/plan'
 import type { WorldDeps } from './sources'
+import type { LensOut } from './state/lens.sol'
 import type { TickStats } from './stats'
 
 import { listedAt } from './discovery/markets'
@@ -56,7 +58,11 @@ export type LiquidatorDeps = Readonly<{
   refreshPrices: () => Promise<PriceSnapshot>
   /** Where the route and curve levels the bids price against come from. */
   routes: Omit<RouteSources, 'venues'>
-  quoteFor: PrepareDeps['quoteFor']
+  quoteFor: (
+    plan: LiquidationPlan,
+    out: LensOut,
+    context: Readonly<{ label: string; signal: AbortSignal }>
+  ) => Promise<QuoteOutcome>
   simulate: PrepareDeps['simulate']
   readFees: FeeReads
   /** The clock preparations price and stamp their sends at. */
@@ -500,11 +506,10 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, declared: Declared) => {
   const world = declareWorld(b, declared)
   const { positions, sizing, liquidatable } = world
   const candidates = world.bids
-  const prepareDeps: PrepareDeps = {
+  const prepareDeps: Omit<PrepareDeps, 'quoteFor'> = {
     executor: settings.executor,
     sizing: settings.sizing,
     minSurplusBps: settings.minSurplusBps,
-    quoteFor: deps.quoteFor,
     encode: ({ market, borrower, plan, swap }) =>
       encodeLiquidationExec({
         executor: settings.executor,
@@ -538,10 +543,12 @@ const declare = defineBot(LIQUIDATOR_GRAPH, (b, declared: Declared) => {
     prepare: {
       lane: lane('venue', { ...settings.venue, queue: PREPARE_QUEUE }),
       timeoutMs: PREPARE_TIMEOUT_MS,
-      handle: async request => {
+      handle: async (request, { signal }) => {
         const { reading, pricing } = request.input
+        const quoteFor: PrepareDeps['quoteFor'] = (plan, out, label) =>
+          deps.quoteFor(plan, out, { label, signal })
         const answer = await tryCatch(
-          preparePosition({ ...request, input: reading }, pricing, prepareDeps)
+          preparePosition({ ...request, input: reading }, pricing, { ...prepareDeps, quoteFor })
         )
         if (!answer.error) return answer.data
         logger.warn('prepare.error', { id: request.key, reason: 'prepare_threw' })

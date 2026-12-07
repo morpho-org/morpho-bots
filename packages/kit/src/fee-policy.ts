@@ -9,7 +9,7 @@ const BUMP_DENOMINATOR = 1000n
 
 type Fees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
 
-type BumpResult = { kind: 'bump'; fees: Fees } | { kind: 'drop' }
+type BumpResult = { kind: 'bump'; fees: Fees } | { kind: 'capped' }
 
 function bumped(previous: bigint): bigint {
   const scaled = (previous * BUMP_NUMERATOR) / BUMP_DENOMINATOR
@@ -17,31 +17,28 @@ function bumped(previous: bigint): bigint {
 }
 
 /**
- * Computes the replacement fees for a stuck tx, or signals `drop` when either required fee bump
- * would exceed the operator's `maxFeePerGasWei` ceiling. Base-fee headroom is capped at the ceiling
+ * Computes the replacement fees for a stuck tx, or returns `capped` when either required fee bump
+ * would exceed `capPerGas`, the bid's own per-gas cap. Base-fee headroom is capped at `capPerGas`
  * rather than treated as a required bump. Pure.
- *
- * - new priority = max(prev × 1.125, prev + 1)
- * - new max = max(max(prev × 1.125, prev + 1), min(ceiling, baseFee × 2 + new priority))
  */
 export function bumpFees({
   maxFeePerGas,
   maxPriorityFeePerGas,
   baseFee,
-  maxFeePerGasWei
+  capPerGas
 }: {
   maxFeePerGas: bigint
   maxPriorityFeePerGas: bigint
   baseFee: bigint
-  maxFeePerGasWei: bigint
+  capPerGas: bigint
 }): BumpResult {
   const newPriority = bumped(maxPriorityFeePerGas)
   const bumpedMax = bumped(maxFeePerGas)
   const targetMax = baseFee * 2n + newPriority
-  const cappedTarget = targetMax < maxFeePerGasWei ? targetMax : maxFeePerGasWei
+  const cappedTarget = targetMax < capPerGas ? targetMax : capPerGas
   const newMax = bumpedMax > cappedTarget ? bumpedMax : cappedTarget
 
-  if (bumpedMax > maxFeePerGasWei || newPriority > maxFeePerGasWei) return { kind: 'drop' }
+  if (bumpedMax > capPerGas || newPriority > capPerGas) return { kind: 'capped' }
   return { kind: 'bump', fees: { maxFeePerGas: newMax, maxPriorityFeePerGas: newPriority } }
 }
 
@@ -58,16 +55,16 @@ const MAX_FIRST_TIP_WEI = 10n ** 9n
 const FIRST_TIP_DIVISOR = 4n
 
 /**
- * First-send fees from the current base fee under the cap `maxFeePerGasWei`: a tip of a quarter of
- * the cap rounded up, at most 1 gwei and at most `marketTip` (at least 1 wei), so a stuck send can
- * re-bid, and a 2×-base-fee headroom max within the cap. {@link bumpFees} drops once either required
- * fee bump would exceed the cap. Pure.
+ * First-send fees from the current base fee under the cap `capPerGas`: a tip of a quarter of the
+ * cap rounded up, at most 1 gwei and at most `marketTip` (at least 1 wei), so a stuck send can
+ * re-bid, and a 2×-base-fee headroom max within the cap. {@link bumpFees} returns `capped` once
+ * either required fee bump would exceed the cap. Pure.
  */
-export function initialFees(baseFee: bigint, maxFeePerGasWei: bigint, marketTip?: bigint): Fees {
-  const quarterTip = bigintMin(MAX_FIRST_TIP_WEI, mulDivUp(maxFeePerGasWei, 1n, FIRST_TIP_DIVISOR))
+export function initialFees(baseFee: bigint, capPerGas: bigint, marketTip?: bigint): Fees {
+  const quarterTip = bigintMin(MAX_FIRST_TIP_WEI, mulDivUp(capPerGas, 1n, FIRST_TIP_DIVISOR))
   const maxPriorityFeePerGas =
     marketTip === undefined ? quarterTip : bigintMin(quarterTip, marketTip === 0n ? 1n : marketTip)
-  const maxFeePerGas = bigintMin(baseFee * 2n + maxPriorityFeePerGas, maxFeePerGasWei)
+  const maxFeePerGas = bigintMin(baseFee * 2n + maxPriorityFeePerGas, capPerGas)
   return { maxFeePerGas, maxPriorityFeePerGas }
 }
 

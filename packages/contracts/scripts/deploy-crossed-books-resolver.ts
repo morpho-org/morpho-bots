@@ -2,6 +2,9 @@ import { CrossedBooksResolver } from '@repo/contracts'
 import { createPublicClient, createWalletClient, getAddress, http, isAddress, isHex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { base } from 'viem/chains'
+
+import { preflightDeploy } from './deploy-preflight'
+
 function required(name: string) {
   const value = process.env[name]?.trim()
   if (!value) throw new Error(`Missing required env var: ${name}`)
@@ -24,7 +27,12 @@ if (await publicClient.getCode({ address })) {
 }
 if (!(await publicClient.getCode({ address: factory })))
   throw new Error(`CREATE2 factory ${factory} is not deployed`)
-const hash = await wallet.sendTransaction({ to: factory, data: factoryData })
+const deploy = await preflightDeploy(publicClient, {
+  account: wallet.account.address,
+  to: factory,
+  data: factoryData
+})
+const hash = await wallet.sendTransaction(deploy)
 const receipt = await publicClient.waitForTransactionReceipt({ hash })
 if (receipt.status !== 'success') throw new Error(`Deploy tx reverted (${hash})`)
 

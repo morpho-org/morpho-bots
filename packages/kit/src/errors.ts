@@ -51,6 +51,18 @@ export class FinalityBeyondWindowError extends Error {
   }
 }
 
+/**
+ * A nonce read pinned to a block the kernel just read reached a node that has not seen that block,
+ * or does not hold it canonical: behind a load balancer, one backend can trail the one that served
+ * the head. The next poll reads a fresh head.
+ */
+export class LaggingNodeError extends Error {
+  constructor() {
+    super('the node has not caught up with the block the nonce read is pinned to')
+    this.name = 'LaggingNodeError'
+  }
+}
+
 /** A kernel setting is missing or out of range. The message names the setting, never its value. */
 export class InvalidKernelSettingError extends Error {
   constructor(

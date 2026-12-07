@@ -367,6 +367,42 @@ describe('nonces and the latch', () => {
     }
   )
 
+  it('a free slot goes to recovery before a step that waited longer', () => {
+    const h = new Harness().start()
+    for (const id of ['a', 'b', 'c']) h.send({ type: 'Submit', plan: liquidationPlan(id) })
+    h.simulate()
+    h.sign()
+    h.flush()
+    h.broadcast('rejected')
+    h.simulate()
+    h.sign()
+    h.flush()
+    h.broadcast()
+    expect(h.pending('sign')).toMatchObject([{ kind: 'fill', nonce: 0 }])
+    expect(h.state.plans.c?.phase).toBe('await-slot')
+  })
+
+  it('a fill whose simulation ages while it waits for the slot is simulated again, unsigned', () => {
+    const h = new Harness().start()
+    for (const id of ['a', 'b']) h.send({ type: 'Submit', plan: liquidationPlan(id) })
+    h.simulate()
+    h.sign()
+    h.flush()
+    h.broadcast('rejected')
+    const fills = (type: 'simulate' | 'sign') =>
+      h.commands(type).filter(c => c.intentId.startsWith('recovery:fill'))
+    expect(fills('simulate')).toHaveLength(1)
+    h.simulate()
+    expect(h.pending('sign').map(c => c.intentId)).toEqual(['b'])
+    const fill = Object.values(h.state.plans).find(p => p.recovery?.kind === 'fill')
+    expect(fill?.phase).toBe('await-slot')
+    h.head()
+    h.head()
+    h.sign()
+    expect(fills('sign')).toHaveLength(0)
+    expect(fills('simulate')).toHaveLength(2)
+  })
+
   it('an unrecorded pending transaction is an open obligation, never a clean stop', () => {
     const h = new Harness().start()
     const before = h.available('native')

@@ -152,7 +152,7 @@ describe('lifecycle', () => {
     expect(h.commands('flush').some(c => 'saga-2/0' in c.ledger.submissions)).toBe(false)
     h.crash()
     h.boot()
-    expect(querySubmission(h.state, 'saga-2/0')).toBe('unknown')
+    expect(querySubmission(h.state, 'saga-2/0')).toBe('none')
   })
 
   it('a crash after the first exposure keeps the submission record, so resubmission is refused', () => {

@@ -120,10 +120,9 @@ type FetchLike = (request: Request) => Promise<Response>
  * via a typed `openapi-fetch` client generated from the Markets Internal API spec. `openapi-fetch`
  * builds the URL, serializes the query, and parses/types the body; this wrapper keeps the bespoke
  * retry policy it does NOT provide via {@link fetchWithRetry} (429/5xx/network, honoring
- * `Retry-After`), with a per-request {@link REQUEST_TIMEOUT_MS} deadline. `client.GET` resolves on
- * 4xx/5xx (it only throws on network/abort), so `response.status`/`Retry-After` stay reachable. A
- * non-retryable failure throws; the caller catches it (logs `discover.error`) and writes the read as
- * failed, so no position becomes absent. `fetchImpl`/`sleep` are injectable for tests.
+ * `Retry-After`), with a per-request {@link REQUEST_TIMEOUT_MS} deadline. A non-retryable failure
+ * throws; the caller catches it (logs `discover.error`) and writes the read as failed, so no position
+ * becomes absent. `fetchImpl`/`sleep` are injectable for tests.
  *
  * `deps.url` is the fully-qualified endpoint URL from config; the client base URL is it minus the
  * fixed {@link LIQUIDATION_CANDIDATES_PATH} suffix (falling back to the origin). An operator override of
@@ -143,33 +142,43 @@ export function createApiCandidateSource(deps: {
   const baseUrl = deps.url.endsWith(LIQUIDATION_CANDIDATES_PATH)
     ? deps.url.slice(0, -LIQUIDATION_CANDIDATES_PATH.length)
     : new URL(deps.url).origin
-  const client = createClient<paths>({
-    fetch: deps.fetchImpl ?? fetch,
-    ...morphoApiClientOptions(baseUrl, deps.apiKey)
-  })
+  const fetchImpl = deps.fetchImpl ?? fetch
+  const client = createClient<paths>(morphoApiClientOptions(baseUrl, deps.apiKey))
 
   return async cursor => {
     let status: number | undefined
     const fetched = await tryCatch(
       fetchWithRetry(
         async () => {
-          const result = await client.GET(LIQUIDATION_CANDIDATES_PATH, {
-            params: {
-              query: {
-                chain_ids: [deps.chainId],
-                health_factor_lte: deps.healthFactorLte,
-                // `include_matured` is always sent: a matured market is liquidatable regardless of
-                // health factor and the onchain gate liquidates on maturity, so those positions must
-                // be in the candidate set even when their health factor sits above `healthFactorLte`.
-                include_matured: 'true',
-                limit: deps.limit ?? PAGE_LIMIT,
-                ...(cursor ? { cursor } : {})
-              }
-            },
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-          })
-          status = result.response.status
-          return result
+          let response: Response | undefined
+          const result = await tryCatch(
+            client.GET(LIQUIDATION_CANDIDATES_PATH, {
+              params: {
+                query: {
+                  chain_ids: [deps.chainId],
+                  health_factor_lte: deps.healthFactorLte,
+                  // `include_matured` is always sent: a matured market is liquidatable regardless of
+                  // health factor and the onchain gate liquidates on maturity, so those positions must
+                  // be in the candidate set even when their health factor sits above `healthFactorLte`.
+                  include_matured: 'true',
+                  limit: deps.limit ?? PAGE_LIMIT,
+                  ...(cursor ? { cursor } : {})
+                }
+              },
+              signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+              fetch: async request => (response = await fetchImpl(request))
+            })
+          )
+          if (!result.error) {
+            status = result.data.response.status
+            return result.data
+          }
+          // openapi-fetch throws a SyntaxError only for a 2xx body that isn't JSON. A non-2xx goes to
+          // the status policy whatever its body; any other throw is a network failure.
+          if (!response || (response.ok && !(result.error instanceof SyntaxError)))
+            throw result.error
+          status = response.status
+          return { response }
         },
         { label: 'liquidation-candidates', sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
       )

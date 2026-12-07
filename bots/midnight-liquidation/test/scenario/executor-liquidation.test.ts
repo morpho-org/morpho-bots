@@ -340,6 +340,14 @@ describe('executorLiquidationValidator on Midnight', () => {
     }
     const data = exec({ market: loanAsCollateral, plan: { ...swap, steps: [] } })
     expect(read(tx(data)).ok).toBe(true)
+    const repayExact = exec({
+      market: loanAsCollateral,
+      seizedAssets: 0n,
+      repaidUnits: 700_000n,
+      postMaturityMode: true,
+      plan: { ...swap, steps: [] }
+    })
+    expect(read(tx(repayExact)).ok).toBe(true)
   })
 
   it('claims only transactions to the Executor', () => {

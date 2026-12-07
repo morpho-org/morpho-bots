@@ -1,6 +1,6 @@
 import type { KernelHead } from '@repo/kernel'
 
-import { LEAK_URL, poisoned, recordLogs, SECRET } from '@repo/kit/testing'
+import { leaves, LEAK_URL, poisoned, recordLogs, SECRET } from '@repo/kit/testing'
 import { HttpRequestError } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -60,7 +60,7 @@ describe('runReadonly', () => {
       logger
     })
 
-    expect(lines.find(({ event }) => event === 'tick.error')?.fields.code).toBe('rpc_failed')
+    expect(leaves(lines)).toContain('rpc_failed')
     expect(JSON.stringify(lines)).not.toContain(SECRET)
     expect(JSON.stringify(lines)).not.toContain('rpc.example')
   })

@@ -7,9 +7,9 @@ import { base, mainnet } from 'viem/chains'
 
 import { InvalidConfigError } from './errors'
 
-// Chains this bot supports. VaultV2 addresses come from VAULT_WHITELIST and the Blue
-// deployment addresses are resolved by chainId inside blue-sdk-viem's fetchers, so an entry here is
-// just the viem chain. loadConfig fails loud for any CHAIN_ID not present here.
+// Chains this bot supports. VaultV2 addresses come from VAULT_WHITELIST and the Blue deployment
+// addresses from blue-sdk's `getChainAddresses`, so an entry here is just the viem chain.
+// loadConfig fails loud for any CHAIN_ID not present here.
 const CHAIN_MAP: Record<number, Chain> = {
   [mainnet.id]: mainnet,
   [base.id]: base
@@ -32,10 +32,10 @@ const MIN_READ_VALID_MS = 60_000
 /** How long a vault read authorizes acts, at a read every `intervalMs`. */
 export const readValidMs = (intervalMs: number) =>
   Math.max(READ_HOLDS_INTERVALS * intervalMs, MIN_READ_VALID_MS)
-// ApyRange fires only when some market's implied borrow-APY move exceeds this (bips).
+// `apy-range` fires only when some market's implied borrow-APY move exceeds this (bips).
 const DEFAULT_MIN_APY_DELTA_BIPS = 25
-// EqualizeUtilizations fires only when some market's utilization deviates from the vault-wide
-// target by more than this (bips).
+// `equalize-utilizations` fires only when some market's realized utilization move exceeds this
+// (bips).
 const DEFAULT_MIN_UTILIZATION_DELTA_BIPS = 250
 
 type Env = Record<string, string | undefined>
@@ -53,7 +53,7 @@ export type Config = {
   reallocationIntervalMs: number
   minApyDeltaBips: number
   minUtilizationDeltaBips: number
-  /** Whether ApyRange may park excess deallocations in the vault's idle balance. */
+  /** Whether `apy-range` may park excess deallocations in the vault's idle balance. */
   allowIdleReallocation: boolean
   /** Read, plan, and simulate as normal, but never submit — the operator ramp-up mode. */
   dryRun: boolean

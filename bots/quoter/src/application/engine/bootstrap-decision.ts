@@ -78,7 +78,6 @@ type Planned =
       diagnostics?: BootstrapDecisionDiagnostics
     }>
 
-/** Today's planning pass for one market: the transitions that need no reference, then sizing. */
 const planBootstrap = (
   input: Omit<BootstrapInput, 'view' | 'prepare'>,
   position: Extract<BootstrapReading['position'], { ok: true }>['value']
@@ -160,7 +159,7 @@ const invalidateAction = (reason: string) =>
   reason === 'loss-factor-mismatch' ? 'lend-halted' : 'invalidate'
 
 /**
- * One bootstrap market's decision, in today's order: the position read, maturity, the transitions
+ * One bootstrap market's decision, checked in order: the position read, maturity, the transitions
  * that need no reference, then sizing at the reference. A publication is prepared against the
  * complete book first; a live group that already matches is kept, and anything else is replaced by
  * one act that cancels the market's groups and publishes the prepared offer.
@@ -248,7 +247,6 @@ const targetOf = (config: ValidBootstrapConfig, rate: BootstrapRate) => {
   }
 }
 
-/** The planned decision of a market whose position read, as today's mutation pass took it. */
 const decided = (
   input: BootstrapInput,
   { decision, diagnostics }: Extract<Planned, { decision: PositionBootstrapDecision }>,
@@ -307,7 +305,7 @@ const boundBySpendableCash = (diagnostics: BootstrapDecisionDiagnostics | undefi
  * A publication that could not be prepared: an empty rate window, or a cash-bound buy the Router
  * refused as below its minimum size, withholds it, cancelling what is live; a preparation that read
  * behind the world keeps what is live for the next poll; anything else could not prove the
- * publication safe, which halts the bot as before.
+ * publication safe, which halts the bot.
  */
 const unprepared = (
   prepare: BootstrapInput['prepare'],

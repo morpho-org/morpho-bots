@@ -7,6 +7,7 @@ import { isChainFact } from '@repo/kernel'
 import type { FactNode, FactReading, KernelDomain } from './act'
 
 import { advance, factOf } from './act'
+import { acceptsNewWork } from './view'
 
 /** An advance the workflow sent the kernel: a parked plan's next stage, on facts read at `block`. */
 export type WorkflowEvent = Readonly<{ intentId: string; stage: number; block: number }>
@@ -18,8 +19,9 @@ type Parked = Readonly<
 
 type Workflow = Readonly<{
   parked: readonly Parked[]
+  accepting: boolean
   facts: Readonly<Record<string, Keyed<unknown>>>
-  /** Per parked plan, the advance last sent for it, so the same evidence is never sent twice. */
+  /** Per parked plan, the fingerprint of the advance last sent for it. */
   sent: Readonly<Record<string, string>>
 }>
 
@@ -124,10 +126,14 @@ export const declareWorkflow = <D extends string>(
       ...Object.fromEntries(options.facts.map((node, i) => [`fact${i}`, watch(node)]))
     },
     emits: [requests, events],
-    initial: { parked: [], facts: {}, sent: {} },
+    initial: { parked: [], accepting: false, facts: {}, sent: {} },
     applyInput: (workflow, input) => {
-      if (input.from === 'kernel')
-        return { state: { ...workflow, parked: parkedOf(input.value.value) } }
+      if (input.from === 'kernel') {
+        const kernel = input.value.value
+        const accepting = kernel !== undefined && acceptsNewWork(kernel)
+        const sent = accepting && !workflow.accepting ? {} : workflow.sent
+        return { state: { ...workflow, parked: parkedOf(kernel), accepting, sent } }
+      }
       const node = options.facts[Number(String(input.from).slice(4))]!
       const keyed = (input.value as { value?: Keyed<unknown> }).value
       const { [node.id]: _, ...facts } = workflow.facts

@@ -99,7 +99,7 @@ export type RunnerMeter = CoreMeter &
     ) => void
     /** What the sink reported spending on an append it completed. */
     journalSink: (cost: JournalAppendCost) => void
-    /** The run finished: stopped, halted or abandoned. Called once; its journal may still drain. */
+    /** The run finished: stopped, failed or abandoned. Called once; its journal may still drain. */
     finish: () => void
   }>
 
@@ -170,12 +170,16 @@ export type Runner = Readonly<{
   record<T>(node: Node<T>): NodeRecord<T>
   /** Starts the graph's clocks, and its wakes as each expiry a node carries passes. */
   start(): void
-  /** Aborts every effect and resolves once each has settled; nothing propagates after it. */
+  /**
+   * Aborts every effect and settles once each has settled and the journal, if any, has finalized or
+   * reached its I/O deadline (SPEC §9.3); rejects with the journal's failure if it had one. Nothing
+   * propagates after it.
+   */
   abandon(): Promise<void>
   /**
    * Resolves with the value an effect stopped the runner with. Rejects, once every running effect
-   * has settled, with a failure inside a recovery scope or in a graph without any; with a
-   * {@link GraphFailedError} once the recovery scopes wound down after a failure outside them.
+   * has settled, with a failure inside the recovery scope or in a graph without one; with a
+   * {@link GraphFailedError} once the recovery scope wound down after a failure outside it.
    */
   stopped: Promise<unknown>
 }>
@@ -225,7 +229,7 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
   let expiryTimer: ReturnType<typeof setTimeout> | undefined
   const { recoveries } = graph[layout]
   const members = new Set(recoveries.flatMap(recovery => recovery.members))
-  /** Set once a failure outside every recovery scope leaves only their members running. */
+  /** Set once a failure outside the recovery scope leaves only its members running. */
   let degraded: { error: unknown; origin: string } | undefined
   /** Where the work under way would fail: an operator, or the effect being routed or started. */
   let origin: string | undefined
@@ -806,7 +810,7 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
     enqueue(writes.map(accept))
   }
 
-  /** A clean stop keeps queued {@link EffectSpec.finishOnStop} work and settles once it has run. */
+  /** A clean stop keeps queued `finishOnStop` work and settles once it has run. */
   let shutdown: Promise<void> | undefined
   const settleAndFinalize = async () => {
     while (settling.size > 0) await Promise.allSettled(settling)
@@ -841,7 +845,7 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
     append(entry)
   }
 
-  const halt = (error: unknown, at: string | undefined, step: Step | undefined) => {
+  const stopAtOnce = (error: unknown, at: string | undefined, step: Step | undefined) => {
     journalFailure(error, at, step)
     void abandon().then(
       () => rejectStopped(error),
@@ -850,10 +854,10 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
   }
 
   /**
-   * A failure outside every recovery scope leaves only the recovery scopes running: it reruns the
-   * step it rolled back without the rest, so each scope winds down from the state that step left,
-   * then pushes what winds each down, in declaration order, all before any effect starts, so one
-   * scope stopping at once never drops another's wind-down. Any other failure stops now.
+   * A failure outside the recovery scope leaves only the scope running: it reruns the step it rolled
+   * back, if any, without the rest, so the scope winds down from the state that step left, then
+   * pushes what winds it down before any effect starts. Once the graph is degraded, a later failure
+   * outside the scope is ignored; any other failure stops now.
    */
   const fail = (error: unknown, at?: string, retry?: Step) => {
     if (finished) return
@@ -862,7 +866,7 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
     handlingFailure = true
     try {
       if (recoveries.length === 0 || degraded || at === undefined || members.has(at))
-        return halt(error, at, retry)
+        return stopAtOnce(error, at, retry)
       journalFailure(error, at, retry)
       degraded = { error, origin: at }
       core.keepOnly(members)
@@ -884,7 +888,7 @@ export const createRunner = (graph: Graph, options: RunnerOptions = {}): Runner 
       } catch (cause) {
         const step = rolledBack
         rolledBack = undefined
-        halt(cause, origin, step)
+        stopAtOnce(cause, origin, step)
         origin = undefined
         return
       }

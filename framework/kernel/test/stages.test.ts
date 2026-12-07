@@ -8,11 +8,13 @@ import {
   cancel,
   FEE,
   FRESH_UNTIL,
+  liquidationPlan,
   makeConfig,
   offer,
   publish,
   ratify,
   setterPlan,
+  signatureOf,
   signTree,
   transfer,
   tree,
@@ -128,6 +130,13 @@ describe('a workflow across stages', () => {
     expect(h.notices('q').at(-1)).toBe('stalled')
     expect(reasons(h, 'q').at(-1)).toBe('evidence names no block')
     expect(published(h)).toHaveLength(0)
+  })
+
+  it('advances a stage on an explicit empty evidence list as on none', () => {
+    const { h } = ratified()
+    h.advance('q', { evidence: [] })
+    expect(h.notices('q').at(-1)).toBe('advanced')
+    expect(published(h)).toHaveLength(1)
   })
 
   it('stalls a stage whose evidence shadows the methods the kernel reads it with', () => {
@@ -396,6 +405,162 @@ describe('a workflow across stages', () => {
     h.tick(3_700_000)
     expect(fnOf(h.pending('simulate')[0]?.payload)).toBe('setConsumed')
   })
+
+  it('a release of an offer that a cancellation is revoking is refused at the commit point', () => {
+    const h = new Harness().start()
+    const T = tree(offer('g1', 300n))
+    const release: ReleasePayload = {
+      kind: 'release',
+      channel: 'midnight-api',
+      message: { root: treeRoot(T), signature: `sig(${treeRoot(T)})` }
+    }
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [
+          { kind: 'sign', payload: signTree(T), witness: T },
+          { kind: 'release', payload: release, witness: T },
+          { kind: 'release', payload: release, witness: T }
+        ],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.sign()
+    h.flush()
+    h.release()
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'c',
+        steps: [{ kind: 'tx', payload: cancel() }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.drive()
+    expect(h.entry(G1)?.state).toBe('revoking')
+    h.head()
+    h.advance('q')
+    h.flush()
+    h.release()
+    expect(h.commands('release')).toHaveLength(1)
+    expect(h.lastReason('q')).toBe('exposes a commitment this plan has not signed')
+  })
+
+  it('a later publish of an offer that a cancellation is revoking is refused at the commit point', () => {
+    const h = new Harness().start()
+    const T = tree(offer('g1', 300n))
+    const published = publish(T, signatureOf(signTree(T)))
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [
+          { kind: 'sign', payload: signTree(T), witness: T },
+          { kind: 'tx', payload: published, witness: T },
+          { kind: 'tx', payload: published, witness: T }
+        ],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.sign()
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xpublish').hash)
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'c',
+        steps: [{ kind: 'tx', payload: cancel() }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.drive()
+    expect(h.entry(G1)?.state).toBe('revoking')
+    h.head()
+    h.advance('q')
+    h.drive()
+    expect(h.lastReason('q')).toBe('exposes a commitment this plan has not signed')
+    expect(h.broadcastsTo('publish')).toHaveLength(1)
+  })
+
+  it.each(['live', 'retired'] as const)(
+    'a release of an offer that is %s goes out only while the offer is live',
+    state => {
+      const h = new Harness().start()
+      const t = tree(offer('g1', 300n))
+      const release: ReleasePayload = {
+        kind: 'release',
+        channel: 'midnight-api',
+        message: { root: treeRoot(t), signature: `sig(${treeRoot(t)})` }
+      }
+      h.send({
+        type: 'Submit',
+        plan: {
+          intentId: 'q',
+          steps: [
+            { kind: 'sign', payload: signTree(t), witness: t },
+            { kind: 'tx' },
+            { kind: 'release', payload: release, witness: t }
+          ],
+          notAfter: 1_000_000,
+          basisBlock: 0
+        }
+      })
+      h.sign()
+      h.materialize(signatures => publish(t, signatures[0]), t)
+      h.drive()
+      h.head()
+      h.mine(h.candidate('0xpublish').hash)
+      if (state === 'retired') {
+        h.observe(G1, 300n)
+        h.finalize(h.block)
+      }
+      expect(h.entry(G1)?.state).toBe(state)
+      h.advance('q')
+      h.flush()
+      expect(h.commands('release')).toHaveLength(state === 'live' ? 1 : 0)
+    }
+  )
+
+  it('a release holds the slot from its commit until its answer, so a waiting transaction signs after it', () => {
+    const h = new Harness().start()
+    const T = tree(offer('g1', 300n))
+    const release: ReleasePayload = {
+      kind: 'release',
+      channel: 'midnight-api',
+      message: { root: treeRoot(T), signature: `sig(${treeRoot(T)})` }
+    }
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'q',
+        steps: [
+          { kind: 'sign', payload: signTree(T), witness: T },
+          { kind: 'release', payload: release, witness: T }
+        ],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.send({ type: 'Submit', plan: liquidationPlan('a') })
+    h.simulate()
+    h.sign()
+    h.send({ type: 'Submit', plan: liquidationPlan('b') })
+    h.simulate()
+    h.flush()
+    h.broadcast()
+    expect(h.pending('sign')).toEqual([])
+    h.flush()
+    expect(h.pending('release')).toHaveLength(1)
+    expect(h.pending('sign')).toEqual([])
+    h.release()
+    expect(h.pending('sign').map(c => c.intentId)).toEqual(['b'])
+  })
 })
 
 describe('a reservation across stages', () => {
@@ -446,6 +611,44 @@ describe('a reservation across stages', () => {
     h.advance('q', { stage: 1, evidence: [desired(h)], observations: [seen()] })
     expect(reasons(h, 'q')).toEqual(['no executing plan'])
     expect(published(h)).toHaveLength(0)
+  })
+
+  it('a dependent step built beyond the whole envelope never goes out', () => {
+    const h = new Harness().start()
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'x',
+        steps: [{ kind: 'tx' }, { kind: 'tx', payload: transfer(100n, 'b') }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.materialize(() => transfer(101n, 'a'))
+    h.drive()
+    expect(h.notices('x')).toEqual(['admitted', 'abandoned'])
+    expect(h.broadcastsTo('transfer')).toHaveLength(0)
+  })
+
+  it('a dependent step cannot spend what an earlier step of its plan already committed', () => {
+    const h = new Harness().start()
+    h.send({
+      type: 'Submit',
+      plan: {
+        intentId: 'x',
+        steps: [{ kind: 'tx', payload: transfer(100n, 'a') }, { kind: 'tx' }],
+        notAfter: 1_000_000,
+        basisBlock: 0
+      }
+    })
+    h.drive()
+    h.head()
+    h.mine(h.candidate('0xtransfer').hash)
+    h.advance('x')
+    h.materialize(() => transfer(1n, 'b'))
+    h.drive()
+    expect(h.lastReason('x')).toBe('consumes beyond the admitted envelope')
+    expect(h.broadcastsTo('transfer')).toHaveLength(1)
   })
 
   it('a dependent step cannot spend the allowance a later known step was admitted with', () => {

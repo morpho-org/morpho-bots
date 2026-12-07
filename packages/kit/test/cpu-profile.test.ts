@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../src/logger'
 
 import { createCpuProfiler, summarizeProfile } from '../src/cpu-profile'
-import { poisoned, SECRET } from '../src/testing'
-import { about, leaves, lists } from './log-values'
+import { about, leaves, lists, poisoned, SECRET } from '../src/testing'
 
 const frame = (functionName: string, url: string) => ({
   functionName,

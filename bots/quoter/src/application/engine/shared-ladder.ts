@@ -45,8 +45,10 @@ export type SharedLadderReading = Readonly<{
   holdings: Read<
     Readonly<{
       retained: Readonly<Record<string, RetainedComponent>>
-      /** Each component's held groups, cancelled ones excluded. */
-      held: Readonly<Record<string, readonly Hex[]>>
+      /** Each component's held groups with the markets each funds, cancelled ones excluded. */
+      held: Readonly<
+        Record<string, readonly Readonly<{ groupId: Hex; marketIds: readonly Hex[] }>[]>
+      >
       componentOf: Readonly<Record<Hex, string>>
       withdrawing: boolean
       /** The components the running operation's tree publishes, as it desires them. */
@@ -128,7 +130,12 @@ export const sharedLadderReading = (
       held: Object.fromEntries(
         components.map(componentId => [
           componentId,
-          held.held.filter(group => group.componentId === componentId).map(group => group.groupId)
+          held.held
+            .filter(group => group.componentId === componentId)
+            .map(group => ({
+              groupId: group.groupId,
+              marketIds: group.offers.map(offer => offer.marketId)
+            }))
         ])
       ),
       componentOf: Object.fromEntries(
@@ -431,6 +438,8 @@ type Planned =
       ids: readonly string[]
       withdrawing: boolean
       running: boolean
+      /** Whether the change retires a held group funding a lend-halted or matured member. */
+      retiresUnpriced: boolean
     }>
 
 const plan = (input: SharedInput): Planned => {
@@ -622,7 +631,12 @@ const plan = (input: SharedInput): Planned => {
     idsOf,
     ids,
     withdrawing: holdings.withdrawing,
-    running: holdings.running !== undefined
+    running: holdings.running !== undefined,
+    retiresUnpriced: Object.keys(changed).some(componentId =>
+      (holdings.held[componentId] ?? []).some(group =>
+        group.marketIds.some(marketId => matured.includes(marketId) || halts.includes(marketId))
+      )
+    )
   }
 }
 
@@ -643,6 +657,18 @@ export const sharedPrepareRequest = (
     block: input.reading.block,
     components: planned.changed
   }
+}
+
+/**
+ * Whether a shared desk's change retires a held group funding a member it no longer prices, a
+ * lend-halted or matured one: that change withdraws the member's offers, so it goes before any
+ * redemption.
+ * @param input - The decision's inputs without the preparation's answer.
+ * @returns `true` while such a change waits.
+ */
+export const sharedReplacesFirst = (input: Omit<SharedInput, 'prepare'>) => {
+  const planned = plan({ ...input, prepare: { status: 'unrequested' } })
+  return !('early' in planned) && planned.retiresUnpriced
 }
 
 const decide = (

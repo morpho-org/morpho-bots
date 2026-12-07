@@ -1,5 +1,7 @@
 import type { Hex } from 'viem'
 
+import { MarketUtils } from '@morpho-org/midnight-sdk'
+
 import type {
   LadderDiagnostics,
   LadderMarketState,
@@ -11,6 +13,7 @@ import type { BootstrapDecisionDiagnostics } from '../../domain/position-bootstr
 import type { LadderBookSideCrossingReport, LadderGroupConsumption } from '../ladder/ladder-verbose'
 import type { OperatorAdapterOperation } from '../monitoring/operator-error-name.utils'
 import type { Outcome } from './decision'
+import type { RedemptionActPayload } from './redemption'
 
 /**
  * A decision is only ever `observed`, `failed`, or `halted`; `applied` (or `logged`, in a dry run)
@@ -79,7 +82,10 @@ export type MarketReport = Classification &
   Readonly<{
     marketId: Hex
     transactions?: readonly SettledTransaction[]
-    /** A shared lend budget's desk key and members; `marketId` is then its first member. */
+    /**
+     * A shared lend budget's desk key and members; `marketId` is then its first member, or the member
+     * a redemption withdraws from.
+     */
     deskId?: string
     marketIds?: readonly Hex[]
     /** A shared lend budget's facts and lend halts per member, reported as each market's own. */
@@ -168,7 +174,8 @@ export const BOOK_BUSY = 'book-busy'
  * The report of an ended act. A settled act reports what its payload carried, as applied (logged
  * in a dry run) unless it withdrew a failed market. One that did not settle failed at `act`, or at
  * `redeem` for a redemption, which leaves no quote stale, since another lender may withdraw first;
- * unless its market superseded it, which is only observed.
+ * unless its market superseded it, which is only observed. A redemption names the market it
+ * withdraws from, which on a shared desk is one member.
  * @param outcome - The ended act's outcome from the kernel.
  * @param market - The act's workflow, market, and whether the run is dry.
  * @param current - The market's current decision report, whose facts describe it after the act.
@@ -183,6 +190,9 @@ export const outcomeReport = (
   const { dry: _, ...identity } = market
   const base = {
     ...identity,
+    ...(outcome.kind === 'redeem' && {
+      marketId: MarketUtils.toId((outcome.payload as unknown as RedemptionActPayload).params)
+    }),
     ...(current?.facts ? { facts: current.facts } : {}),
     ...(current?.memberFacts ? { memberFacts: current.memberFacts } : {}),
     ...(current?.memberHalts ? { memberHalts: current.memberHalts } : {}),

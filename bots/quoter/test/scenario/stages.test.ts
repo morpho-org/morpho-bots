@@ -41,6 +41,7 @@ import { exposureSnapshot } from '../../src/application/engine/exposure'
 import { SETUP_CHECK_MONITOR_INTERVAL_MS } from '../../src/application/setup/setup-check.service'
 import { readinessVerdict } from '../../src/application/setup/setup-check.utils'
 import { ConfigService } from '../../src/config/config.service'
+import { ladderDeskKey } from '../../src/domain/ladder-desk'
 import { MARKET_FAILURE_BUDGET_CYCLES } from '../../src/domain/market-failure-budget'
 import { LadderAdapterError } from '../../src/errors'
 import { declareQuoter } from '../../src/graph'
@@ -289,6 +290,10 @@ const reads = (
     collateral?: bigint
     credit?: bigint
     withdrawable?: bigint
+    /** The one market `withdrawable` applies to; every market by default. */
+    withdrawableIn?: Hex
+    /** The one market whose loss factor departs from the accepted one, halting its lending. */
+    haltedIn?: Hex
     maturity?: bigint
     bookFails?: Hex
   } = {}
@@ -312,12 +317,16 @@ const reads = (
           credit: held.credit ?? 0n,
           debt: held.debt ?? 0n,
           loanCollateral: { assets: held.collateral ?? 10n, lltv: 1_000_000_000_000_000_000n },
-          lossFactor: 0n,
+          lossFactor: held.haltedIn?.toLowerCase() === id.toLowerCase() ? 7n : 0n,
           maturity: held.maturity ?? market.maturity,
           tickSpacing: 4,
           continuousFee: 0,
-          params: market,
-          withdrawable: held.withdrawable ?? 0n,
+          params: id.toLowerCase() === memberId.toLowerCase() ? memberMarket : market,
+          withdrawable:
+            held.withdrawableIn === undefined ||
+            held.withdrawableIn.toLowerCase() === id.toLowerCase()
+              ? (held.withdrawable ?? 0n)
+              : 0n,
           redeemableCredit: held.credit ?? 0n
         }
       })
@@ -422,6 +431,8 @@ const quoter = async (
       collateral?: bigint
       credit?: bigint
       withdrawable?: bigint
+      withdrawableIn?: Hex
+      haltedIn?: Hex
       maturity?: bigint
       bookFails?: Hex
     }
@@ -479,13 +490,21 @@ const quoter = async (
   const config = ConfigService.from({
     ...environment,
     ...overrides.environment,
-    MARKET_IDS: [marketId, ...(overrides.shared ? [memberId] : (overrides.others ?? []))].join(','),
+    MARKET_IDS: [
+      marketId,
+      ...(overrides.shared ? [memberId] : []),
+      ...(overrides.others ?? [])
+    ].join(','),
     LADDER_MARKETS: JSON.stringify(
       overrides.shared
         ? {
             ...sharedFields,
             sharedLendBudget: true,
-            markets: [{ marketId }, { marketId: memberId }]
+            markets: [
+              { marketId },
+              { marketId: memberId },
+              ...(overrides.others ?? []).map(id => ({ marketId: id, sharedLendBudget: false }))
+            ]
           }
         : markets
     )
@@ -576,6 +595,7 @@ const quoter = async (
   const stops: MonitoringEvent[] = []
   const setups: MonitoringEvent[] = []
   const cycles: MonitoringEvent[] = []
+  const redemptions: MonitoringEvent[] = []
   const engine: QuoterEngine = await startQuoterEngine({
     config,
     clients: createReadClients(config),
@@ -610,6 +630,7 @@ const quoter = async (
       if (event.event === 'kernel.advance') advances.push(event)
       if (event.event === 'kernel.stopped') stops.push(event)
       if (event.event === 'cycle.completed') cycles.push(event)
+      if (event.event === 'position.redeemed') redemptions.push(event)
       if (event.event.startsWith('setup.')) setups.push(event)
     },
     now: () => clock.at
@@ -628,6 +649,7 @@ const quoter = async (
     stops,
     setups,
     cycles,
+    redemptions,
     setRate: (next: bigint) => {
       rate = next
     }
@@ -978,6 +1000,45 @@ describe('a redemption of withdrawable credit', () => {
     expect(run.stops).toHaveLength(0)
   })
 
+  test("quotes a shared desk on a read after its member's redemption reverts, before it retries", async () => {
+    const chain = new HeldChain()
+    const mempool = getChainAddress(CHAIN_ID, 'midnightMempool')
+    const publishedAtAttempt: number[] = []
+    let release = () => {}
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const run = await quoter({
+      shared: true,
+      chain,
+      held: { credit: 4n, withdrawable: 100n, withdrawableIn: memberId },
+      preparing: () => gate,
+      simulate: payload => {
+        if (!payload.data.startsWith(WITHDRAW)) return true
+        publishedAtAttempt.push(chain.sentTo(mempool).length)
+        return false
+      }
+    })
+    running.push(run.engine)
+    await until(() => publishedAtAttempt.length === 1, 'the reverted redemption')
+    for (let poll = 0; poll < 15; poll += 1) {
+      chain.mine()
+      chain.finalize()
+      run.clock.at += A_READ_APART * 3
+      await sleep(100)
+    }
+    expect(publishedAtAttempt).toEqual([0])
+    release()
+    for (let poll = 0; publishedAtAttempt.length < 2; poll += 1) {
+      if (poll === 50) throw new Error('timed out waiting for the retried redemption')
+      chain.mine()
+      chain.finalize()
+      run.clock.at += A_READ_APART * 3
+      await sleep(100)
+    }
+    expect(publishedAtAttempt[1]).toBeGreaterThan(0)
+  })
+
   test('redeems credit that turned withdrawable mid-publication only once the publication ends', async () => {
     const held: { credit: bigint; withdrawable: bigint; gate?: Promise<void> } = {
       credit: 40n,
@@ -1040,6 +1101,171 @@ describe('a redemption of withdrawable credit', () => {
     running.push(run.engine)
     await until(() => run.chain.sentTo(setter).length === 1, 'the ratification')
     expect(run.chain.sentTo(midnight)).toHaveLength(0)
+  })
+
+  test("redeems a shared desk's member at par once another desk frees the book, withdrawing the desk's offers first", async () => {
+    const other: Hex = `0x${'22'.repeat(32)}`
+    const rates = new Map<string, bigint>()
+    const references: ReferenceRates = async markets =>
+      markets.map(item => ({
+        ok: true,
+        value: {
+          mode: 'static',
+          rateBps: rates.get(item.marketId.toLowerCase()) ?? 500n,
+          observationId: 'hour:1'
+        }
+      }))
+    const held = { credit: 4n, withdrawable: 0n, withdrawableIn: memberId }
+    const events: ActEvent[] = []
+    const run = await quoter({
+      shared: true,
+      others: [other],
+      totalExposure: 300n,
+      references,
+      held,
+      onEvent: event => events.push(event)
+    })
+    running.push(run.engine)
+    const desk = ladderDeskKey([marketId, memberId])
+    const settled = () => run.notices.filter(notice => notice.notice === 'settled').length
+    const redemptions = () =>
+      run.chain
+        .sentTo(midnight)
+        .filter(hash => run.chain.payloads.get(hash)!.data.startsWith(WITHDRAW))
+    const mining = setInterval(() => run.chain.mine(), 200)
+    await until(() => settled() === 2, 'both desks live').finally(() => clearInterval(mining))
+    const cancels = run.chain.sentTo(midnight).length
+    rates.set(other.toLowerCase(), 600n)
+    run.engine.refresh()
+    await until(() => run.chain.sentTo(midnight).length === cancels + 1, 'the other desk’s cancel')
+    const sinceLive = events.length
+    held.withdrawable = 100n
+    run.engine.refresh()
+    await until(
+      () => run.chain.sentTo(midnight).length === cancels + 2,
+      'the shared desk’s withdrawal while the other desk holds the book'
+    )
+    expect(
+      events
+        .slice(sinceLive)
+        .flatMap(event =>
+          event.type === 'submitted' && event.key === desk ? [event.act.condition] : []
+        )
+    ).toEqual(['book-busy'])
+    expect(redemptions()).toHaveLength(0)
+    for (let block = 0; redemptions().length === 0; block += 1) {
+      if (block === 50)
+        throw new Error('timed out waiting for the redemption once the book is free')
+      run.chain.mine()
+      run.chain.finalize()
+      await sleep(200)
+    }
+    expect(redemptions()).toHaveLength(1)
+    expect(run.chain.payloads.get(redemptions()[0]!)).toMatchObject(
+      midnightRedemption(CHAIN_ID, maker, { market: memberMarket, units: 4n })
+    )
+    held.withdrawable = 0n
+    const freeing = setInterval(() => {
+      run.chain.mine()
+      run.chain.finalize()
+    }, 200)
+    try {
+      await until(() => run.redemptions.length === 1, 'the settled redemption')
+      expect(run.redemptions[0]).toMatchObject({
+        workflow: 'ladder',
+        marketId: memberId,
+        deskId: desk,
+        redeemedUnits: 4n,
+        txHash: redemptions()[0]
+      })
+      await until(
+        () => liveViewOf(run.engine.kernelState(), desk).live.length > 0,
+        'the shared desk republished after the redemption'
+      )
+    } finally {
+      clearInterval(freeing)
+    }
+    expect(redemptions()).toHaveLength(1)
+    expect(run.notices.filter(notice => notice.notice === 'refused')).toEqual([])
+    expect(run.engine.kernelState()?.lifecycle.kind).toBe('running')
+  })
+
+  test("redeems no member while another member's read fails, so the desk's failure budget still halts", async () => {
+    vi.useFakeTimers()
+    const clock = { at: Date.now() }
+    const ticking = setInterval(() => (clock.at += 100), 100)
+    const run = await scheduled(
+      quoter({
+        shared: true,
+        held: { bookFails: marketId, credit: 4n, withdrawable: 100n, withdrawableIn: memberId },
+        clock
+      })
+    )
+    running.push(run.engine)
+    const stopped = await scheduled(run.engine.stopped)
+    clearInterval(ticking)
+    expect(stopped).toMatchObject({ outcome: 'clean', halt: 'market-failure-budget: ladder' })
+    expect(run.chain.sentTo(midnight)).toHaveLength(0)
+  })
+
+  test("withdraws a lend-halted member's shared buys before it redeems another member", async () => {
+    const held: { credit: bigint; withdrawable: bigint; withdrawableIn: Hex; haltedIn?: Hex } = {
+      credit: 4n,
+      withdrawable: 0n,
+      withdrawableIn: memberId
+    }
+    const events: ActEvent[] = []
+    let published: readonly string[] = []
+    const retiredAtRedemption: boolean[] = []
+    const run = await quoter({
+      shared: true,
+      held,
+      onEvent: event => {
+        events.push(event)
+        if (event.type !== 'submitted' || event.act.kind !== 'redeem') return
+        const { entries } = run.engine.kernelState()!
+        retiredAtRedemption.push(
+          published.every(id => {
+            const entry = entries[id]
+            return (
+              entry === undefined || entry.state === 'retired' || entry.neutralizedAt !== undefined
+            )
+          })
+        )
+      }
+    })
+    running.push(run.engine)
+    const desk = ladderDeskKey([marketId, memberId])
+    const redemptions = () =>
+      run.chain
+        .sentTo(midnight)
+        .filter(hash => run.chain.payloads.get(hash)!.data.startsWith(WITHDRAW))
+    const mining = setInterval(() => {
+      run.chain.mine()
+      run.chain.finalize()
+    }, 200)
+    try {
+      await until(() => run.notices.some(notice => notice.notice === 'settled'), 'the desk live')
+      published = liveViewOf(run.engine.kernelState(), desk).live.flatMap(commitment =>
+        (commitment.detail as { buy: boolean }).buy ? [commitment.id] : []
+      )
+      expect(published).not.toHaveLength(0)
+      const sinceLive = events.length
+      held.haltedIn = marketId
+      held.withdrawable = 100n
+      run.engine.refresh()
+      await until(() => redemptions().length === 1, 'the redemption')
+      held.withdrawable = 0n
+      expect(retiredAtRedemption).toEqual([true])
+      const acts = events
+        .slice(sinceLive)
+        .flatMap(event => (event.type === 'submitted' && event.key === desk ? [event.act] : []))
+      expect(acts.map(act => act.condition)).toEqual(['resize: buys', 'redeem: 4 units'])
+      const { target } = acts[0]!.payload as { target: { buys: readonly LadderQuoteSet[] } }
+      expect(target.buys.map(quote => quote.marketId)).toEqual([memberId])
+    } finally {
+      clearInterval(mining)
+    }
   })
 })
 
@@ -1257,7 +1483,7 @@ describe('the holdings a sizing decision reads', () => {
       },
       consumedFinal: 0n,
       recoveryAttempts: 0,
-      stuck: false,
+      exhausted: false,
       compensate: false,
       affirmedAt: 0,
       ...(adopted ? { adopted: true as const } : {})
@@ -1773,9 +1999,50 @@ describe('a preparation and the world reads around it', () => {
 })
 
 describe('the decisions of a world read', () => {
-  /** The quoter's graph over a dry kernel, journaled, every poll `everyMs` apart. */
-  const declared = async (world: WorldReads) => {
-    const config = await ConfigService.load(environment)
+  /**
+   * The quoter's graph, journaled: over a dry kernel polled every 50 ms, or over a kernel on
+   * `live.chain` polled every `live.everyMs`, quoting each of `live.others` beside the default
+   * market.
+   */
+  const declared = async (
+    world: WorldReads,
+    live?: Readonly<{
+      chain: HeldChain
+      everyMs: number
+      others?: readonly Hex[]
+      /** Quotes the default market and {@link memberMarket} under one shared lend budget. */
+      shared?: true
+      onPrepare?: () => void
+      prepare?: Parameters<typeof declareQuoter>[1]['prepare']
+    }>
+  ) => {
+    const entry = {
+      ...JSON.parse(environment.LADDER_MARKETS)[0],
+      maximumTotalExposureAssets: '300'
+    }
+    const { marketId: _, ...sharedFields } = entry
+    const config = await ConfigService.load(
+      live?.shared
+        ? {
+            ...environment,
+            MARKET_IDS: `${marketId},${memberId}`,
+            LADDER_MARKETS: JSON.stringify({
+              ...sharedFields,
+              sharedLendBudget: true,
+              markets: [{ marketId }, { marketId: memberId }]
+            })
+          }
+        : live?.others
+          ? {
+              ...environment,
+              MARKET_IDS: [marketId, ...live.others].join(','),
+              LADDER_MARKETS: JSON.stringify([
+                entry,
+                ...live.others.map(id => ({ ...entry, marketId: id }))
+              ])
+            }
+          : environment
+    )
     const reports: { at: number; report: QuoterReport }[] = []
     const declare = () => {
       const g = createGraph('quoter')
@@ -1790,17 +2057,28 @@ describe('the decisions of a world read', () => {
         },
         redeemWithdrawable: true,
         signing: { chainId: CHAIN_ID, maker, signer: maker, ratifier: () => 'setter' },
-        kernel: dryHosting(config),
-        dry: true,
+        kernel: live
+          ? heldHosting(config, live.chain, { store: new MemoryStore() })
+          : dryHosting(config),
+        dry: live === undefined,
         reads: world,
         rates: async markets =>
           markets.map(() => ({
             ok: true,
             value: { mode: 'static', rateBps: 500n, observationId: 'hour:1' }
           })),
-        prepare: async () => ({ ok: false, errorName: 'PreparedNothing' }),
+        prepare:
+          live?.prepare ??
+          (async () => {
+            live?.onPrepare?.()
+            return { ok: false, errorName: 'PreparedNothing' }
+          }),
         validate: async () => {},
-        timing: { everyMs: 50, bootstrapEveryMs: 60_000, receiptTimeoutMs: 900_000 },
+        timing: {
+          everyMs: live?.everyMs ?? 50,
+          bootstrapEveryMs: 60_000,
+          receiptTimeoutMs: 900_000
+        },
         now: Date.now,
         onReport: report => reports.push({ at: Date.now(), report })
       })
@@ -1826,6 +2104,11 @@ describe('the decisions of a world read', () => {
       replayed: () => replay(declare().g.build(), journal),
       start: async () => {
         await graph.kernel.start(runner)
+        if (live)
+          await until(
+            () => runner.read(graph.kernel.nodes.state)?.lifecycle.kind === 'running',
+            'the kernel running'
+          )
         runner.push(graph.gate, true)
       }
     }
@@ -1833,6 +2116,10 @@ describe('the decisions of a world read', () => {
 
   const decided = (reports: readonly { report: QuoterReport }[]) =>
     reports.flatMap(({ report }) => (report.type === 'decided' ? report.decided : []))
+  const midnight = getChainAddress(CHAIN_ID, 'midnight')
+  const WITHDRAW = midnightRedemption(CHAIN_ID, maker, { market, units: 1n }).data.slice(0, 10)
+  const withdrawals = (chain: HeldChain) =>
+    chain.sentTo(midnight).filter(hash => chain.payloads.get(hash)!.data.startsWith(WITHDRAW))
 
   test('logs a redemption on a read-only run, and sends nothing', async () => {
     const run = await declared(reads({ credit: 40n, withdrawable: 100n }))
@@ -1851,6 +2138,231 @@ describe('the decisions of a world read', () => {
     expect(logged()).toHaveLength(1)
     await run.runner.abandon()
   })
+
+  test('quotes on a read after a redemption settles before it redeems again, however many polls pass, and holds while that quote fails', async () => {
+    const chain = new HeldChain()
+    const held: { credit: bigint; withdrawable: bigint; gate?: Promise<void> } = {
+      credit: 40n,
+      withdrawable: 100n
+    }
+    const withdrawalsAtPrepare: number[] = []
+    const run = await declared(reads(held), {
+      chain,
+      everyMs: 200,
+      onPrepare: () => withdrawalsAtPrepare.push(withdrawals(chain).length)
+    })
+    const mining = setInterval(() => {
+      chain.mine()
+      chain.finalize()
+    }, 20)
+    try {
+      await run.start()
+      await until(() => withdrawals(chain).length === 1, 'the redemption')
+      held.credit = 30n
+      let release = () => {}
+      held.gate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      await sleep(600)
+      release()
+      await until(() => withdrawalsAtPrepare.length > 0, 'the quote after the redemption')
+      expect(withdrawalsAtPrepare[0]).toBe(1)
+      await sleep(600)
+      expect(withdrawalsAtPrepare.length).toBeGreaterThan(1)
+      expect(withdrawals(chain)).toHaveLength(1)
+    } finally {
+      clearInterval(mining)
+    }
+    await run.runner.abandon()
+  })
+
+  test("quotes a shared desk on a read after its member's redemption settles, and holds while that quote fails", async () => {
+    const chain = new HeldChain()
+    const held: {
+      credit: bigint
+      withdrawable: bigint
+      withdrawableIn: Hex
+      gate?: Promise<void>
+    } = { credit: 40n, withdrawable: 100n, withdrawableIn: memberId }
+    const withdrawalsAtPrepare: number[] = []
+    const run = await declared(reads(held), {
+      chain,
+      everyMs: 200,
+      shared: true,
+      onPrepare: () => withdrawalsAtPrepare.push(withdrawals(chain).length)
+    })
+    const mining = setInterval(() => {
+      chain.mine()
+      chain.finalize()
+    }, 20)
+    try {
+      await run.start()
+      await until(() => withdrawals(chain).length === 1, 'the redemption')
+      held.credit = 30n
+      let release = () => {}
+      held.gate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      await sleep(600)
+      release()
+      await until(() => withdrawalsAtPrepare.length > 0, 'the quote after the redemption')
+      expect(withdrawalsAtPrepare[0]).toBe(1)
+      await sleep(600)
+      expect(withdrawals(chain)).toHaveLength(1)
+    } finally {
+      clearInterval(mining)
+    }
+    await run.runner.abandon()
+  })
+
+  test("redeems again once its own replacement goes, though another market's preparation never answers", async () => {
+    const other: Hex = `0x${'22'.repeat(32)}`
+    const chain = new HeldChain()
+    const preparation = setterPreparation(false)
+    const held = { credit: 40n, withdrawable: 100n, withdrawableIn: marketId }
+    let otherPreparing = false
+    const run = await declared(reads(held), {
+      chain,
+      everyMs: 60_000,
+      others: [other],
+      prepare: async (_, params, { ownership }) => {
+        if ((params as { marketId: Hex }).marketId.toLowerCase() !== other.toLowerCase())
+          return {
+            ok: true,
+            value: await preparation({ ...(params as object), ownership } as never)
+          }
+        otherPreparing = true
+        return new Promise(() => {})
+      }
+    })
+    const mining = setInterval(() => {
+      chain.mine()
+      chain.finalize()
+    }, 20)
+    try {
+      await run.start()
+      await until(() => withdrawals(chain).length === 1, 'the redemption')
+      held.credit = 30n
+      await until(() => withdrawals(chain).length === 2, 'the second redemption', 20_000)
+    } finally {
+      clearInterval(mining)
+    }
+    expect(otherPreparing).toBe(true)
+    const [, second] = withdrawals(chain)
+    const [publication] = chain.sentTo(getChainAddress(CHAIN_ID, 'midnightMempool'))
+    expect(publication).toBeDefined()
+    expect(chain.sent.indexOf(publication!)).toBeLessThan(chain.sent.indexOf(second!))
+    await run.runner.abandon()
+  }, 30_000)
+
+  test('quotes on a read requested after the redemption settled, not on a recomputed older one', async () => {
+    const chain = new HeldChain()
+    const held: { credit: bigint; withdrawable: bigint; gate?: Promise<void> } = {
+      credit: 40n,
+      withdrawable: 0n
+    }
+    let mining = true
+    const miner = setInterval(() => {
+      if (!mining) return
+      chain.mine()
+      chain.finalize()
+    }, 20)
+    const preparation = setterPreparation(false)
+    const run = await declared(reads(held), {
+      chain,
+      everyMs: 200,
+      prepare: async (_, params, { ownership }) => ({
+        ok: true,
+        value: await preparation({ ...(params as object), ownership } as never)
+      })
+    })
+    const mempool = getChainAddress(CHAIN_ID, 'midnightMempool')
+    try {
+      await run.start()
+      await until(() => chain.sentTo(mempool).length === 1, 'the publication')
+      held.withdrawable = 100n
+      await until(() => withdrawals(chain).length === 1, 'the redemption')
+      mining = false
+      held.credit = 5n
+      let release = () => {}
+      held.gate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      const ratified = chain.sentTo(setter).length
+      mining = true
+      await sleep(300)
+      release()
+      await until(() => withdrawals(chain).length === 2, 'the next redemption', 20_000)
+      const resize = chain.sentTo(setter)[ratified]
+      expect(resize).toBeDefined()
+      expect(chain.sent.indexOf(resize!)).toBeLessThan(chain.sent.indexOf(withdrawals(chain)[1]!))
+    } finally {
+      clearInterval(miner)
+    }
+    await run.runner.abandon()
+  }, 30_000)
+
+  test('quotes on the newest read requested since the redemption settled, not on a superseded one', async () => {
+    const chain = new HeldChain()
+    let repaidFrom = Number.POSITIVE_INFINITY
+    const held = {
+      withdrawable: 0n,
+      positionsRead: 0,
+      gate: undefined as Promise<void> | undefined,
+      get credit() {
+        return this.positionsRead >= repaidFrom ? 5n : 40n
+      }
+    }
+    let mining = true
+    const miner = setInterval(() => {
+      if (!mining) return
+      chain.mine()
+      chain.finalize()
+    }, 20)
+    const preparation = setterPreparation(false)
+    const run = await declared(reads(held), {
+      chain,
+      everyMs: 60_000,
+      prepare: async (_, params, { ownership }) => ({
+        ok: true,
+        value: await preparation({ ...(params as object), ownership } as never)
+      })
+    })
+    const mempool = getChainAddress(CHAIN_ID, 'midnightMempool')
+    try {
+      await run.start()
+      await until(() => chain.sentTo(mempool).length === 1, 'the publication')
+      await until(
+        () => run.runner.read(run.graph.acts.state)?.steady === true,
+        'the published book steady'
+      )
+      mining = false
+      held.withdrawable = 100n
+      run.runner.push(run.graph.gate, true)
+      await until(() => withdrawals(chain).length === 1, 'the redemption')
+      let release = () => {}
+      held.gate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      const ratified = chain.sentTo(setter).length
+      repaidFrom = held.positionsRead + 3
+      chain.mine()
+      await sleep(200)
+      chain.finalize()
+      await sleep(200)
+      run.runner.push(run.graph.gate, true)
+      await sleep(200)
+      release()
+      mining = true
+      await until(() => withdrawals(chain).length === 2, 'the next redemption', 20_000)
+      const resize = chain.sentTo(setter)[ratified]
+      expect(resize).toBeDefined()
+      expect(chain.sent.indexOf(resize!)).toBeLessThan(chain.sent.indexOf(withdrawals(chain)[1]!))
+    } finally {
+      clearInterval(miner)
+    }
+    await run.runner.abandon()
+  }, 30_000)
 
   test('knows nothing of a market before its first world read, and reports it unavailable', async () => {
     const held = { gate: new Promise<void>(() => {}) }
@@ -2346,7 +2858,7 @@ describe('the startup withdrawal of several adopted groups', () => {
     expect(restarted.notices.filter(n => n.intentId.startsWith('startup#'))).toEqual([])
     const adopted = Object.values(restarted.engine.kernelState()!.entries).filter(e => e.adopted)
     expect(adopted).toHaveLength(3)
-    expect(adopted.every(e => e.state === 'retired' || e.retireEvidence !== undefined)).toBe(true)
+    expect(adopted.every(e => e.state === 'retired' || e.neutralizedAt !== undefined)).toBe(true)
   }, 20_000)
 
   /** The groups a cancellation's calldata cancels, sorted, or none for any other call. */
@@ -2368,7 +2880,7 @@ describe('the startup withdrawal of several adopted groups', () => {
   describe('after a restart that lowers the continuous fee cap', () => {
     const [refusedMarket] = OTHERS
     const ABOVE_LOWERED_CAP = 5n
-    /** Past the kernel's recovery bound, so a recovery holding a stuck entry stops unsafe. */
+    /** Past the kernel's recovery bound, so a recovery holding an exhausted entry stops unsafe. */
     const PAST_RECOVERY_BOUND = 16 * 60_000
     /**
      * A receipt timeout well inside the kernel's recovery bound, so only startup's deadline ends a
@@ -2614,7 +3126,7 @@ describe('the startup withdrawal of several adopted groups', () => {
       const refused = Object.values(restarted.engine.kernelState()!.entries).find(
         entry => midnightCommitmentGroup(entry.spec.id) === run.refused
       )
-      expect(refused).toMatchObject({ state: 'revoking', retireEvidence: expect.anything() })
+      expect(refused).toMatchObject({ state: 'revoking', neutralizedAt: expect.anything() })
     }, 20_000)
   })
 

@@ -171,10 +171,10 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
     const quoteFor = async (
       plan: LiquidationPlan,
       out: LensOut,
-      label: string
+      context: Readonly<{ label: string; signal: AbortSignal }>
     ): Promise<QuoteOutcome> => {
       if (plan.swapFree) {
-        const quote = await botQuoting.quoteFor(plan, out, label)
+        const quote = await botQuoting.quoteFor(plan, out, context)
         quotes.push(quote)
         return quote
       }
@@ -299,7 +299,7 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
     expect(await balanceOf(USDC, eoa)).toBeGreaterThan(loanBefore)
     expect(await balanceOf(USDC, executooor)).toBe(0n)
     expect(await balanceOf(WETH, executooor)).toBe(0n)
-    return quotes
+    return { quotes, debt: after!.debt }
   }
 
   const stepsOf = (quotes: readonly QuoteOutcome[]) =>
@@ -308,7 +308,7 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
   it(
     'swap-liquidates a WETH-collateral position through the kernel and drains the Executor',
     async () => {
-      const quotes = await liquidateThroughKernel(weth)
+      const { quotes } = await liquidateThroughKernel(weth)
       expect(stepsOf(quotes)).toContain(1)
     },
     RUN_TIMEOUT_MS
@@ -317,9 +317,10 @@ describe.skipIf(!FORK_URL)('fork: end-to-end liquidation of seeded Base Midnight
   it(
     'liquidates a loan-as-collateral position with an empty swap plan through the kernel',
     async () => {
-      const quotes = await liquidateThroughKernel(loanAsCollateral)
+      const { quotes, debt } = await liquidateThroughKernel(loanAsCollateral)
       expect(stepsOf(quotes)).toContain(0)
       expect(stepsOf(quotes).every(steps => steps === 0)).toBe(true)
+      expect(debt).toBe(0n)
     },
     RUN_TIMEOUT_MS
   )

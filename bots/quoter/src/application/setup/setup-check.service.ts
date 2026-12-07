@@ -51,7 +51,7 @@ export type SetupCheck = {
     | 'reference'
     | 'offers'
     | 'position-health'
-  /** Whether the requirement passed, failed, warned without blocking readiness, or is outside V0 scope. */
+  /** Whether the requirement passed, failed, warned without blocking readiness, or does not apply to this run. */
   status: SetupCheckStatus
   /** Sanitized provider-derived value; URLs, credentials, and raw provider messages are excluded. */
   observed: unknown
@@ -65,7 +65,7 @@ export type SetupCheck = {
 export type SetupCheckReport = {
   /** True only when no check has the `failed` status. */
   ready: boolean
-  /** All V0 checks in stable operator-facing order. */
+  /** Every check, in stable operator-facing order. */
   checks: SetupCheck[]
 }
 
@@ -77,9 +77,11 @@ export type SetupCheckConfig = {
   maker: Address
   /** Selected signer mode, used to enforce local equality or delegated AWS separation. */
   signerMode: 'read-only' | 'private-key' | 'keystore' | 'aws'
+  /** Signer mode a read-only configuration declares in `KEY_STORAGE_METHOD`, read without any key material. */
+  declaredSignerMode?: 'private-key' | 'keystore' | 'aws'
   /** Expected Midnight singleton address. */
   midnight: Address
-  /** Maker's native-token floor for transaction fees. Omitted in AWS write mode, where the maker sends no transactions. */
+  /** Maker's native-token floor for transaction fees. Omitted with AWS signing, where the maker sends no transactions. */
   nativeReserve?: bigint
   /** Allowance funding one full deployment of the configured buy exposure; startup warns below it. */
   requiredAllowance: bigint
@@ -219,7 +221,7 @@ export interface SetupStateService {
   getLoanCollateral(id: Hex, maker: Address): Promise<LoanCollateralSetup | undefined>
 }
 
-/** Application service that evaluates every V0 quoter readiness requirement without writes. */
+/** Application service that evaluates every quoter readiness requirement without writes. */
 export class SetupCheckService {
   private readonly readOnly: boolean
   private readonly referenceRequired: boolean
@@ -314,6 +316,7 @@ export class SetupCheckService {
           }
         : {})
     }))
+    const makerSigns = this.config.signerMode !== 'aws' && this.config.declaredSignerMode !== 'aws'
     const derivedSignerRead = this.readOnly
       ? Promise.resolve(undefined)
       : captureSigner(() => this.state.getDerivedSigner())
@@ -329,9 +332,9 @@ export class SetupCheckService {
       referenceChainIdRead,
       capture(() => this.state.getCode(this.config.midnight)),
       derivedSignerRead,
-      this.config.signerMode === 'aws'
-        ? Promise.resolve(undefined)
-        : capture(() => this.state.getNativeBalance(this.config.maker)),
+      makerSigns
+        ? capture(() => this.state.getNativeBalance(this.config.maker))
+        : Promise.resolve(undefined),
       capture(() => this.state.getLoanAllowance(this.config.maker, this.config.loanAsset)),
       capture(() => this.state.getRatifier(this.config.maker, this.config.ratifier)),
       Promise.all(bookReads.map(async book => ({ ...book, response: await book.response }))),
@@ -457,7 +460,7 @@ export class SetupCheckService {
             name: 'native-balance' as const,
             status: 'not-required' as const,
             observed: { reason: 'the maker sends no transactions' },
-            required: 'not in AWS write mode'
+            required: 'not with AWS signing'
           }
         : this.config.nativeReserve === undefined
           ? setupResult('native-balance', false, {

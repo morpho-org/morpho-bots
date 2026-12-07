@@ -11,7 +11,7 @@ describe('bumpFees', () => {
         maxFeePerGas: 1000n,
         maxPriorityFeePerGas: 1000n,
         baseFee: 100n,
-        maxFeePerGasWei: 10_000n
+        capPerGas: 10_000n
       })
     ).toEqual({ kind: 'bump', fees: { maxFeePerGas: 1325n, maxPriorityFeePerGas: 1125n } })
   })
@@ -19,19 +19,19 @@ describe('bumpFees', () => {
   it('applies a +1 wei floor so tiny fees still clear the replacement threshold', () => {
     // 1 * 1125/1000 floors to 1, which is not a valid replacement; the +1 floor lifts it to 2.
     expect(
-      bumpFees({ maxFeePerGas: 1n, maxPriorityFeePerGas: 1n, baseFee: 0n, maxFeePerGasWei: 1000n })
+      bumpFees({ maxFeePerGas: 1n, maxPriorityFeePerGas: 1n, baseFee: 0n, capPerGas: 1000n })
     ).toEqual({ kind: 'bump', fees: { maxFeePerGas: 2n, maxPriorityFeePerGas: 2n } })
   })
 
-  it('drops rather than chasing when the bumped maxFee exceeds the ceiling', () => {
+  it('is capped rather than chasing when the bumped maxFee exceeds its cap', () => {
     expect(
       bumpFees({
         maxFeePerGas: 1000n,
         maxPriorityFeePerGas: 1000n,
         baseFee: 100n,
-        maxFeePerGasWei: 1000n
+        capPerGas: 1000n
       })
-    ).toEqual({ kind: 'drop' })
+    ).toEqual({ kind: 'capped' })
   })
 
   it('caps optional base-fee headroom when both required bumps fit under the ceiling', () => {
@@ -40,7 +40,7 @@ describe('bumpFees', () => {
         maxFeePerGas: 22n,
         maxPriorityFeePerGas: 2n,
         baseFee: 60n,
-        maxFeePerGasWei: 100n
+        capPerGas: 100n
       })
     ).toEqual({ kind: 'bump', fees: { maxFeePerGas: 100n, maxPriorityFeePerGas: 3n } })
   })
@@ -65,8 +65,8 @@ describe('initialFees', () => {
   it('never returns a tip above the max fee', () => {
     const values = [0n, 1n, 5_000_000n, 100_000_000n, 10n ** 9n, 300n * 10n ** 9n]
     for (const baseFee of values) {
-      for (const maxFeePerGasWei of values) {
-        const fees = initialFees(baseFee, maxFeePerGasWei)
+      for (const capPerGas of values) {
+        const fees = initialFees(baseFee, capPerGas)
         expect(fees.maxPriorityFeePerGas).toBeLessThanOrEqual(fees.maxFeePerGas)
       }
     }
@@ -86,8 +86,8 @@ describe('initialFees', () => {
     let fees = initialFees(baseFee, cap)
     let rebids = 0
     for (;;) {
-      const next = bumpFees({ ...fees, baseFee, maxFeePerGasWei: cap })
-      if (next.kind === 'drop') break
+      const next = bumpFees({ ...fees, baseFee, capPerGas: cap })
+      if (next.kind === 'capped') break
       fees = next.fees
       rebids += 1
     }
@@ -101,7 +101,7 @@ describe('the kernel bid ruleset', () => {
       maxFeePerGas: p,
       maxPriorityFeePerGas: p,
       baseFee: 0n,
-      maxFeePerGasWei: 10n ** 30n
+      capPerGas: 10n ** 30n
     })
 
   it('caps a step at the largest fee whose bump still fits under the ceiling', () => {

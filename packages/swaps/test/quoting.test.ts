@@ -485,6 +485,36 @@ describe('composeMultiVenueQuoting', () => {
     expect(await quoteFor(REQUEST)).toEqual({ kind: 'failed', reason: 'no_route', firmCalls: 1 })
   })
 
+  it('runs each unwrap hop under its caller signal, and asks no venue once it aborts', async () => {
+    const caller = new AbortController()
+    const hops: (AbortSignal | undefined)[] = []
+    const unwrapper: Unwrapper = {
+      kind: 'fake',
+      async resolve({ signal }) {
+        hops.push(signal)
+        caller.abort()
+        return null
+      }
+    }
+    let asked = 0
+    const { quoteFor } = composeMulti(['0x'], [], {
+      httpClient: {
+        getJson: async <T>() => {
+          asked += 1
+          return zeroxBody('1000') as T
+        }
+      },
+      options: { unwrappers: [unwrapper] }
+    })
+    expect(await quoteFor({ ...REQUEST, signal: caller.signal })).toStrictEqual({
+      kind: 'failed',
+      reason: 'timeout',
+      firmCalls: 0
+    })
+    expect(hops).toStrictEqual([caller.signal])
+    expect(asked).toBe(0)
+  })
+
   it('probes and selects the POST-unwrap pair with the threaded worst-case amount', async () => {
     const unwrapper = fakeUnwrapper({ from: COLLATERAL, to: UNDERLYING, out: 970n })
     const { quoteFor, refreshed, selected } = composeMulti(
@@ -1109,6 +1139,30 @@ describe('curve-predicted min-out denominator', () => {
     expect(outcome.kind).toBe('swap')
     if (outcome.kind !== 'swap') return
     expect(outcome.plan.amountOutMinimum).toBe(9_639n)
+  })
+
+  it('returns no plan, not even the overshooting first quote, once its caller aborts the re-quote', async () => {
+    const caller = new AbortController()
+    const sent: (AbortSignal | undefined)[] = []
+    const client: RateLimitedClient = {
+      getJson: async <T>({ signal }: { signal?: AbortSignal }) => {
+        sent.push(signal)
+        if (sent.length === 1) return zeroxBody('9700', '9639') as T
+        caller.abort()
+        throw new QuoteError('timeout', 'aborted')
+      }
+    }
+    const outcome = await composeMulti(['0x', '1inch'], [{ venue: '0x', expectedOut: 9_650n }], {
+      httpClient: client
+    }).quoteFor({
+      ...REQUEST,
+      referenceAmountOut: REFERENCE,
+      minAcceptableAmountOut: FLOOR,
+      signal: caller.signal
+    })
+
+    expect(outcome).toStrictEqual({ kind: 'failed', reason: 'timeout', firmCalls: 2 })
+    expect(sent).toStrictEqual([caller.signal, caller.signal])
   })
 
   it('ignores an estimate older than the prediction age bound', async () => {

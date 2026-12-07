@@ -45,12 +45,12 @@ describe('finality and reorgs', () => {
     h.head()
     const minedAt = h.block
     h.mine(h.candidate('0xsetConsumed').hash)
-    expect(h.entry(G1)).toMatchObject({ state: 'revoking', retireEvidence: { block: minedAt } })
+    expect(h.entry(G1)).toMatchObject({ state: 'revoking', neutralizedAt: { block: minedAt } })
     expect(h.available(W.loan)).toBe(700n)
     h.reorg(minedAt - 1)
     h.head()
     expect(h.entry(G1)?.state).toBe('revoking')
-    expect(h.entry(G1)?.retireEvidence).toBeUndefined()
+    expect(h.entry(G1)?.neutralizedAt).toBeUndefined()
     expect(Object.values(h.state.nonces)[0]?.resolution).toBeUndefined()
     expect(h.available(W.loan)).toBe(700n)
     h.head()
@@ -169,7 +169,7 @@ describe('finality and reorgs', () => {
     expect(h.notices('liq')).toEqual(['admitted', 'settled'])
   })
 
-  it('an entry whose neutralizer is reorged into a revert after its last allowed attempt is stuck, not retried', () => {
+  it('an entry whose neutralizer is reorged into a revert after its last allowed attempt is exhausted, not retried', () => {
     const h = new Harness(makeConfig({ maxRecoveryAttempts: 1 })).start()
     h.finalizedLag = 5
     h.send({ type: 'Submit', plan: ecrecoverPlan('q:M1', T) })
@@ -185,11 +185,11 @@ describe('finality and reorgs', () => {
     const minedAt = h.block
     const cancel = h.candidate('0xsetConsumed').hash
     h.mine(cancel)
-    expect(h.entry(G1)).toMatchObject({ state: 'revoking', retireEvidence: { block: minedAt } })
+    expect(h.entry(G1)).toMatchObject({ state: 'revoking', neutralizedAt: { block: minedAt } })
     h.reorg(minedAt - 1)
     h.head()
     h.mine(cancel, { status: 'reverted' })
-    expect(h.entry(G1)).toMatchObject({ state: 'live', stuck: true })
+    expect(h.entry(G1)).toMatchObject({ state: 'live', exhausted: true })
     h.drive()
     expect(
       h.commands('sign').filter(c => c.payload.kind === 'tx' && fnOf(c.payload) === 'setConsumed')

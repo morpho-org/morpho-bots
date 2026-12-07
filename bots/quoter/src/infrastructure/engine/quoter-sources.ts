@@ -28,7 +28,7 @@ export const VALID_FOR_READS = 3
 /** The kernel head a world read is pinned to, with the block timestamp positions accrue to. */
 type WorldHeadAt = Readonly<{ number: number; hash: string; timestamp: bigint }>
 
-/** The read point of one world read, which every chain value of it was read at. */
+/** The basis of one world read, which every chain value of it was read at. */
 export type WorldBasis = Readonly<{
   block: number
   blockHash: string

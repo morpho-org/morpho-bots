@@ -188,7 +188,7 @@ envFrom: []
 # rotated value restarts the pod (environment variables are captured at container start).
 externalSecret:
   enabled: false
-  # Secrets Manager secret name or ARN, e.g. quoter-bot/prd/1/runtime.
+  # Secrets Manager secret name or ARN, e.g. quoter-bot/runtime.
   remoteKey: ''
   region: ''
   refreshInterval: 5m

@@ -170,8 +170,8 @@ export const createKernelEffects = (options: {
       )
       let signed: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; gas: bigint }
       if (outbid) {
-        const bumped = bumpFees({ ...outbid, baseFee, maxFeePerGasWei: perGas })
-        if (bumped.kind === 'drop') return 'capped'
+        const bumped = bumpFees({ ...outbid, baseFee, capPerGas: perGas })
+        if (bumped.kind === 'capped') return 'capped'
         signed = { ...bumped.fees, gas: bigintMin(gasLimit, fee / bumped.fees.maxFeePerGas) }
       } else {
         if (perGas <= 0n)

@@ -10,7 +10,7 @@ import { isRcfExempt, maxRepaidNormalMode } from './rcf'
  *
  * **This is a real limit, not just a backstop, and the bot does NOT currently support the protocol's
  * full collateral range.** Midnight allows `MAX_COLLATERALS_PER_BORROWER` (16) activated slots per
- * borrower (midnight-contracts.txt:863), each sizeable in up to two modes — so a maximally diversified
+ * borrower (midnight-contracts.txt), each sizeable in up to two modes — so a maximally diversified
  * position has 32 candidates and this keeps 4. Today's listed markets carry at most two collaterals,
  * which at two open modes is exactly 4, so nothing is dropped in practice; **a third listed collateral
  * would start silently truncating.** Raise this (and re-check the rate budget) before such a market
@@ -88,7 +88,9 @@ export type PlanInput = {
 
 export type LiquidationPlan = {
   collateralIndex: number
+  /** The seize `liquidate` is called with, or `0n` when the plan pins `repaidUnits` instead. */
   seizedAssets: bigint
+  /** The repay `liquidate` is called with, or `0n` when the plan pins `seizedAssets` instead. */
   repaidUnits: bigint
   postMaturityMode: boolean
   /**
@@ -98,9 +100,13 @@ export type LiquidationPlan = {
    */
   lif: bigint
   /**
-   * The repay the contract will ceil-derive for `seizedAssets` at {@link LiquidationPlan.lif} — i.e.
-   * the swap's break-even output in loan units. `repaidUnits` stays `0n` (seize-exact); this is what
-   * the chain computes from it.
+   * The collateral `liquidate` moves at {@link LiquidationPlan.lif}: `seizedAssets` when pinned, else
+   * the seize the contract floor-derives from `repaidUnits`. What a consumer values or sells.
+   */
+  impliedSeizedAssets: bigint
+  /**
+   * The repay `liquidate` pulls at {@link LiquidationPlan.lif}: `repaidUnits` when pinned, else the
+   * repay the contract ceil-derives for `seizedAssets` — the swap's break-even output in loan units.
    */
   impliedRepaidUnits: bigint
   /**
@@ -151,7 +157,7 @@ export type PlanSkipReason =
  * Sizing result: exactly one of `plan` / `reason` is set. A skip carries its reason so the caller can
  * report it (`plan.skipped`) instead of dropping the position silently.
  *
- * A skip is NOT a failure signal: callers must not record backoff or mark a cooldown on one. Several
+ * A skip is NOT a failure signal: callers must not record backoff on one. Several
  * reasons clear on their own as chain time advances (the post-maturity LIF ramp lifts the repay cap),
  * so suppressing a skipped position would delay re-evaluating it precisely when it becomes viable.
  */
@@ -230,7 +236,7 @@ export const isBadDebtRealization = (
 
 /**
  * Repaid units the contract derives when the caller passes `seizedAssets`
- * (midnight-contracts.txt:2369): two chained ceil-divisions, collateral → loan units → repaid units.
+ * (`Midnight.liquidate`): two chained ceil-divisions, collateral → loan units → repaid units.
  * Both round up, i.e. against the liquidator, so this is the swap's break-even output. Every sized
  * plan already carries its own value as {@link LiquidationPlan.impliedRepaidUnits}, so read that
  * rather than recomputing; export this only alongside a consumer that cannot.
@@ -259,6 +265,7 @@ const buildPlan = (args: {
   repaidUnits: 0n,
   postMaturityMode: args.postMaturityMode,
   lif: args.lif,
+  impliedSeizedAssets: args.seizedAssets,
   impliedRepaidUnits: impliedRepaidUnits(args.seizedAssets, args.slot.price, args.lif),
   oraclePrice: args.slot.price,
   swapFree: args.slot.swapFree
@@ -267,7 +274,7 @@ const buildPlan = (args: {
 /**
  * The largest seize `S` whose contract-derived repaid (`impliedRepaidUnits(S, price, lif)`) stays
  * within `cap`. This is exactly the contract's own `repaidUnits → seizedAssets` derivation
- * (midnight-contracts.txt:2371): two chained floor-divisions, repaid units → loan units → collateral.
+ * (`Midnight.liquidate`): two chained floor-divisions, repaid units → loan units → collateral.
  *
  * It is provably the exact answer — no search or correction needed. Because both inner divisions
  * round down while `impliedRepaidUnits` rounds up against integer thresholds, the round-trip never
@@ -305,6 +312,25 @@ const wholeSlotPlan = (
   postMaturityMode: boolean
 ): LiquidationPlan => buildPlan({ slot, seizedAssets: slot.amt, lif, postMaturityMode })
 
+// Pins the repay and lets the chain floor-derive the seize at the inclusion block's LIF, never below
+// `lif` past maturity: the repay is exactly `repaidUnits`, and at the slot's identity price
+// `impliedSeizedAssets` is a floor on the seize.
+const repayExactPlan = (
+  slot: CollateralSlot,
+  repaidUnits: bigint,
+  lif: bigint
+): LiquidationPlan => ({
+  ...buildPlan({
+    slot,
+    seizedAssets: maxSeizeForCap(repaidUnits, slot.price, lif),
+    lif,
+    postMaturityMode: true
+  }),
+  seizedAssets: 0n,
+  repaidUnits,
+  impliedRepaidUnits: repaidUnits
+})
+
 // Normal mode uses full `maxLif` once pre-writeoff debt exceeds max debt. Bound repay by
 // both RCF (unless exempt) and post-writeoff debt: the contract reverts instead of clamping.
 // Seize the entire slot only if it fits.
@@ -317,7 +343,7 @@ const normalModePlan = (input: PlanInput, slot: CollateralSlot, marginBps: numbe
   })
   const effectiveDebt = input.debt - input.badDebt
   // Midnight subtracts maxDebt from post-writeoff debt before checking the RCF exemption
-  // (midnight-contracts.txt:1864), but enters the branch on pre-writeoff debt (:1826).
+  // (`maxRepaid`), but enters the branch on pre-writeoff debt (`originalDebt > maxDebt`).
   // A write-off crossing below maxDebt reverts even for an exempt slot.
   if (effectiveDebt < input.maxDebt) return skip('writeoff_below_max_debt')
   const maxRepaid = maxRepaidNormalMode({
@@ -342,9 +368,9 @@ const normalModePlan = (input: PlanInput, slot: CollateralSlot, marginBps: numbe
   return capBoundPlan({ slot, cap: repayCap, lif, marginBps, postMaturityMode: false })
 }
 
-// After maturity, LIF ramps from WAD to maxLif and RCF doesn't apply. Still cap repay
-// at post-writeoff debt: the contract reverts on over-repayment and a whole-slot
-// seize can exceed the debt of a solvent borrower.
+// After maturity, LIF ramps to maxLif and RCF doesn't apply; repay is capped at post-writeoff debt.
+// A swap-free slot holding the seize its whole debt derives at maxLif goes repay-exact: no LIF can
+// outgrow the slot, and no other slot's price can write the debt off.
 const postMaturityPlan = (
   input: PlanInput,
   slot: CollateralSlot,
@@ -357,6 +383,12 @@ const postMaturityPlan = (
     postMaturityMode: true
   })
   const effectiveDebt = input.debt - input.badDebt
+  if (
+    slot.swapFree &&
+    slot.price > 0n &&
+    maxSeizeForCap(input.debt, slot.price, slot.maxLif) <= slot.amt
+  )
+    return sized(repayExactPlan(slot, effectiveDebt, lif))
   const wholeSlotRepaid = impliedRepaidUnits(slot.amt, slot.price, lif)
   if (wholeSlotRepaid <= effectiveDebt) return sized(wholeSlotPlan(slot, lif, true))
   return capBoundPlan({ slot, cap: effectiveDebt, lif, marginBps, postMaturityMode: true })
@@ -364,7 +396,7 @@ const postMaturityPlan = (
 
 /**
  * Expected surplus of a sized plan, in loan units: the seized slot's oracle value minus the repay the
- * contract will ceil-derive for it. Reads the plan's own recorded `impliedRepaidUnits`, so it cannot
+ * contract will ceil-derive for it. Reads the plan's own recorded implied amounts, so it cannot
  * disagree with the LIF the plan was sized at.
  *
  * **Oracle-only, and a ranking key rather than a profitability measure.** It excludes DEX execution
@@ -373,7 +405,7 @@ const postMaturityPlan = (
  * viability to the headroom floor and the quoting/simulate layer.
  */
 export const planSurplus = (chosen: LiquidationPlan): bigint =>
-  seizedValueOf(chosen.seizedAssets, chosen.oraclePrice) - chosen.impliedRepaidUnits
+  seizedValueOf(chosen.impliedSeizedAssets, chosen.oraclePrice) - chosen.impliedRepaidUnits
 
 /**
  * Incentive headroom of a sized plan, in bps: `(lif - 1) / lif`.
@@ -448,9 +480,10 @@ export const capCandidates = <T>(
  *
  * Mirrors the mode and amount policy of `liquidate(...)`, applied per activated slot:
  *
- * - past maturity & healthy → post-maturity mode (the only open gate): no RCF cap; seize 100% of the
- *   slot if its implied repaid units fit within the (post-writeoff) debt, else seize the largest
- *   amount whose contract-derived repaid stays within that debt;
+ * - past maturity & healthy → post-maturity mode (the only open gate): no RCF cap; a swap-free slot
+ *   that holds the seize its whole debt derives at `maxLif` repays that debt exactly (below);
+ *   otherwise seize 100% of the slot if its implied repaid units fit within the (post-writeoff)
+ *   debt, else seize the largest amount whose contract-derived repaid stays within that debt;
  * - past maturity & unhealthy → BOTH gates are open ("After maturity, an unhealthy borrower's
  *   liquidator can choose between both modes" — midnight-contracts.txt, `liquidate`): build both
  *   plans and keep the higher-surplus one. Normal mode pays the full `maxLif` while the post-maturity
@@ -463,11 +496,15 @@ export const capCandidates = <T>(
  *   debt — otherwise seize the largest amount whose contract-derived repaid stays within that bound;
  * - otherwise (no debt, locked, or healthy-and-pre-maturity) → skip.
  *
- * Every non-bad-debt plan is **seize-exact**: it pins `seizedAssets` (with `repaidUnits = 0`) and the
- * contract ceil-derives `repaidUnits` (:2369). Pinning the seize means the Executor holds exactly what
- * every venue (Uniswap or aggregator) sells, so there is no sell-side drift. Bad-debt realization is
- * the only `(0, 0)` plan. A cap-binding seize is sized against `cap·(1 - seizeCapMarginBps)` to keep
- * headroom for a one-block oracle move; any residual drift fails closed in `simulate()`, never onchain.
+ * Every other non-bad-debt plan is **seize-exact**: it pins `seizedAssets` (with `repaidUnits = 0`)
+ * and the contract ceil-derives `repaidUnits`. Pinning the seize means the Executor holds exactly
+ * what every venue (Uniswap or aggregator) sells, so there is no sell-side drift. The swap-free
+ * exception sells nothing, so it pins the repay instead: it is **repay-exact**, passing the whole
+ * post-writeoff debt as `repaidUnits` (with `seizedAssets = 0`), and the contract floor-derives the
+ * seize at the inclusion block's LIF, so one liquidation clears an unchanged debt in any block.
+ * Bad-debt realization is the only `(0, 0)` plan. A cap-binding seize is sized against
+ * `cap·(1 - seizeCapMarginBps)` to keep headroom for a one-block oracle move; any residual drift
+ * fails closed in `simulate()`, never onchain.
  *
  * Side-effect free. Callers must not treat a skip as a failure — see {@link PlanOutcome}.
  */
@@ -526,7 +563,8 @@ export const planCandidates = (
   if (!matured && input.healthy) return none('healthy_pre_maturity')
 
   // A pure write-off moves no assets and bypasses the swap headroom gate. For a (0, 0) call,
-  // Midnight skips sizing (midnight-contracts.txt:1847); slot 0 is inert when no slot remains.
+  // `Midnight.liquidate` skips sizing and transfers zero of the slot's token; slot 0 stands in
+  // when no slot remains.
   if (input.badDebt >= input.debt) {
     const slot = input.collaterals[0] ?? WRITE_OFF_SLOT
     return {
@@ -614,7 +652,7 @@ const openModePlans = (
 
 /**
  * Rejects a sized plan whose incentive headroom cannot cover the operator's floor on execution cost.
- * Reads the CHOSEN plan's own `lif`, so it cannot disagree with the mode `selectMode` picked.
+ * Reads the plan's own `lif`, so it cannot disagree with the mode the plan was sized in.
  *
  * **A swap-free plan is exempt**, because the floor bounds a cost it does not pay: there is no route,
  * so no route can be too expensive. The exemption is not a rounding concession — it decides whether
@@ -622,12 +660,12 @@ const openModePlans = (
  * is 98% precisely so the incentive covers a liquidator's gas, which caps `maxLif` at ~1.006 and the
  * headroom at ~60 bps; against the default 3 bps floor the gate becomes a pure time gate suppressing
  * the first ~3 minutes past maturity. That is exactly the contested window an ascending-price
- * maturity auction is won in (see `rankByUsdSurplus`), so charging a swap-free plan for a swap would
- * forfeit the whole position.
+ * maturity auction is won in (see `rankByNetUsdSurplus`), so charging a swap-free plan for a swap
+ * would forfeit the whole position.
  *
  * This exempts the ROUTE-cost floor only. Break-even still binds — the quoting layer's
  * `minAcceptableAmountOut` and `assessProfitability` both hold a swap-free plan to covering the repay
- * `liquidate` will pull — and an absolute dust floor will apply to it like any other plan.
+ * `liquidate` will pull.
  */
 const gateOnHeadroom = (outcome: PlanOutcome, headroomFloorBps: number): PlanOutcome => {
   if (headroomFloorBps <= 0 || outcome.plan === null || outcome.plan.swapFree) return outcome

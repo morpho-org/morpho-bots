@@ -55,6 +55,7 @@ const PLAN: LiquidationPlan = {
   // lif 1.25 puts break-even at exactly 800, under the 0x stub's reported min-out of 995, so these
   // projection cases exercise the lens mapping rather than the economic floor.
   lif: (WAD * 5n) / 4n,
+  impliedSeizedAssets: 1000n,
   impliedRepaidUnits: 800n,
   oraclePrice: ORACLE_PRICE_SCALE,
   swapFree: false
@@ -168,7 +169,7 @@ describe('composeQuoting (Midnight lens-projection adapter)', () => {
     const { selector, refreshed } = fakeSelector(['0x'])
     const { quoteFor } = compose(selector)
     // `firmCalls: 0`, not absent: an absent count reads as unknown, and this path provably spent none.
-    expect(await quoteFor({ ...PLAN, collateralIndex: 5 }, OUT, LABEL)).toEqual({
+    expect(await quoteFor({ ...PLAN, collateralIndex: 5 }, OUT, { label: LABEL })).toEqual({
       kind: 'no_config',
       firmCalls: 0
     })
@@ -178,14 +179,14 @@ describe('composeQuoting (Midnight lens-projection adapter)', () => {
   it('returns no_config (and never probes) for an excluded collateral', async () => {
     const { selector, refreshed } = fakeSelector(['0x'])
     const { quoteFor } = compose(selector, { excludeCollaterals: [COLLATERAL] })
-    expect(await quoteFor(PLAN, OUT, LABEL)).toEqual({ kind: 'no_config', firmCalls: 0 })
+    expect(await quoteFor(PLAN, OUT, { label: LABEL })).toEqual({ kind: 'no_config', firmCalls: 0 })
     expect(refreshed).toHaveLength(0)
   })
 
   it('refreshes the pair probe, then projects into an executable swap from the ranked venue', async () => {
     const { selector, refreshed } = fakeSelector(['0x'])
     const { quoteFor } = compose(selector)
-    const outcome = await quoteFor(PLAN, OUT, LABEL)
+    const outcome = await quoteFor(PLAN, OUT, { label: LABEL })
 
     expect(refreshed).toEqual([{ collateral: COLLATERAL, loan: LOAN }])
     expect(outcome.kind).toBe('swap')
@@ -196,10 +197,26 @@ describe('composeQuoting (Midnight lens-projection adapter)', () => {
     }
   })
 
+  it('sends every venue request under the signal it is given', async () => {
+    const { selector } = fakeSelector(['0x'])
+    const sent: (AbortSignal | undefined)[] = []
+    const { quoteFor } = compose(selector, {
+      httpClient: {
+        getJson: async <T>({ signal }: { signal?: AbortSignal }) => {
+          sent.push(signal)
+          return OK_ZEROX_BODY as T
+        }
+      }
+    })
+    const { signal } = new AbortController()
+    expect((await quoteFor(PLAN, OUT, { label: LABEL, signal })).kind).toBe('swap')
+    expect(new Set(sent)).toStrictEqual(new Set([signal]))
+  })
+
   it('returns no_config when no venues are enabled (bad-debt-only posture)', async () => {
     const { selector } = fakeSelector([])
     const { quoteFor } = compose(selector, { venues: [] })
-    expect(await quoteFor(PLAN, OUT, LABEL)).toEqual({ kind: 'no_config', firmCalls: 0 })
+    expect(await quoteFor(PLAN, OUT, { label: LABEL })).toEqual({ kind: 'no_config', firmCalls: 0 })
   })
 
   it('still clears a loan-as-collateral slot with no venues enabled', async () => {
@@ -215,10 +232,25 @@ describe('composeQuoting (Midnight lens-projection adapter)', () => {
     const outcome = await quoteFor(
       { ...PLAN, swapFree: true },
       { ...OUT, market: selfMarket },
-      LABEL
+      { label: LABEL }
     )
     expect(outcome.kind).toBe('swap')
     if (outcome.kind === 'swap') expect(outcome.plan.steps).toHaveLength(0)
+  })
+
+  it('values a repay-exact loan-as-collateral plan at the seize the chain derives', async () => {
+    const selfMarket: Market = {
+      ...MARKET,
+      collateralParams: [{ ...MARKET.collateralParams[0]!, token: LOAN }]
+    }
+    const { selector } = fakeSelector([])
+    const { quoteFor } = compose(selector, { venues: [] })
+    const outcome = await quoteFor(
+      { ...PLAN, swapFree: true, seizedAssets: 0n, repaidUnits: 800n },
+      { ...OUT, market: selfMarket },
+      { label: LABEL }
+    )
+    expect(outcome).toMatchObject({ kind: 'swap', plan: { steps: [], expectedAmountOut: 1000n } })
   })
 
   it('resolvePair previews the pair without building calldata', async () => {
@@ -261,7 +293,7 @@ describe('composeQuoting (Midnight lens-projection adapter)', () => {
     // what is pinned here, not the curve's prediction of the venue's own output.
     const { selector } = fakeSelector(['0x'], { clamped: true })
     return compose(selector, { httpClient: capturing })
-      .quoteFor(PLAN, OUT, LABEL)
+      .quoteFor(PLAN, OUT, { label: LABEL })
       .then(() => {
         expect(calls[0]?.slippageBps).toBe('2000')
       })

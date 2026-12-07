@@ -320,7 +320,7 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
     })
   })
 
-  it("reads a withdrawal of the maker's credit to the maker as committing nothing, and confirms it", () => {
+  it("reads a redemption of the maker's credit to the maker as creating no commitment, and confirms it", () => {
     const redemption = tx(MIDNIGHT, withdraw())
     expect(read(redemption, undefined)).toEqual({
       ok: true,
@@ -333,7 +333,7 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
     expect(validator.confirm(redemption, [])).toBe(true)
   })
 
-  it('refuses a withdrawal naming its collaterals out of order, whose raw id is not the allowlisted one', () => {
+  it('refuses a redemption naming its collaterals out of order, whose raw id is not the allowlisted one', () => {
     const second = {
       ...market.collateralParams[0]!,
       token: '0x4200000000000000000000000000000000000007' as Address

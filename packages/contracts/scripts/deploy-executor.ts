@@ -23,6 +23,8 @@ import {
 import { privateKeyToAccount } from 'viem/accounts'
 import * as chains from 'viem/chains'
 
+import { preflightDeploy } from './deploy-preflight'
+
 function required(name: string): string {
   const value = process.env[name]
   if (!value || !value.trim()) throw new Error(`Missing required env var: ${name}`)
@@ -41,8 +43,8 @@ const { address, factory, factoryData } = Executor.with()
 const account = privateKeyToAccount(privateKey)
 
 const transport = http(rpcUrl)
-// Resolve the chain from the live chain id so the script is chain-agnostic (any chain that has the
-// canonical factory). Known chains carry their EIP-1559 fee defaults; unknown ids get a minimal shim.
+// Resolve the chain from the live chain id so the script runs on any EIP-1559 chain that has the
+// canonical factory. Known chains carry their EIP-1559 fee defaults; unknown ids get a minimal shim.
 const chainId = await createPublicClient({ transport }).getChainId()
 const chain =
   extractChain({ chains: Object.values(chains), id: chainId as (typeof chains.base)['id'] }) ??
@@ -69,8 +71,13 @@ if (!factoryCode || factoryCode === '0x') {
   )
 }
 
+const deploy = await preflightDeploy(publicClient, {
+  account: account.address,
+  to: factory,
+  data: factoryData
+})
 console.log(`Deploying Executor to ${address} via factory ${factory} on chain ${chainId}…`)
-const hash = await walletClient.sendTransaction({ to: factory, data: factoryData })
+const hash = await walletClient.sendTransaction(deploy)
 const receipt = await publicClient.waitForTransactionReceipt({ hash })
 if (receipt.status !== 'success') throw new Error(`Deploy tx reverted (${hash})`)
 

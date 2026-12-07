@@ -21,16 +21,16 @@ import type { Venue } from './types'
 /** Basis-point denominator (100% = 10_000 bps) for slippage / route-quality math. */
 export const BPS = 10_000n
 
-/** Default 0x Swap API host (per-collateral `baseUrl` overrides it). */
+/** Default 0x Swap API host (a `baseUrl` override replaces it). */
 export const ZEROX_BASE_URL = 'https://api.0x.org'
 
-/** Default 1inch API host (per-collateral `baseUrl` overrides it). */
+/** Default 1inch API host (a `baseUrl` override replaces it). */
 export const ONEINCH_BASE_URL = 'https://api.1inch.com'
 
-/** Default LiFi API host (per-collateral `baseUrl` overrides it). */
+/** Default LiFi API host (a `baseUrl` override replaces it). */
 export const LIFI_BASE_URL = 'https://li.quest/v1'
 
-/** Default LiquidSwap (liqd.ag) API host — the HyperEVM DEX aggregator (per-collateral `baseUrl` overrides it). */
+/** Default LiquidSwap (liqd.ag) API host — the HyperEVM DEX aggregator (a `baseUrl` override replaces it). */
 export const LIQUIDSWAP_BASE_URL = 'https://api.liqd.ag/v2'
 
 /** Default Rialto Swap API host (a `baseUrl` override replaces it). */
@@ -88,8 +88,8 @@ export const ZEROX_ALLOWANCE_HOLDER: Address = getAddress(
  * chains, but two diverge (both verified onchain):
  *   - zkSync Era — a different address-derivation scheme; the canonical address has no bytecode.
  *   - Robinhood — the canonical address is a dead 1-tx deployment; the live router (82k+ `swap`
- *     calls) is a separate address. Robinhood is a `@repo/blue-liquidation` chain, so a `1inch`
- *     swap config there must resolve or liquidations would fail every tick.
+ *     calls) is a separate address. Robinhood is a blue-liquidation chain, so its 1inch router
+ *     must be pinned here.
  * A chain not listed here throws `api_error` in `quoteOneInch` (no behavior change for wired chains).
  */
 const ONEINCH_ROUTER_V6 = getAddress('0x111111125421cA6dc452d289314280a0f8842A65')

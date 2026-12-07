@@ -1160,6 +1160,57 @@ describe('createApplication', () => {
     ).toEqual(['not-required', 'passed', 'not-required', 'not-required'])
   })
 
+  test.each([
+    {
+      method: 'aws',
+      signer: { AWS_KMS_KEY_ID: 'alias/maker', AWS_REGION: 'eu-west-1' },
+      nativeStatus: 'not-required',
+      expectedReads: []
+    },
+    {
+      method: 'keystore',
+      signer: { KEYSTORE_PATH: '/secure/maker.json' },
+      nativeStatus: 'failed',
+      expectedReads: ['native-balance']
+    }
+  ] as const)(
+    'applies the KEY_STORAGE_METHOD=$method maker reserve rule to a --readonly setup-check',
+    async ({ method, signer, nativeStatus, expectedReads }) => {
+      const identities: unknown[] = []
+      const reads: string[] = []
+      const application = createApplication(
+        { ...environment, MAKER_PRIVATE_KEY: undefined, KEY_STORAGE_METHOD: method, ...signer },
+        {
+          createState: config => {
+            identities.push(config.identity)
+            return {
+              ...readyState(),
+              getDerivedSigner: async () => {
+                reads.push('signer')
+                return maker
+              },
+              getNativeBalance: async () => {
+                reads.push('native-balance')
+                return 0n
+              }
+            }
+          }
+        }
+      )
+
+      const report = (await application
+        .run(['--readonly', 'setup-check'])
+        .catch((error: SetupFailedError) => error.report)) as SetupFailedError['report']
+
+      expect(identities).toEqual([{ readOnly: true, maker }])
+      expect(reads).toEqual(expectedReads)
+      expect(report.ready).toBe(nativeStatus === 'not-required')
+      expect(report.checks.find(check => check.name === 'native-balance')?.status).toBe(
+        nativeStatus
+      )
+    }
+  )
+
   test('runs a read-only writer command over a dry kernel', async () => {
     const application = composeApplication(
       { ...bootstrapEnvironment, MAKER_PRIVATE_KEY: undefined },

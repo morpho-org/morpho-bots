@@ -38,7 +38,7 @@ const providerBackoffDelayMs = (failures: number) => {
  * @param timeoutMs - Optional aggregate deadline shared by attempts and backoff waits.
  * @returns The first successful attempt's value.
  * @throws The final attempt's error unchanged — a sanitized `SafeProviderError` for provider
- * failures — so callers keep today's halt behavior and operator-visible metadata. Non-transient
+ * failures — so a caller sees exactly what one failed attempt would have thrown. Non-transient
  * failures (any error that is not a timeout, network fault, or HTTP 408/429/5xx `SafeProviderError`)
  * are rethrown immediately without a retry.
  * @remarks Waits `providerBackoffDelayMs` between attempts. An aggregate deadline shortens the final wait and prevents a further attempt after it expires.

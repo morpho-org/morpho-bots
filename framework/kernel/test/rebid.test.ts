@@ -6,11 +6,14 @@ import { createKernel, latched } from '../src'
 import {
   bidOf,
   cancel,
+  ecrecoverPlan,
   FEE,
   liquidationPlan,
   makeConfig,
   offer,
+  publish,
   setterPlan,
+  T,
   tree,
   txHash,
   W
@@ -228,6 +231,81 @@ describe('a stuck accepted step is re-bid through its own path', () => {
     expect(h.state.plans.c?.phase).toBe('include')
   })
 
+  it('a cancellation latched while it bids again waits in include, unsigned', () => {
+    const h = withFinalOffer()
+    cancelling(h)
+    h.drive()
+    const { nonce } = h.candidate('0xsetConsumed')
+    liquidate(h, 'other')
+    answer(h, 'simulate', 'other')
+    answer(h, 'sign', 'other')
+    h.flush()
+    h.stall()
+    expect(h.state.plans.c?.phase).toBe('simulate')
+    h.broadcast('timeout')
+    expect(latched(h.state)).toBe(true)
+    answer(h, 'simulate', 'c')
+    expect(signsAt(h, nonce)).toHaveLength(1)
+    expect(h.state.plans.c?.phase).toBe('include')
+  })
+
+  it('a re-bid whose simulation ages while it waits for the slot is simulated again, unsigned', () => {
+    const h = withFinalOffer()
+    cancelling(h)
+    h.drive()
+    const { nonce } = h.candidate('0xsetConsumed')
+    h.stall()
+    liquidate(h, 'other')
+    answer(h, 'simulate', 'other')
+    answer(h, 'simulate', 'c')
+    expect(h.state.plans.c?.phase).toBe('await-slot')
+    h.head()
+    h.head()
+    const freed = answer(h, 'sign', 'other')
+    expect(signsAt(h, nonce)).toHaveLength(1)
+    expect(freed).toContainEqual(expect.objectContaining({ type: 'simulate', intentId: 'c' }))
+  })
+
+  it('a creator cannot re-bid a commitment that retired', () => {
+    const h = new Harness().start()
+    const t = tree(offer('g1', 300n, { ratifier: W.setter, expiry: 1n }))
+    h.send({ type: 'Submit', plan: { ...setterPlan('q', t), basisBlock: h.block } })
+    h.drive()
+    h.head(4, 1)
+    expect(h.entry(G1)?.state).toBe('retired')
+    h.drive()
+    expect(h.lastReason('q')).toBe('creates a commitment that is already out')
+    expect(h.broadcastsTo('setIsRootRatified')).toHaveLength(1)
+  })
+
+  it('a publish re-bid is refused at the commit point once a cancellation revokes what it exposes', () => {
+    const h = new Harness().start()
+    h.send({ type: 'Submit', plan: ecrecoverPlan('q', T) })
+    h.sign()
+    h.materialize(signatures => publish(T, signatures[0]), T)
+    h.drive()
+    cancelling(h)
+    h.drive()
+    expect(h.entry(G1)).toMatchObject({ state: 'revoking', neutralizing: { nonce: 1 } })
+    h.stall()
+    h.drive()
+    expect(h.lastReason('q')).toBe('exposes a commitment this plan has not signed')
+    expect(h.broadcastsTo('publish')).toHaveLength(1)
+  })
+
+  it('a cancellation re-bid is refused at the commit point once its commitment retired', () => {
+    const h = withFinalOffer()
+    cancelling(h)
+    h.drive()
+    h.observe(G1, 300n)
+    h.finalize(h.block)
+    expect(h.entry(G1)?.state).toBe('retired')
+    h.stall()
+    h.drive()
+    expect(h.lastReason('c')).toBe('neutralizes a commitment the kernel does not own')
+    expect(h.broadcastsTo('setConsumed')).toHaveLength(1)
+  })
+
   it('a creator re-bid wins and creates its commitment', () => {
     const h = new Harness().start()
     const t = tree(offer('g1', 300n, { ratifier: W.setter }))
@@ -241,6 +319,51 @@ describe('a stuck accepted step is re-bid through its own path', () => {
     expect(h.entry(G1)?.state).toBe('live')
     expect(h.state.plans.q).toMatchObject({ cursor: 1, phase: 'awaiting-advance' })
   })
+
+  const histories: Record<string, (ledger: NonNullable<ReturnType<Harness['ledger']>>) => void> = {
+    'a candidate of another step at its nonce': ({ nonces }) =>
+      nonces[0]!.candidates.push({ ...nonces[0]!.candidates[0]!, hash: '0xother-step', step: 1 }),
+    'a candidate of another plan at its nonce': ({ nonces }) =>
+      nonces[0]!.candidates.push({
+        ...nonces[0]!.candidates[0]!,
+        hash: '0xother-plan',
+        intentId: 'other'
+      }),
+    'its candidate as creating nothing': ({ nonces }) => {
+      nonces[0]!.candidates[0]!.creates = []
+    },
+    'another nonce that created its commitment': ({ entries }) => entries[G1]!.creators.push(7),
+    "its commitment as another plan's": ({ entries }) => {
+      entries[G1]!.intentId = 'other'
+    },
+    'its commitment as live': ({ entries }) => {
+      entries[G1]!.state = 'live'
+    }
+  }
+
+  it.each(Object.entries(histories))(
+    'a creator re-bid is refused at the commit point once a second Start loads %s',
+    (_, load) => {
+      const h = new Harness().start()
+      h.send({
+        type: 'Submit',
+        plan: setterPlan('q', tree(offer('g1', 300n, { ratifier: W.setter })))
+      })
+      h.drive()
+      const ledger = h.ledger()!
+      const record = ledger.nonces[0]!
+      load(ledger)
+      h.boot('enrolled', ledger)
+      h.nonceAt(0, 1, 0)
+      h.observe(G1)
+      for (const candidate of record.candidates) h.send({ type: 'Seen', hash: candidate.hash })
+      expect(h.state.plans.q?.phase).toBe('include')
+      h.stall()
+      h.drive()
+      expect(h.lastReason('q')).toBe('creates a commitment that is already out')
+      expect(h.broadcastsTo('setIsRootRatified')).toHaveLength(1)
+    }
+  )
 })
 
 describe('a nonce resolving settles its plan by the winner, whatever the re-bid is doing', () => {
@@ -287,6 +410,48 @@ describe('a nonce resolving settles its plan by the winner, whatever the re-bid 
     expect(signedAfter).toEqual([])
     h.finalize(h.block)
     expect(h.state.nonces[0]).toBeUndefined()
+  })
+
+  it('the slot refuses a re-bid whose reloaded nonce record no longer holds its candidate, and serves the next plan', () => {
+    const h = new Harness().start()
+    liquidate(h)
+    h.drive()
+    const ledger = h.ledger()!
+    const old = ledger.nonces[0]!.candidates[0]!
+    h.stall()
+    expect(h.state.plans.liq?.phase).toBe('simulate')
+    liquidate(h, 'holder')
+    answer(h, 'simulate', 'holder')
+    liquidate(h, 'next')
+    answer(h, 'simulate', 'next')
+    old.intentId = 'other'
+    h.boot('enrolled', ledger)
+    h.nonceAt(0, 1, 0)
+    h.send({ type: 'Seen', hash: old.hash })
+    expect(h.state.lifecycle.kind).toBe('running')
+    expect(h.state.plans.liq?.phase).toBe('simulate')
+    answer(h, 'simulate', 'liq')
+    expect(h.state.plans.liq?.phase).toBe('await-slot')
+    h.sign()
+    h.flush()
+    h.broadcast()
+    expect(h.pending('sign').filter(c => c.intentId === 'next')).toHaveLength(1)
+    expect(h.lastReason('liq')).toBe('target nonce already resolved')
+    expect(signsAt(h, 0).filter(c => c.intentId === 'liq')).toHaveLength(1)
+  })
+
+  it('a re-bid waiting for the slot when its nonce resolves never signs there once the slot frees', () => {
+    const { h, plan, original } = steppedTwice()
+    toPhase(h, plan, 'await-slot')
+    const before = signsAt(h, 0).length
+    h.head()
+    h.mine(original.hash)
+    expect(h.state.nonces[0]?.resolution?.winner).toBe(original.hash)
+    h.sign()
+    h.flush()
+    h.broadcast()
+    expect(h.state.slot).toBeUndefined()
+    expect(signsAt(h, 0)).toHaveLength(before)
   })
 
   it('withholds at hand-off the bytes of a recovery bid whose nonce resolved', () => {
@@ -496,6 +661,31 @@ describe('a step bids only after its earlier transactions executed', () => {
     expect(h.candidate('0xexec')).toMatchObject({ nonce: first.nonce + 1 })
   })
 
+  it('waits while a reorg undoes its predecessor, though its simulation is fresh on the new fork', () => {
+    const h = firstIncluded()
+    const first = h.candidate('0xsetConsumed')
+    h.reorg(h.block - 1)
+    h.head()
+    h.simulate()
+    expect(h.state.plans.two?.phase).toBe('ready')
+    expect(signsAt(h, first.nonce + 1)).toEqual([])
+  })
+
+  it('a re-bid waits while a reorg undoes its predecessor, though its simulation is fresh on the new fork', () => {
+    const h = firstIncluded()
+    h.finalizedLag = 20
+    const includedAt = h.block
+    h.drive()
+    const { nonce } = h.candidate('0xexec')
+    h.stall()
+    expect(h.state.plans.two?.phase).toBe('simulate')
+    h.reorg(includedAt - 1)
+    h.head()
+    h.simulate()
+    expect(h.state.plans.two).toMatchObject({ phase: 'ready', sim: { block: includedAt } })
+    expect(signsAt(h, nonce)).toHaveLength(1)
+  })
+
   it('waits on a predecessor a reorg reverted, keeping its record, and is cancelled at its deadline', () => {
     const h = firstIncluded()
     const first = h.candidate('0xsetConsumed')
@@ -522,6 +712,78 @@ describe('a step bids only after its earlier transactions executed', () => {
       ['0xexec', 1],
       ['0xexec', 2]
     ])
+  })
+
+  it('a step parked behind its reverted predecessor stays parked when another send latches the kernel', () => {
+    const h = firstIncluded()
+    h.reorg(h.block - 1)
+    h.simulate()
+    expect(h.state.plans.two?.phase).toBe('ready')
+    liquidate(h, 'other')
+    answer(h, 'simulate', 'other')
+    answer(h, 'sign', 'other')
+    h.flush()
+    h.broadcast('timeout')
+    expect(latched(h.state)).toBe(true)
+    expect(h.state.slot).toBeUndefined()
+    expect(h.state.plans.two).toMatchObject({ status: 'executing', phase: 'ready' })
+    expect(h.notices('two')).toEqual(['admitted'])
+  })
+})
+
+describe('the slot takes only a plan waiting for it', () => {
+  it('a step awaiting inclusion is not asked to sign again once its broadcast is acknowledged', () => {
+    const h = new Harness().start()
+    liquidate(h)
+    h.simulate()
+    h.sign()
+    h.flush()
+    h.broadcast()
+    expect(signsAt(h, 0)).toHaveLength(1)
+    expect(h.state.plans.liq?.phase).toBe('include')
+  })
+
+  const cancellingBesideFinal = () => {
+    const h = withFinalOffer()
+    liquidate(h, 'other')
+    h.drive()
+    const other = h.candidate('0xexec').hash
+    const block = h.block
+    h.finalize(block)
+    cancelling(h)
+    h.simulate()
+    return { h, other, block }
+  }
+
+  it('a cancellation awaiting its flush is not asked to sign again when an older flush fails', () => {
+    const { h, other, block } = cancellingBesideFinal()
+    h.mine(other, { block })
+    const earlier = h.commands('flush').at(-1)!.seq
+    expect(earlier).toBeGreaterThan(h.state.ackedSeq)
+    h.sign()
+    const nonce = h.candidate('0xsetConsumed').nonce
+    expect(h.state.plans.c?.phase).toBe('commit')
+    expect(h.state.plans.c?.flushSeq).toBeGreaterThan(earlier)
+    h.send({ type: 'FlushFailed', seq: earlier, reason: 'io' })
+    expect(h.state.lifecycle.kind).toBe('recovering')
+    expect(signsAt(h, nonce)).toHaveLength(1)
+    expect(h.state.plans.c?.phase).toBe('commit')
+  })
+
+  it('a cancellation awaiting its broadcast answer is not asked to sign again when a later flush fails', () => {
+    const { h, other, block } = cancellingBesideFinal()
+    h.sign()
+    h.flush()
+    const nonce = h.candidate('0xsetConsumed').nonce
+    expect(h.state.plans.c?.phase).toBe('expose')
+    const acked = h.state.ackedSeq
+    h.mine(other, { block })
+    const seq = h.commands('flush').at(-1)!.seq
+    expect(seq).toBeGreaterThan(acked)
+    h.send({ type: 'FlushFailed', seq, reason: 'io' })
+    expect(h.state.lifecycle.kind).toBe('recovering')
+    expect(signsAt(h, nonce)).toHaveLength(1)
+    expect(h.state.plans.c?.phase).toBe('expose')
   })
 })
 

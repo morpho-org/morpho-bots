@@ -12,12 +12,19 @@ import { groupStates } from '../../infrastructure/ladder/ladder-publication.fixt
 export const maker: Address = '0x1111111111111111111111111111111111111111'
 export const marketId: Hex = `0x${'11'.repeat(32)}`
 export const otherMarketId: Hex = `0x${'12'.repeat(32)}`
-/** A market as Midnight encodes it; no test that uses it derives `marketId` from it. */
+/** A market as Midnight encodes it; its id is not `marketId`, which no test derives from it. */
 export const marketParams: MarketParams = {
   chainId: 8453n,
   midnight: '0x2222222222222222222222222222222222222222',
   loanToken: '0x3333333333333333333333333333333333333333',
-  collateralParams: [],
+  collateralParams: [
+    {
+      token: '0x4444444444444444444444444444444444444444',
+      lltv: 800_000_000_000_000_000n,
+      liquidationCursor: 0n,
+      oracle: '0x5555555555555555555555555555555555555555'
+    }
+  ],
   maturity: 2_000_000n,
   rcfThreshold: 0n,
   enterGate: zeroAddress,

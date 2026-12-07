@@ -33,7 +33,6 @@
     "packages/offers": {},
     "packages/oxlint-plugin": {},
     "packages/swaps": {},
-    "tools/sessions": {},
     "tools/realtime-app": {
       "entry": ["test/**/*.bench.ts"]
     },

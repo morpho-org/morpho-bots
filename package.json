@@ -55,7 +55,6 @@
     "check:install": "node .github/actions/setup/check-install.mjs",
     "prepare": "node .github/actions/setup/check-install.mjs --prepare",
     "test": "vitest run",
-    "sessions": "bun run --silent --cwd tools/sessions sessions",
     "journal": "node tools/journal/src/bin.mjs"
   },
   "dependencies": {
@@ -79,8 +78,11 @@
   "overrides": {
     "@slack/socket-mode>ws": "8.23.0",
     "execa>cross-spawn": "7.1.2",
+    "lint-staged>tinyexec": "1.4.0",
+    "minimatch>brace-expansion": "2.1.8",
     "solc>tmp": "0.2.7",
-    "viem>ws": "8.23.0"
+    "viem>ws": "8.23.0",
+    "vitest>tinyexec": "1.4.0"
   },
   "engines": {
     "node": "^24.14.1"

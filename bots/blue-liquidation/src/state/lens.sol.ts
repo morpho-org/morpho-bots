@@ -172,7 +172,7 @@ export type LensOut = RawLensOut & { params: MarketParams }
  * Reads the liquidation lens for every pair in one deployless, chunked `eth_call` (no signer, no
  * cache — decisions need fresh state). The lens re-derives each market id from its params onchain.
  * Returns a map keyed by {@link lensKey} over `marketId(params)`. The `client` must use viem-dlc's
- * deployless transport (built in `client.ts`).
+ * deployless transport (built by `@repo/kit`'s `createDeploylessClient`).
  */
 export async function readBlueLiquidationLens(
   client: Client<Transport<BatchLensTransportType>>,

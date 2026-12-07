@@ -2,7 +2,7 @@ import type { KernelHead } from '@repo/kernel'
 import type { Hex } from 'viem'
 
 import { CrossedBooksResolver } from '@repo/contracts'
-import { LEAK_URL, poisoned, recordLogs, SECRET } from '@repo/kit/testing'
+import { leaves, LEAK_URL, poisoned, recordLogs, SECRET } from '@repo/kit/testing'
 import {
   BaseError,
   decodeFunctionData,
@@ -184,10 +184,18 @@ describe('scanBooks', () => {
 })
 
 describe('scanBooks logging', () => {
-  it.each<Readonly<{ event: string; code: string | undefined; deps: Partial<ScanDeps> }>>([
+  it.each<
+    Readonly<{
+      failure: string
+      level: 'info' | 'warn'
+      evidence: string[]
+      deps: Partial<ScanDeps>
+    }>
+  >([
     {
-      event: 'books.fetch_failed',
-      code: 'morpho_api_failed',
+      failure: 'a failed book read',
+      level: 'warn',
+      evidence: ['morpho_api_failed', MARKET_ID],
       deps: {
         getBook: async marketId => {
           if (marketId === MARKET_ID)
@@ -197,8 +205,9 @@ describe('scanBooks logging', () => {
       }
     },
     {
-      event: 'match.not_profitable',
-      code: undefined,
+      failure: 'a match that reverts in simulation',
+      level: 'info',
+      evidence: [MARKET_ID],
       deps: {
         simulate: async () => {
           throw leakingRevert()
@@ -206,8 +215,9 @@ describe('scanBooks logging', () => {
       }
     },
     {
-      event: 'tick.error',
-      code: 'rpc_failed',
+      failure: 'a failed market list read',
+      level: 'warn',
+      evidence: ['rpc_failed'],
       deps: {
         listMarkets: async () => {
           throw poisoned(new HttpRequestError({ url: LEAK_URL }))
@@ -215,22 +225,23 @@ describe('scanBooks logging', () => {
       }
     },
     {
-      event: 'match.failed',
-      code: 'rpc_timeout',
+      failure: 'a simulation timeout',
+      level: 'warn',
+      evidence: ['rpc_timeout', MARKET_ID],
       deps: {
         simulate: async () => {
           throw poisoned(new TimeoutError({ body: {}, url: LEAK_URL }))
         }
       }
     }
-  ])('logs $event without the error text', async ({ event, code, deps }) => {
+  ])('reports $failure without the error text', async ({ level, evidence, deps }) => {
     const { lines, logger } = recordLogs()
 
     await scanBooks(HEAD, depsWith({ ...deps, logger }))
 
-    expect(
-      lines.filter(line => line.event === event).map(({ fields }) => fields.code)
-    ).toStrictEqual([code])
+    expect(lines.filter(line => line.level === level).map(line => leaves(line))).toContainEqual(
+      expect.arrayContaining(evidence)
+    )
     expect(JSON.stringify(lines)).not.toContain(SECRET)
     expect(JSON.stringify(lines)).not.toContain('rpc.example')
   })

@@ -360,7 +360,7 @@ describe('a neutralizer the validator supplies is checked like any payload', () 
     const honest = config.validators[0]!
     const lax: Validator = {
       ...honest,
-      read: (payload, evidence, context) => {
+      read: (payload, witness, context) => {
         if (payload.kind === 'tx' && payload.data === '0xzz')
           return {
             ok: true,
@@ -370,7 +370,7 @@ describe('a neutralizer the validator supplies is checked like any payload', () 
             retires: [midnightId('g1')],
             consumes: {}
           }
-        const reading = honest.read(payload, evidence, context)
+        const reading = honest.read(payload, witness, context)
         if (!reading.ok) return reading
         const creates = reading.creates.map(c => ({
           ...c,
@@ -390,6 +390,6 @@ describe('a neutralizer the validator supplies is checked like any payload', () 
     h.send({ type: 'Stop' })
     h.drive()
     expect(h.commands('simulate').map(c => c.payload.data)).not.toContain('0xzz')
-    expect(h.entry(midnightId('g1'))?.stuck).toBe(true)
+    expect(h.entry(midnightId('g1'))?.exhausted).toBe(true)
   })
 })

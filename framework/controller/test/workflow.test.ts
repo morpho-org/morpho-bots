@@ -1,8 +1,8 @@
 import type { KeyedWrite } from '@repo/engine'
-import type { KernelRequest, KernelState, Validator } from '@repo/kernel'
+import type { KernelActivity, KernelRequest, KernelState, StepSpec, Validator } from '@repo/kernel'
 
 import { createGraph, createRunner, every, keyedLevel, latest } from '@repo/engine'
-import { declareKernel, factId } from '@repo/kernel'
+import { declareKernel, factId, latched } from '@repo/kernel'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 
@@ -39,14 +39,14 @@ const step = (tag: string) => ({
 })
 
 /** A two-stage workflow resting on what its key desires, on a dry kernel. */
-const library = () => {
+const library = (hosting = dryHosting(config)) => {
   const g = createGraph('library')
   const writes = g.occurrences<KeyedWrite<string>>('desire.writes')
   const domain = kernelDomain('library')
   const desire = domain.fact(keyedLevel(g, 'desire', writes))
   const requests = g.node<KernelRequest>('workflow.requests')
   const kernel = declareKernel(g, {
-    ...dryHosting(config),
+    ...hosting,
     requests: [requests],
     facts: domain.facts()
   })
@@ -66,6 +66,12 @@ const library = () => {
     requests: { request: every(requests) },
     handle: ({ value }) => void sent.push(value)
   })
+  const notices: Extract<KernelActivity, { type: 'notice' }>[] = []
+  g.effect('workflow.notices', {
+    requests: { activity: every(kernel.nodes.activity) },
+    handle: ({ value }) =>
+      void notices.push(...value.flatMap(a => (a.type === 'notice' ? [a] : [])))
+  })
   const runner = createRunner(g.build(), { now: () => 0, journal })
   const state = () => runner.read(kernel.nodes.state)!
   const want = (value: string, expiry = 60_000) => {
@@ -77,20 +83,24 @@ const library = () => {
       expiry
     })
   }
-  const submit = (validUntil?: number) => {
+  const submit = ({
+    intentId = 'k#run.0',
+    steps = [step('01'), step('02')],
+    validUntil
+  }: { intentId?: string; steps?: readonly StepSpec[]; validUntil?: number } = {}) => {
     const evidence = factOf(desire, runner.read(desire), 'k')!
     runner.push(kernel.nodes.requests, {
       type: 'Submit',
       plan: act(domain, {
-        intentId: 'k#run.0',
-        steps: [step('01'), step('02')],
+        intentId,
+        steps,
         restsOn: [evidence],
         conflicts: {},
         ...(validUntil !== undefined && { validUntil })
       })
     })
   }
-  return { runner, kernel, workflow, state, want, submit, advanced, sent }
+  return { runner, kernel, workflow, state, want, submit, advanced, sent, notices }
 }
 
 describe('the workflow library', () => {
@@ -120,7 +130,7 @@ describe('the workflow library', () => {
     await until(() => state().plans['k#run.0']?.phase === 'awaiting-advance', 'the first stage')
     const plan = state().plans['k#run.0']!
     const held = runner.read(workflow.state)!
-    expect(Object.keys(held).toSorted()).toStrictEqual(['facts', 'parked', 'sent'])
+    expect(Object.keys(held).toSorted()).toStrictEqual(['accepting', 'facts', 'parked', 'sent'])
     expect(held.parked).toStrictEqual([
       {
         intentId: plan.intentId,
@@ -137,7 +147,7 @@ describe('the workflow library', () => {
     await kernel.start(runner)
     await until(() => state().lifecycle.kind === 'running', 'running')
     want('T')
-    submit(50_000)
+    submit({ validUntil: 50_000 })
     await until(() => state().plans['k#run.0']?.phase === 'awaiting-advance', 'the first stage')
     const included = state().plans['k#run.0']!.lastInclusion!
     await until(() => (runner.read(kernel.nodes.heads)?.number ?? 0) >= included, 'the head')
@@ -164,6 +174,56 @@ describe('the workflow library', () => {
     want('T', 60_000)
     await until(() => state().plans['k#run.0'] === undefined, 'the second stage')
     expect(advanced).toHaveLength(2)
+    await runner.abandon()
+  })
+
+  it('advances again on the same reading once the kernel that stalled it accepts new work', async () => {
+    const hosting = dryHosting(config)
+    const { chain } = hosting
+    const unanswered = step('03')
+    let lost: string | undefined
+    let dropped = false
+    const { runner, kernel, state, want, submit, sent, notices } = library({
+      ...hosting,
+      effects: {
+        ...chain.effects,
+        signTx: async (payload, candidate, guard) => {
+          const signed = await chain.effects.signTx(payload, candidate, guard)
+          if (signed !== 'capped' && payload.data === unanswered.payload.data) lost ??= signed.raw
+          return signed
+        },
+        broadcast: async (raw, guard) => {
+          if (dropped || raw !== lost || !guard.mayAct()) return chain.effects.broadcast(raw, guard)
+          dropped = true
+          throw new Error('the connection dropped after the write')
+        }
+      }
+    })
+    await kernel.start(runner)
+    await until(() => state().lifecycle.kind === 'running', 'running')
+    want('T')
+    submit()
+    submit({ intentId: 'j#run.0', steps: [unanswered] })
+    await until(() => latched(state()), 'the latch')
+    chain.mine()
+    await until(() => state().plans['k#run.0']?.phase === 'awaiting-advance', 'the first stage')
+    const included = state().plans['k#run.0']!.lastInclusion!
+    await until(() => (runner.read(kernel.nodes.heads)?.number ?? 0) >= included, 'the head')
+    want('T')
+    const answers = () => notices.filter(({ intentId }) => intentId === 'k#run.0')
+    await until(() => answers().length === 2, 'the stalled advance')
+    expect(answers()).toStrictEqual([
+      { type: 'notice', intentId: 'k#run.0', notice: 'admitted' },
+      { type: 'notice', intentId: 'k#run.0', notice: 'stalled', reason: 'latched' }
+    ])
+    chain.height += config.stuckBlocks
+    await until(() => !latched(state()), 'the latch to clear')
+    expect(answers()).toStrictEqual([
+      { type: 'notice', intentId: 'k#run.0', notice: 'admitted' },
+      { type: 'notice', intentId: 'k#run.0', notice: 'stalled', reason: 'latched' },
+      { type: 'notice', intentId: 'k#run.0', notice: 'advanced' }
+    ])
+    expect(sent).toStrictEqual([sent[0], sent[0]])
     await runner.abandon()
   })
 
