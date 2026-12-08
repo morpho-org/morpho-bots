@@ -124,6 +124,10 @@ config: {}
 #     finality: safe
 #   # Optional, true by default: redeem withdrawable maker credit at par before quoting again.
 #   redeemWithdrawable: true
+#   # Optional: a BlueBuyCallback created for the maker and its Blue Market; set both or neither.
+#   callback:
+#     address: '0x9999999999999999999999999999999999999999'
+#     blueMarketId: '0x9999999999999999999999999999999999999999999999999999999999999999'
 #   bootstrap: []
 #   ladder:
 #     - marketId: '0x5555555555555555555555555555555555555555555555555555555555555555'

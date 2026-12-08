@@ -17,6 +17,7 @@ import {
   Tree
 } from '@morpho-org/midnight-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
+import { marketParamsAbi } from '@morpho-org/morpho-ts/abis/marketParams'
 import { asStored } from '@repo/kernel/testing'
 import { readFileSync } from 'node:fs'
 import {
@@ -26,12 +27,20 @@ import {
   encodeEventTopics,
   encodeFunctionData,
   hexToBytes,
+  keccak256,
+  maxUint256,
   zeroAddress
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 
-import { midnightCommitmentId, midnightWitness, midnightOffersValidator } from '../src'
+import {
+  midnightCancellation,
+  midnightCommitmentId,
+  midnightWitness,
+  midnightOffersValidator
+} from '../src'
+import { InvalidValidatorConfigError } from '../src/errors'
 import { decodePayload } from '../src/midnight-payload'
 import { itReadsAsRecorded } from './recorded-readings'
 
@@ -46,6 +55,34 @@ const maker = privateKeyToAccount(
   '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'
 )
 const OTHER = '0x0000000000000000000000000000000000000bad' as Address
+const SIGNER: Address = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC'
+const CALLBACK: Address = '0x00000000000000000000000000000000000Ca11b'
+
+/** Base's cbBTC/USDC and WETH/USDC Blue Markets, with the ids Blue gave them onchain. */
+const BLUE = {
+  a: {
+    id: '0x9103c3b4e834476c9a62ea009ba2c884ee42e94e6e314a26f04d312434191836',
+    params: {
+      loanToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      collateralToken: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf',
+      oracle: '0x663BECd10daE6C4A3Dcd89F1d76c1174199639B9',
+      irm: '0x46415998764C29aB2a25CbeA6254146D50D22687',
+      lltv: 860_000_000_000_000_000n
+    }
+  },
+  b: {
+    id: '0x8793cf302b8ffd655ab97bd1c695dbd967807e8367a65cb2f4edaf1380ba1bda',
+    params: {
+      loanToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+      collateralToken: '0x4200000000000000000000000000000000000006',
+      oracle: '0xFEa2D58cEfCb9fcb597723c6bAE66fFE4193aFE4',
+      irm: '0x46415998764C29aB2a25CbeA6254146D50D22687',
+      lltv: 860_000_000_000_000_000n
+    }
+  }
+} as const
+const blueData = (blue: keyof typeof BLUE) =>
+  encodeAbiParameters([marketParamsAbi], [BLUE[blue].params])
 
 const market = {
   chainId: BigInt(CHAIN),
@@ -126,6 +163,7 @@ const validator = midnightOffersValidator({
   markets: [MARKET_ID, OTHER_MARKET_ID],
   maxContinuousFeeCap: FEE_CAP
 })
+const RECORDED_UNDER = validator.version === 5 ? 4 : validator.version
 const context = { account: maker.address, chainId: CHAIN }
 const read = (payload: KernelPayload, witness: unknown) => validator.read(payload, witness, context)
 
@@ -153,6 +191,26 @@ const cancel = (group: Hex, amount = MAX_OFFER_CAP, onBehalf: Address = maker.ad
     functionName: 'setConsumed',
     args: [group, amount, onBehalf]
   })
+const consumedLog = (group: Hex) => ({
+  address: MIDNIGHT,
+  topics: encodeEventTopics({
+    abi: [
+      {
+        type: 'event',
+        name: 'SetConsumed',
+        inputs: [
+          { name: 'caller', type: 'address', indexed: true },
+          { name: 'group', type: 'bytes32', indexed: true },
+          { name: 'amount', type: 'uint256', indexed: false },
+          { name: 'onBehalf', type: 'address', indexed: true }
+        ]
+      }
+    ],
+    eventName: 'SetConsumed',
+    args: { caller: maker.address, group, onBehalf: maker.address }
+  }) as Hex[],
+  data: encodeAbiParameters([{ type: 'uint256' }], [MAX_OFFER_CAP])
+})
 const withdraw = ({
   on = market,
   units = 1_000n,
@@ -363,12 +421,12 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
     })
   })
 
-  it('accepts ledgers recorded under versions 2 and 3, which read every recorded case as version 4 does', () => {
+  it('accepts ledgers recorded under versions 2, 3 and 4, which read every recorded case as version 5 does', () => {
     const recorded = JSON.parse(
       readFileSync(new URL('readings/midnight-offers.json', import.meta.url), 'utf8')
     ) as Record<string, Record<string, unknown>>
-    expect(validator.accepts).toEqual([2, 3])
-    const current = recorded[`midnight-offers@${validator.version}`]!
+    expect(validator.accepts).toEqual([2, 3, 4])
+    const current = recorded[`midnight-offers@${RECORDED_UNDER}`]!
     for (const version of validator.accepts!)
       for (const [name, reading] of Object.entries(recorded[`midnight-offers@${version}`]!))
         expect(current[name], `${name} under version ${version}`).toStrictEqual(reading)
@@ -426,27 +484,7 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
   it('confirms a cancellation only from the SetConsumed log it promised', () => {
     const [group] = ladder(ECRECOVER).map(g => g.id)
     const payload = tx(MIDNIGHT, cancel(group!))
-    const topics = encodeEventTopics({
-      abi: [
-        {
-          type: 'event',
-          name: 'SetConsumed',
-          inputs: [
-            { name: 'caller', type: 'address', indexed: true },
-            { name: 'group', type: 'bytes32', indexed: true },
-            { name: 'amount', type: 'uint256', indexed: false },
-            { name: 'onBehalf', type: 'address', indexed: true }
-          ]
-        }
-      ],
-      eventName: 'SetConsumed',
-      args: { caller: maker.address, group, onBehalf: maker.address }
-    })
-    const log = {
-      address: MIDNIGHT,
-      topics: topics as Hex[],
-      data: encodeAbiParameters([{ type: 'uint256' }], [MAX_OFFER_CAP])
-    }
+    const log = consumedLog(group!)
     expect(validator.confirm(payload, [log])).toBe(true)
     expect(validator.confirm(payload, [{ ...log, address: OTHER }])).toBe(false)
     expect(validator.confirm(payload, [])).toBe(false)
@@ -855,7 +893,7 @@ describe('the Midnight offers validator, against SDK-built quoter actions', () =
 
     itReadsAsRecorded(
       new URL('readings/midnight-offers.json', import.meta.url),
-      validator,
+      { validator, recordedUnder: RECORDED_UNDER },
       async () => {
         const at = (payload: KernelPayload, witness?: unknown) => ({ payload, witness, context })
         const { data } = await signed(tree)
@@ -1056,5 +1094,347 @@ describe('opt-in borrowing sell groups', () => {
         maxContinuousFeeCap: FEE_CAP
       })
     ).toThrow('debt market must be allowlisted')
+  })
+})
+
+const BORROWING = { maxAssets: 0n, maxUnits: 700_000n, reduceOnly: false }
+const NOTHING = { ok: true, creates: [], exposes: [], carries: [], retires: [], consumes: {} }
+
+const blueCallback = (blue: keyof typeof BLUE) => ({ address: CALLBACK, market: BLUE[blue].params })
+const signing = { account: SIGNER, chainId: CHAIN }
+const wethLent = {
+  ...market,
+  loanToken: market.collateralParams[0]!.token,
+  collateralParams: [{ ...market.collateralParams[0]!, token: market.loanToken }]
+}
+const WETH_LENT_ID = MarketUtils.toId(wethLent)
+const configured = (options: Partial<Parameters<typeof midnightOffersValidator>[0]> = {}) =>
+  midnightOffersValidator({
+    chainId: CHAIN,
+    maker: maker.address,
+    markets: [MARKET_ID, OTHER_MARKET_ID],
+    debtMarkets: [MARKET_ID],
+    maxContinuousFeeCap: FEE_CAP,
+    ...options
+  })
+const funded = (tick: bigint, extra: Record<string, unknown> = {}) =>
+  offer(ECRECOVER, true, {
+    tick,
+    extra: { callback: CALLBACK, callbackData: blueData('a'), ...extra }
+  })
+const sell = (receiver: Address, extra: Record<string, unknown> = {}) =>
+  offer(ECRECOVER, false, { tick: 300n, extra: { receiverIfMakerIsSeller: receiver, ...extra } })
+/** A two-book ladder as the quoter builds it with a callback: funded buys, and a reduce-only sell paying `receiver`. */
+const fundedLadder = ({
+  receiver = SIGNER,
+  blue = 'a',
+  ratifier = ECRECOVER
+}: { receiver?: Address; blue?: keyof typeof BLUE; ratifier?: Address } = {}) => [
+  Group.create([100n, 200n].map(tick => funded(tick, { callbackData: blueData(blue), ratifier }))),
+  Group.create([sell(receiver, { ratifier })])
+]
+const asTyped = (groups: Group[]): [KernelPayload, unknown] => [typed(Tree.create(groups)), groups]
+const ratification = (tree: Tree) =>
+  tx(
+    SETTER,
+    encodeFunctionData({
+      abi: setterRatifierAbi,
+      functionName: 'setIsRootRatified',
+      args: [maker.address, tree.root, true]
+    })
+  )
+
+describe('a configured Blue callback with inflows to the signer', () => {
+  const topUp = configured({
+    callback: blueCallback('a'),
+    inflowsToSigner: true,
+    markets: [MARKET_ID, OTHER_MARKET_ID, WETH_LENT_ID]
+  })
+  const unfunded = (tick: bigint) => offer(ECRECOVER, true, { tick })
+
+  it('reads a callback-funded buy group as reserving its loan token at the cap, and a reduce-only sell paying the signer as reserving nothing', () => {
+    const entries = fundedLadder()
+    const [buys, sells] = entries.map(group => midnightCommitmentId(group.id))
+    const reading = topUp.read(...asTyped(entries), signing)
+    expect(reading.ok).toBe(true)
+    if (!reading.ok) return
+    expect(reading.creates.find(c => c.id === buys)).toMatchObject({
+      cap: 1_000_000n,
+      resources: { [`loan:${market.loanToken.toLowerCase()}`]: 1_000_000n },
+      neutralizer: tx(MIDNIGHT, cancel(entries[0]!.id))
+    })
+    expect(reading.creates.find(c => c.id === sells)?.resources).toEqual({})
+  })
+
+  it('takes as callback data only the Blue Market params onBuy decodes, which hash to the id Blue gave the market', () => {
+    for (const blue of ['a', 'b'] as const) expect(keccak256(blueData(blue))).toBe(BLUE[blue].id)
+    const withData = (callbackData: Hex) =>
+      topUp.read(...asTyped([Group.create([funded(100n, { callbackData })])]), signing)
+    expect(withData(blueData('a')).ok).toBe(true)
+    for (const callbackData of [concat([blueData('a'), '0x00']), blueData('b'), '0x' as const])
+      expect(withData(callbackData)).toEqual({
+        ok: false,
+        reason: 'callback data is not the configured Blue Market'
+      })
+  })
+
+  const topUpRefusals: [string, () => [KernelPayload, unknown], string][] = [
+    [
+      'a buy offer that names no callback',
+      () => asTyped([Group.create([unfunded(100n)])]),
+      'buy offer does not name the configured callback'
+    ],
+    [
+      'a buy group that mixes a funded offer with an unfunded one',
+      () => asTyped([Group.create([funded(100n), unfunded(200n)])]),
+      'buy offer does not name the configured callback'
+    ],
+    [
+      'a setter ratification of a buy offer that names no callback',
+      () => {
+        const groups = [Group.create([offer(SETTER, true, { tick: 100n })])]
+        return [ratification(Tree.create(groups)), groups]
+      },
+      'buy offer does not name the configured callback'
+    ],
+    [
+      'a buy offer that names another callback',
+      () => asTyped([Group.create([funded(100n, { callback: OTHER })])]),
+      'offer names another callback'
+    ],
+    [
+      'callback data with no callback',
+      () => asTyped([Group.create([funded(100n, { callback: zeroAddress })])]),
+      'offer names another callback'
+    ],
+    [
+      'a buy offer in a market that lends another token than the Blue Market',
+      () =>
+        asTyped([Group.create([funded(100n, { market: wethLent, expiry: wethLent.maturity })])]),
+      'callback market lends another token'
+    ],
+    [
+      'a reduce-only sell that names the callback',
+      () =>
+        asTyped([
+          Group.create([sell(SIGNER, { callback: CALLBACK, callbackData: blueData('a') })])
+        ]),
+      'sell offer names a callback'
+    ],
+    [
+      'a borrowing sell that names the callback',
+      () =>
+        asTyped([
+          Group.create([
+            sell(maker.address, { ...BORROWING, callback: CALLBACK, callbackData: blueData('a') })
+          ])
+        ]),
+      'sell offer names a callback'
+    ],
+    [
+      'a reduce-only sell paying the maker',
+      () => asTyped([Group.create([sell(maker.address)])]),
+      'reduce-only sell must pay the signer'
+    ],
+    [
+      'a reduce-only sell paying someone else',
+      () => asTyped([Group.create([sell(OTHER)])]),
+      'reduce-only sell must pay the signer'
+    ],
+    [
+      'a borrowing sell paying the signer',
+      () => asTyped([Group.create([sell(SIGNER, BORROWING)])]),
+      'sell offer must pay the configured maker'
+    ],
+    [
+      'a redemption paid to the maker',
+      () => [tx(MIDNIGHT, withdraw()), undefined],
+      'withdraws to a receiver other than the signer'
+    ],
+    [
+      'a redemption paid to someone else',
+      () => [tx(MIDNIGHT, withdraw({ receiver: OTHER })), undefined],
+      'withdraws to a receiver other than the signer'
+    ]
+  ]
+
+  it.each(topUpRefusals)('refuses %s', (_, make, reason) => {
+    expect(topUp.read(...make(), signing)).toEqual({ ok: false, reason })
+  })
+
+  it('lets a borrowing sell pay only the maker, since the bot never repays that debt itself', () => {
+    expect(
+      topUp.read(...asTyped([Group.create([sell(maker.address, BORROWING)])]), signing)
+    ).toMatchObject({
+      ok: true,
+      creates: [{ cap: 700_000n, resources: { [`debt:${MARKET_ID.toLowerCase()}`]: 700_000n } }]
+    })
+  })
+
+  it('reads a redemption paid to the signer as committing nothing, and confirms it', () => {
+    const redemption = tx(MIDNIGHT, withdraw({ receiver: SIGNER }))
+    expect(topUp.read(redemption, undefined, signing)).toEqual(NOTHING)
+    expect(topUp.confirm(redemption, [])).toBe(true)
+  })
+
+  it('binds each option on its own', () => {
+    const callbackOnly = configured({ callback: blueCallback('a') })
+    const receiverOnly = configured({ inflowsToSigner: true })
+    expect(
+      callbackOnly.read(...asTyped(fundedLadder({ receiver: maker.address })), signing).ok
+    ).toBe(true)
+    expect(callbackOnly.read(...asTyped(fundedLadder()), signing)).toEqual({
+      ok: false,
+      reason: 'sell offer must pay the configured maker'
+    })
+    expect(callbackOnly.read(tx(MIDNIGHT, withdraw()), undefined, signing).ok).toBe(true)
+    const wallet = [Group.create([unfunded(100n), unfunded(200n)]), Group.create([sell(SIGNER)])]
+    expect(receiverOnly.read(...asTyped(wallet), signing).ok).toBe(true)
+    expect(receiverOnly.read(...asTyped(fundedLadder()), signing)).toEqual({
+      ok: false,
+      reason: 'offer has a callback'
+    })
+    expect(
+      receiverOnly.read(tx(MIDNIGHT, withdraw({ receiver: SIGNER })), undefined, signing).ok
+    ).toBe(true)
+  })
+
+  it('pays the maker as before when the maker signs, as a local signer does', () => {
+    const local = configured({ callback: blueCallback('a'), inflowsToSigner: true })
+    expect(local.read(...asTyped(fundedLadder({ receiver: maker.address })), context).ok).toBe(true)
+    expect(local.read(tx(MIDNIGHT, withdraw()), undefined, context)).toEqual(NOTHING)
+  })
+
+  it('pays only the account that signs, so inflows to another signer are refused', () => {
+    const another = { account: OTHER, chainId: CHAIN }
+    expect(topUp.read(...asTyped(fundedLadder()), another)).toEqual({
+      ok: false,
+      reason: 'reduce-only sell must pay the signer'
+    })
+    expect(topUp.read(tx(MIDNIGHT, withdraw({ receiver: SIGNER })), undefined, another)).toEqual({
+      ok: false,
+      reason: 'withdraws to a receiver other than the signer'
+    })
+  })
+
+  it.each<[string, unknown, string]>([
+    [
+      'a zero callback',
+      { callback: { ...blueCallback('a'), address: zeroAddress } },
+      'callback is not a nonzero address'
+    ],
+    [
+      'a callback whose checksum is wrong',
+      { callback: { ...blueCallback('a'), address: SIGNER.replace('C', 'c') } },
+      'callback is not a nonzero address'
+    ],
+    [
+      'a Blue Market with a malformed address',
+      { callback: { address: CALLBACK, market: { ...BLUE.a.params, oracle: '0x1234' } } },
+      'callback market parameters do not encode'
+    ],
+    [
+      'a Blue Market whose lltv is not a bigint',
+      {
+        callback: { address: CALLBACK, market: { ...BLUE.a.params, lltv: 860_000_000_000_000_000 } }
+      },
+      'callback market parameters do not encode'
+    ],
+    [
+      'a Blue Market whose lltv overflows',
+      { callback: { address: CALLBACK, market: { ...BLUE.a.params, lltv: maxUint256 + 1n } } },
+      'callback market parameters do not encode'
+    ],
+    ...[null, false, 0, ''].map((callback): [string, unknown, string] => [
+      `a callback of ${JSON.stringify(callback)}`,
+      { callback },
+      'callback is not an address and a Blue Market'
+    ]),
+    [
+      'a callback with no Blue Market',
+      { callback: { address: CALLBACK } },
+      'callback market parameters do not encode'
+    ],
+    ...[null, 'yes', 1].map((inflowsToSigner): [string, unknown, string] => [
+      `inflowsToSigner of ${JSON.stringify(inflowsToSigner)}`,
+      { inflowsToSigner },
+      'inflowsToSigner is not a boolean'
+    ])
+  ])('refuses to be built with %s', (_, options, reason) => {
+    expect(() => configured(options as never)).toThrow(new InvalidValidatorConfigError(reason))
+  })
+
+  itReadsAsRecorded(
+    new URL('readings/midnight-offers-callback-top-up.json', import.meta.url),
+    topUp,
+    async () => {
+      const at = (payload: KernelPayload, witness?: unknown) => ({
+        payload,
+        witness,
+        context: signing
+      })
+      const entries = fundedLadder()
+      const tree = Tree.create(entries)
+      const setterEntries = fundedLadder({ ratifier: SETTER })
+      const setterTree = Tree.create(setterEntries)
+      const wallet = [Group.create([unfunded(100n), unfunded(200n)]), Group.create([sell(SIGNER)])]
+      const release = async (signedTree: Tree): Promise<KernelPayload> => ({
+        kind: 'release',
+        channel: 'midnight-api',
+        message: { payload: (await signed(signedTree)).data }
+      })
+      return {
+        'a callback-funded ladder paying the signer': at(typed(tree), entries),
+        'a publish of a callback-funded ladder': at(
+          tx(MEMPOOL, (await signed(tree)).data),
+          entries
+        ),
+        'a release of a callback-funded ladder': at(await release(tree), entries),
+        'a release of a ladder whose buy offers name no callback': at(
+          await release(Tree.create(wallet)),
+          wallet
+        ),
+        'a setter ratification of a callback-funded ladder': at(
+          ratification(setterTree),
+          setterEntries
+        ),
+        'a setter-ratified publish of a callback-funded ladder': at(
+          tx(MEMPOOL, await Payload.encode(SetterRatifierUtils.ratify({ tree: setterTree }))),
+          setterEntries
+        )
+      }
+    }
+  )
+
+  it('refuses an origin signed before changing the Blue Market and payee, and still retires and confirms every earlier entry', () => {
+    const nextRun = configured({ callback: blueCallback('b') })
+    const entries = fundedLadder()
+    const groups = entries.map(group => group.id)
+    const origin = typed(Tree.create(entries))
+    const witness = asStored(midnightWitness(entries))?.value
+    const recorded = topUp.read(origin, witness, signing)
+    expect(recorded.ok).toBe(true)
+    if (!recorded.ok) return
+    expect(nextRun.read(origin, witness, signing)).toEqual({
+      ok: false,
+      reason: 'callback data is not the configured Blue Market'
+    })
+    expect(recorded.creates.map(spec => spec.id)).toEqual(groups.map(midnightCommitmentId))
+    for (const spec of recorded.creates)
+      expect(nextRun.read(spec.neutralizer, undefined, signing)).toEqual({
+        ...NOTHING,
+        retires: [spec.id]
+      })
+    const withdrawal = midnightCancellation(CHAIN, maker.address, groups)
+    expect(nextRun.read(withdrawal, undefined, signing)).toEqual({
+      ...NOTHING,
+      retires: groups.map(midnightCommitmentId)
+    })
+    expect(nextRun.read(withdrawal, { cancelOnly: groups }, signing)).toEqual(NOTHING)
+    expect(nextRun.confirm(withdrawal, groups.map(consumedLog))).toBe(true)
+    expect(nextRun.confirm(withdrawal, [])).toBe(false)
+    const redemption = tx(MIDNIGHT, withdraw({ receiver: SIGNER }))
+    expect(topUp.read(redemption, undefined, signing)).toEqual(NOTHING)
+    expect(nextRun.confirm(redemption, [])).toBe(true)
   })
 })

@@ -11,6 +11,7 @@ import {
 } from '@morpho-org/midnight-sdk'
 import { morphoViemExtension } from '@morpho-org/morpho-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
+import { BlueBuyCallbackFactoryAbi } from '@repo/contracts'
 import {
   createWalletClient,
   decodeFunctionData,
@@ -52,6 +53,38 @@ const tokenBalanceStorageKey = (account: Address) =>
       TOKEN_BALANCE_STORAGE_SLOT
     ])
   )
+
+/** Sets a USDC or cbBTC balance through the pinned token storage-layout fixture. */
+export const setTokenBalance = (
+  anvil: AnvilHandle,
+  { token, account, amount }: { token: Address; account: Address; amount: bigint }
+) =>
+  anvil.client.setStorageAt({
+    address: token,
+    index: tokenBalanceStorageKey(account),
+    value: pad(toHex(amount), { size: 32 })
+  })
+
+/** Creates a `BlueBuyCallback` owned by `owner` through the chain's registered factory. */
+export const createBlueBuyCallback = async (anvil: AnvilHandle, owner: Address) => {
+  const wallet = createWalletClient({
+    account: ANVIL_DEFAULT_ACCOUNT,
+    chain: base,
+    transport: http(anvil.rpcUrl)
+  })
+  const { request, result } = await anvil.client.simulateContract({
+    account: ANVIL_DEFAULT_ACCOUNT,
+    address: getChainAddress(base.id, 'midnightBlueBuyCallbackFactory'),
+    abi: BlueBuyCallbackFactoryAbi,
+    functionName: 'createBlueBuyCallback',
+    args: [owner, keccak256(toHex('quoter-bot callback e2e'))]
+  })
+  const receipt = await anvil.client.waitForTransactionReceipt({
+    hash: await wallet.writeContract(request)
+  })
+  if (receipt.status !== 'success') throw new TypeError('Callback creation reverted')
+  return result
+}
 
 const sellExactUnits = <T extends { data: Hex }>(transaction: T, units: bigint): T => {
   const { functionName, args } = decodeFunctionData({

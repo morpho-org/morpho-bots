@@ -6,7 +6,7 @@ every intended action before enabling signing.
 
 ## Architecture
 
-The bot is one graph on the bot framework (`docs/framework/AUTHORING.md`). Its `src/` root is the
+The bot is one graph on the bot framework ([`@repo/engine`](../../framework/engine/SPEC.md)). Its `src/` root is the
 framework skeleton: `graph.ts` declares the graph, `run.ts` starts it after withdrawing what an
 earlier run left, `kernel.ts` builds the signer's kernel and policy, and `report.ts` writes the
 market reports; `index.ts` and `bootstrap.ts` compose the CLI. Below the root the quoter keeps its
@@ -91,7 +91,7 @@ bun run --cwd bots/quoter start -- --readonly bootstrap
 # Repeat bootstrap every minute; SIGINT/SIGTERM withdraws every owned offer.
 bun run --cwd bots/quoter start -- bootstrap --monitor
 
-# Stream full safe diagnostics and emit publication/cancellation hashes as soon as submitted.
+# The same; any market report it prints also shows what that market observed.
 bun run --cwd bots/quoter start -- bootstrap --monitor --verbose
 
 # Exercise the complete monitor and cleanup lifecycle without signing or submitting.
@@ -120,29 +120,51 @@ bun run --cwd bots/quoter start -- invalidate 0x<64-hex-characters>
 
 # Preview the active groups that maker-wide invalidation would cancel.
 bun run --cwd bots/quoter start -- invalidate --readonly
+
+# Once the maker's revocation of the AWS signer is final, return the signer's loan-asset balance to
+# the maker, without quoting. See "Retiring the signer's key" first.
+bun run --cwd bots/quoter start -- --aws return-inflows --revocation 0x<revocation-tx-hash>
 ```
 
 A one-shot `bootstrap` or `ladder` runs until every market is steady, with nothing in flight, then
-prints each market's final report and exits without withdrawing anything: its offers stay live on
-the book. SIGINT or SIGTERM after startup also exits without withdrawing. The next start on the
-same ledger without `--readonly` withdraws them before it quotes (see
-[Signing kernel](#signing-kernel)), and so does `invalidate` run while the bot is stopped; a
-`--readonly` run only logs what it would withdraw. A halt or a failed act takes the kernel's stop
-path instead, as a monitored run does at shutdown; the Stop, Outage and Fee spike entries under
+prints one final report per bootstrap market and per ladder desk (an ordinary ladder market, or one
+`sharedLendBudget` desk) and exits without withdrawing anything: its offers stay live on the book.
+SIGINT or SIGTERM after startup also exits without withdrawing. The next start on the same ledger
+without `--readonly` withdraws them before it quotes (see [Signing kernel](#signing-kernel)). A `--readonly` start
+logs the withdrawal it would send but not the groups it covers. `invalidate --readonly` with the
+same `XDG_STATE_HOME` lists a broader inventory: every active group the API indexes for the maker,
+plus the groups held in local ledgers for that maker and chain. A restart withdraws only what its
+kernel holds. Other listed groups may belong to another signer or strategy. Confirm which are
+leftovers from this bot, then cancel only those with `invalidate <group-id>` while the bot is
+stopped. A halt or a failed act takes the kernel's
+stop path instead, as a monitored run does at shutdown; the Stop, Outage and Fee spike entries under
 [Signing kernel](#signing-kernel) say what that path withdraws and when it cannot. For a signal
 during startup, see [Writer startup failure](#writer-startup-failure).
 
-Success exits zero and writes human-readable output to standard output. Add the root `--json` flag for
-compact JSON Lines suitable for automation. In JSON mode, ordinary commands emit one report record;
-a monitoring command emits its records before its final report. Consumers must parse stdout one line at a time rather than as one JSON document. Bigints are
-serialized as decimal strings. Failures always produce an explicit error on standard error and exit
-non-zero; with `--json`, that error is one `quoter-bot.error` JSON record with optional structured
-details. Any failed check throws `SetupFailedError` and identifies the failed check names. The check is
+Success exits zero and writes human-readable output to standard output. Add the root `--json` flag
+for compact JSON Lines suitable for automation. Bigints are serialized as decimal strings. Standard
+output follows one of two contracts:
+
+- `setup-check` and `--version` write exactly one result. `setup-check` sends its monitoring records
+  to the configured sinks only, never to standard output.
+- `bootstrap` and `ladder` (one-shot or `--monitor`), `start`, and `invalidate` write each record
+  their run emits to standard output as it happens, then, on success, the final result last: a
+  one-shot run's final reports as one array, a monitored run's stop report, or the invalidation
+  report. A one-shot run that a signal interrupts after startup exits zero without a final result;
+  for a signal during startup, see [Writer startup failure](#writer-startup-failure).
+
+In JSON mode, parse standard output one line at a time rather than as one JSON document. Failures
+always produce an explicit error on standard error and exit non-zero; with `--json`, that error is
+one `quoter-bot.error` JSON record with optional structured details. The records that describe a
+terminal failure go to the configured sinks only: `bot.failed`, and the readiness check records
+when the failure carries a readiness report.
+
+Any failed check throws `SetupFailedError` and identifies the failed check names. The check is
 strictly read-only; remediation transaction descriptions are reported but never submitted. With
-`--readonly`, signer-only checks are reported as `not-required`; maker balance, allowance, ratifier,
-chain, market, reference, and active-offer observations still run. Read-only keeps
-`KEY_STORAGE_METHOD` and drops all key material, so with `aws` it skips the maker balance, as AWS
-write mode does.
+`--readonly`, signer-only checks are reported as `not-required`; maker balance, allowance
+(without a callback), ratifier, callback, chain, market, reference, and active-offer observations
+still run. Read-only keeps `KEY_STORAGE_METHOD` and drops all key material, so with `aws` it skips
+the maker balance, as AWS write mode does.
 
 A running writer repeats the same read-only observation every minute and halts on a failed report.
 A report containing only explicitly transient provider failures is retried up to two times within
@@ -194,22 +216,26 @@ active owned quote set, builds the exact prospective tree, applies unsigned Memp
 whole-book spread validation, and only then emits the requested reconciliation without signing or
 writing.
 
-`ladder --monitor` reads its markets at the shortest `loopIntervalSeconds` configured across them.
-`SIGINT` or `SIGTERM` stops the kernel, which withdraws every offer it holds. A halt, a failed
-decision graph, or one market failing in five consecutive charged poll intervals stops the run the
-same way, prints the halted run report, and exits with code `1`. A market is charged at most once
-per poll interval, and a market omitted from every report in an interval is not charged for it. Read-only monitoring emits the cleanup request without signing or submitting.
+`ladder --monitor` reads its markets at the shortest `loopIntervalSeconds` configured across them,
+capped at 60 seconds. `SIGINT` or `SIGTERM` stops the kernel, which withdraws every offer it holds.
+A halt, a failed decision graph, or one market failing in five consecutive charged poll intervals
+stops the run the same way, prints the halted run report, and exits with code `1`. A market is
+charged at most once per poll interval, and a market omitted from every report in an interval is not
+charged for it. Read-only monitoring emits the cleanup request without signing or submitting.
 
 `ladder --verbose` adds what each market observed to its printed report: its reference and target
-rate, capacities, active quote, group consumption, generation diagnostics, and book crossing.
+rate, capacities, active quote, group consumption, generation diagnostics, and book crossing. A
+`sharedLendBudget` desk's report shows each member's observations with or without it.
 
 `start` requires at least one configured ladder market; bootstrap markets are optional, so a
 loan-as-collateral ladder can run alone. It refuses a configuration with no ladder market. It runs
 the readiness gate, then quotes every bootstrap and ladder market under one controller, one act at a
-time, while setup readiness is monitored. Every markets poll ships one `cycle.completed` per market
-not in flight: the outcome of an act that ended since its last report, else its current decision. A
-market not in flight that awaits its preparation is left out of the poll and reported once its
-preparation decides; a market in flight may still report `preparing`. A preparation still running
+time, while setup readiness is monitored. A markets poll emits `cycle.completed` for each decision
+it reports, including those for markets in flight. Acts report their outcomes separately when they
+end. For the failure budget, the poll skips markets in flight and deferred decisions; for the rest
+it counts the last act outcome if one is waiting, otherwise the decision. A market not in flight
+that awaits preparation reports once preparation decides; a market in flight may still report
+`preparing`. A preparation still running
 one poll interval after it starts is reported as a failed `prepare` stage with
 `errorName: "TimeoutError"` and counts toward the market failure budget. A desk, or a bootstrap
 market, whose
@@ -231,14 +257,22 @@ A normal SIGINT or SIGTERM returns
 returns `status: "halted"` with the controller's halt reason and, when a counted market failed, each
 market's last counted report, and exits with code `1`.
 
-`invalidate` is an explicit recovery command and does not run the normal offer-readiness gate. It
-starts the signer's kernel, so run it only while the bot is stopped: two processes on one ledger
-are not detected. With no group argument it cancels every active group the API lists for the
+`invalidate` is an explicit recovery command and does not run the normal offer-readiness gate. Run live
+cancellations only while the bot is stopped: two processes on one ledger are not detected. With no group argument it cancels every active group the API lists for the
 maker, whether or not `V0_OFFER_GROUP_IDS` names it, and every group the ledger holds, through the
 kernel, in as few transactions as fit the `MAX_CANCELLATION_GAS` and `MAX_BATCH_CANCELLATION_*`
-limits, one after another, and waits until each cancellation is final. It reports each group with
-the hash of the transaction that cancelled it; if a later transaction fails, the groups earlier
-ones cancelled are still reported, and the rest fail with that error. A held group the current
+limits, one after another, and waits until each cancellation is final. Run it with the same
+`XDG_STATE_HOME` (the same state volume) as the run whose offers it should cancel. With another
+one, a group the API has not indexed yet is in neither list, so a successful result with
+`matchedGroups: 0` means only that neither source lists an active group, and a one-shot run's newest
+offers can stay live. Rerun it against the original state volume, or with that volume's ledger
+restored. A live cancellation that selects a group starts the kernel, including a targeted retry.
+An enrolled start without its ledger refuses (`ledger missing for enrolled account`). Neither
+`--readonly` nor a zero-group result starts the kernel or proves its ledger is present. A
+ledger that is present but does not hold the group is no obstacle: `invalidate <group-id>` cancels
+it as cancel-only (below). It reports each group with the hash of the transaction that cancelled
+it; if a later transaction fails, the groups earlier ones cancelled are still reported, and the rest
+fail with that error. A held group the current
 configuration no longer allows is left to the kernel, which withdraws it by itself; it is reported
 with the kernel's transaction hash while the kernel still records it, and its `transaction.lifecycle`
 and `kernel.commitment` records name that cancellation. A group the ledger does
@@ -246,7 +280,11 @@ not hold is cancelled as cancel-only: the validator binds it to the same target,
 and maker, and it retires nothing in the ledger. Because one Midnight group can cap several offers,
 one cancellation invalidates every offer in that group. With an optional 0x-prefixed bytes32
 argument, `invalidate <group-id>` cancels only that group, through the kernel, even when the API has
-not indexed it and the ledger does not hold it. Before a live cancellation it still
+not indexed it and the ledger does not hold it. The argument limits what the command cancels and
+waits for, not what its kernel withdraws: the kernel starts under the current configuration and
+may also start withdrawing any ledger entry those settings refuse, such as the sells a new funding
+mode refuses or an entry recorded under another callback or market. The command can exit before
+those withdrawals go out; the next start withdraws them. Before a live cancellation it still
 verifies the connected chain, deployed configured Midnight contract, signer authorization, and the
 signer gas reserve. Every cancellation is exactly
 `setConsumed(groupId, MAX_OFFER_CAP, MAKER_ADDRESS)`, alone or as the ordered inner calls of one
@@ -258,6 +296,37 @@ the active groups from the ledger and the API, but never loads a private key or 
 transactions. Bootstrap and ladder replacement send two or more groups in one multicall and a lone
 group as one `setConsumed` call, so `MAX_BATCH_CANCELLATION_GAS` and
 `MAX_BATCH_CANCELLATION_DATA_BYTES` also cap every multi-group recenter.
+
+`return-inflows` is the last step in [retiring the signer's key](#retiring-the-signers-key). Once
+the maker's revocation of the key is final, no offer the key signed can fill, since the Ecrecover
+ratifier checks that authorization at every take, and Midnight pays the key nothing. The command
+then transfers the signer's whole loan-asset balance to the maker, quoting nothing. It needs an AWS
+KMS delegate, since a local signer is the maker, `FINALITY=finalized`, since a key can be retired
+only on a finalized proof, and `RETURN_INFLOWS_MINIMUM_ASSETS`. It always runs in return mode, but
+config load still refuses `callback.minimumSupplyAssets` beside `returnInflows: true`. It needs
+neither a `callback` section nor a Midnight allowance, runs no readiness check, and refuses
+`--readonly`, which has no signer.
+
+`--revocation` takes the hash of the transaction in which the maker revoked the key on that
+chain. Before it starts the signer's kernel, the command refuses with `revocation-unproven` unless
+that transaction is canonical at or before a finalized block and Midnight's `SetIsAuthorized` event
+in it revokes this signer on behalf of the configured maker. Only the maker or its delegate can do
+that, so the balance goes to the maker that retired the key, not to whatever `MAKER_ADDRESS` names.
+It also refuses while the maker authorizes the signer at that finalized block or at the head, as
+after authorizing it again. A failed read refuses the same way, with an `errorName`; run the command
+again. It refuses with `loan-asset-mismatch` unless `LOAN_ASSET_ADDRESS` is the loan token of every
+Market in `MARKET_IDS`, read onchain, and of the callback's Blue Market, so the sweep moves the
+token the signer was paid. It refuses with `ledger-open` while the signer's ledger holds an offer
+unexpired at that block, which the kernel would have to cancel and a revoked key can't. The kernel then signs only a `transfer` of the whole balance to the maker, one at a time,
+each simulated first, and only at or above the minimum. The run stops clean once a read at a
+finalized block, taken after every signer transaction is final and pinned by the hash the kernel
+holds for it, shows the balance below the minimum. Its report lists the `transfers` the kernel saw
+included and `signerBalance`: the read's assets, finalized block and that block's `timestamp`. A
+refusal or failure exits with code `1` and a `status: "failed"` report naming its `reason`; five
+failed funding reads, or five failed funding transactions, in a row fail it with `funding-failed`.
+A transfer sent after the final read fails it with `return-incomplete` and no `errorName`, since
+that read no longer proves the balance. Offers in the ledger that already expired can send the
+kernel into a recovery at startup that fails the run and retires them. Run it again after either.
 
 For a maker with at least 101 USDC of both available balance and accrued credit, this
 one-rung-per-side preset caps each side at 150 USDC. USDC uses six decimals, so `150000000` is 150
@@ -283,6 +352,9 @@ bun run --cwd bots/quoter start -- --version
 ```
 
 ## Signing kernel
+
+The [kernel operating guide](../../framework/kernel/OPERATING.md) covers the other transaction
+bots. For the quoter's settings, ledger and outstanding offers, use this section instead.
 
 Every signature, ratification, publication, and cancellation goes through one kernel per signer
 ([`@repo/kernel`](../../framework/kernel/SPEC.md)). It reads each action with the Midnight offers
@@ -482,8 +554,10 @@ Two unit conventions apply everywhere: amounts are **raw loan-token units** (for
 
 ### Environment variables
 
-Every supported environment variable is listed below. “Raw assets” means the loan token's smallest
-unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from another variable.
+Every operator setting the bot reads from the environment is listed below, apart from the standard
+AWS SDK credential variables and the other standard `OTEL_EXPORTER_OTLP_*` exporter settings, which
+those SDKs read themselves. “Raw assets” means the loan token's smallest unit; for six-decimal USDC,
+`101000000` is 101 USDC. No value is inferred from another variable.
 
 | Environment variable                | YAML key                              | Requirement and behavior                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -519,13 +593,20 @@ unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from a
 | `MAX_RATIFICATION_GAS`              | `setup.maxRatificationGas`            | Required only for local or keystore Setter mode. Setter ratification gas ceiling.                                                                                                                                                                                                                                                                                                                                                                      |
 | `MAX_CONTINUOUS_FEE_CAP`            | `setup.maxContinuousFeeCap`           | Optional unsigned integer, at most and by default the protocol's `MAX_CONTINUOUS_FEE` (317097919). The highest market continuous fee per second that any signed offer may accept; the kernel refuses an offer above it.                                                                                                                                                                                                                                |
 | `REDEEM_WITHDRAWABLE`               | `redeemWithdrawable`                  | Optional, `true` by default. While `true`, a market where the maker holds credit and Midnight holds withdrawable credit redeems all of `min(credit, withdrawable)` at par before it quotes again. A bootstrap without `autoRefill` is redeemed like any other market, so after a restart it may lend up to its `creditTarget` again; set `false` to hold its credit. `--readonly` logs the redemption and sends nothing. `false` turns redemption off. |
+| `CALLBACK_ADDRESS`                  | `callback.address`                    | Optional; set it with `CALLBACK_BLUE_MARKET_ID`, or leave both unset for no callback. A `BlueBuyCallback` that the chain's `BlueBuyCallbackFactory` in the pinned address registry created for the maker. Setup refuses to start unless that factory registered it, its code is the pinned build, and its `OWNER`, `MIDNIGHT` and `BLUE` are the maker, `MIDNIGHT_ADDRESS` and the chain's Morpho Blue. Every buy offer then draws on its supply.      |
+| `CALLBACK_BLUE_MARKET_ID`           | `callback.blueMarketId`               | Required with `CALLBACK_ADDRESS`. The 0x-prefixed bytes32 ID of the Morpho Blue Market the callback withdraws from, whose params are read once at load; an ID naming no market refuses to start. Setup refuses a market whose loan token is not `LOAN_ASSET_ADDRESS`, and one that holds no supply at startup.                                                                                                                                         |
+| `CALLBACK_MINIMUM_SUPPLY_ASSETS`    | `callback.minimumSupplyAssets`        | Optional; needs `CALLBACK_ADDRESS` and can't be combined with `RETURN_INFLOWS=true`. A positive integer of raw loan-asset units. While set, reduce-only sells and redemptions pay an AWS signer, and the signer supplies its whole loan-asset balance to the callback's Blue Market once it holds at least this much; see [Topping up the callback](#topping-up-the-callback-from-the-signers-inflows).                                                |
+| `RETURN_INFLOWS`                    | `returnInflows`                       | Optional, `false` by default. While `true`, sells and redemptions pay the maker and an AWS signer transfers its whole loan-asset balance to the maker once it holds at least `RETURN_INFLOWS_MINIMUM_ASSETS`; a local signer is the maker and moves nothing. Turns the top-up off, and can't be combined with `CALLBACK_MINIMUM_SUPPLY_ASSETS`.                                                                                                        |
+| `RETURN_INFLOWS_MINIMUM_ASSETS`     | `returnInflowsMinimumAssets`          | Required with `RETURN_INFLOWS=true` and by `return-inflows`, and refused otherwise. A positive integer of raw loan-asset units. An AWS signer transfers its balance to the maker only once it holds at least this much and holds a smaller balance with `reason: below-minimum`, so less than this much can stay at the signer when its key retires.                                                                                                   |
 | `KERNEL_ENROLLMENT`                 | `setup.kernelEnrollment`              | Required in write mode: `enrolling` for the first start of a fresh signer, `enrolled` for every later one. See [Signing kernel](#signing-kernel).                                                                                                                                                                                                                                                                                                      |
-| `FINALITY`                          | `setup.finality`                      | Optional. `safe` (the default), `finalized`, or a positive block depth below the chain's reorg window (128 blocks on mainnet, 3,000 on Base): when the kernel treats a block, and so a withdrawal, as final. Startup refuses a deeper one.                                                                                                                                                                                                             |
+| `FINALITY`                          | `setup.finality`                      | Optional. `safe` (the default), `finalized`, or a positive block depth below the chain's reorg window (128 blocks on mainnet, 3,000 on Base): when the kernel treats a block, and so a withdrawal, as final. Startup refuses a deeper one, and `return-inflows` refuses any value but `finalized`, since a key can be retired only on a finalized proof.                                                                                               |
+| `XDG_STATE_HOME`                    | none                                  | Optional root of the state directory `$XDG_STATE_HOME/morpho-quoter-bot`, which holds the kernel ledger and the journal and must survive restarts. Defaults to `~/.local/state`; the Docker image sets `/state`, and the Helm chart sets its volume's mount path.                                                                                                                                                                                      |
 | `JOURNAL_RUN_CAP_BYTES`             | none                                  | Optional, 1073741824 (1 GiB) by default, at least 67108864. The size at which a run's journal file under `$XDG_STATE_HOME/morpho-quoter-bot/journal` stops the bot cleanly (`journal.capped`) so its next start opens a new file. A start deletes earlier runs' files beyond three caps (`journal.pruned`).                                                                                                                                            |
 | `BUILD_REVISION`                    | none                                  | The git commit the journal and every shipped record name (`revision`). The Docker image and the npm bundle are stamped with it at build time; set it only to override the stamp. A build with no stamp refuses to quote until it is set.                                                                                                                                                                                                               |
 | `BUILD_IMAGE_TAG`                   | none                                  | The image tag the journal and every shipped record name (`imageTag`); stamped at build time like `BUILD_REVISION`, `quoter-bot-<version>` for the npm bundle.                                                                                                                                                                                                                                                                                          |
 | `REQUEST_TIMEOUT_MS`                | `setup.requestTimeoutMs`              | Optional provider-operation and aggregate pagination timeout in milliseconds. Defaults to `10000`; accepted range is `1` through `120000`.                                                                                                                                                                                                                                                                                                             |
 | `TRANSACTION_RECEIPT_TIMEOUT_MS`    | `setup.transactionReceiptTimeoutMs`   | Optional timeout for confirming an already-submitted transaction, in milliseconds. Defaults to `180000`; accepted range is `1` through `900000`.                                                                                                                                                                                                                                                                                                       |
+| `MAX_DEPLOYLESS_BATCH_SIZE`         | none                                  | Optional positive safe integer: the most bytes of `eth_call` data in one batched contract read. Set it only when the RPC endpoint rejects large requests. A blank value is unset; any other value fails the command.                                                                                                                                                                                                                                   |
 | `BOOTSTRAP_MARKETS`                 | `bootstrap`                           | Optional exact JSON array of position-bootstrap entries documented below; defaults to `[]` and replaces the complete YAML `bootstrap` list when supplied.                                                                                                                                                                                                                                                                                              |
 | `LADDER_MARKETS`                    | `ladder`                              | Optional exact JSON ladder (a list, or shared fields with `markets`) documented below; defaults to `[]` and replaces the complete YAML `ladder` when supplied.                                                                                                                                                                                                                                                                                         |
 | `ACCEPTED_LOSS_FACTOR`              | `markets.acceptedLossFactor`          | Optional JSON object (YAML mapping) from allowlisted market id to its accepted loss factor as a canonical unsigned decimal string, below `type(uint128).max`. An omitted market accepts `0`; lending on a market halts whenever its loss factor differs. Replaces the complete YAML mapping when non-empty; an empty value (as Compose forwards an unset one) is ignored. See [Loss-factor guard](#loss-factor-guard).                                 |
@@ -534,6 +615,8 @@ unit; for six-decimal USDC, `101000000` is 101 USDC. No value is inferred from a
 | `CPU_PROFILE`                       | —                                     | Optional. `on` records a 10 s CPU profile every 15 minutes, and when the event loop stalls 200 ms or more, at most once per 5 minutes, and logs its top functions by self time as `process.profile`. Any other value logs `health.misconfigured`. Either way the bot logs `process.health` every minute on stderr, and ships it when shipping is on.                                                                                                   |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`       | —                                     | Optional OTLP/HTTP base endpoint enabling OpenTelemetry trace and metric export. Unset disables telemetry entirely; the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` variants enable one signal alone. The value may embed an access token and is never logged.                                                                                                                                               |
 | `OTEL_EXPORTER_OTLP_HEADERS`        | —                                     | Optional comma-separated `key=value` request headers for the OTLP endpoint (typically authorization). Read by the exporter only and never logged.                                                                                                                                                                                                                                                                                                      |
+| `OTEL_SERVICE_NAME`                 | —                                     | Optional `service.name` for exported spans and metrics, replacing `quoter-bot`.                                                                                                                                                                                                                                                                                                                                                                        |
+| `OTEL_METRIC_EXPORT_INTERVAL`       | —                                     | Optional metric export interval in milliseconds, a positive integer up to `2147483647`; blank or unset means `60000`. With metric export on, any other value logs `otel.invalid-metric-export-interval` and keeps the default.                                                                                                                                                                                                                         |
 
 There is no separate Mempool endpoint or API-key field. Books and cursor-paginated maker offer groups
 are read through `MORPHO_API_BASE_URL`. Ratifier identity is validated from the pinned Morpho SDK
@@ -543,27 +626,30 @@ catalog, so setup readiness does not depend on a Router API endpoint. `ROUTER_AP
 ### Better Stack observability
 
 Set both `BETTERSTACK_SOURCE_TOKEN` and `BETTERSTACK_INGESTING_HOST` to ship sanitized named
-monitoring records to Better Stack. Records written through the CLI event writer pass an explicit
-allowlist: only the event names in `MONITORING_EVENT_NAMES` plus
-`offer-invalidation.transaction-submitted` cross that boundary. Everything else the CLI writes stays
-local — the terminal run report is never shipped (it lands on stdout on success and on stderr on the failure path,
-attached to `quoter-bot.error`). Their content is available as the flat `cycle.completed`,
-`guardrail.*`, and `bot.failed` records. Separately, the process entrypoint emits
-`bot.unexpected-error` straight through the shipping logger, bypassing the allowlist, so it is in
-the log source too. Shipping is
-best-effort and never replaces or suppresses the existing stdout/stderr JSON Lines contract. With
-full shipping configuration, `start`, `bootstrap`, and `ladder` automatically enable the existing
-safe `--verbose` event stream (without adding a duplicate flag), so active positions, bootstrap
-offers, ladder quotes/offers, decisions, and submitted/confirmed transactions are available to the
-log source. With the shipping variables unset no log record leaves the process; partial
-configuration fails loud locally and does not enable verbose diagnostics.
+monitoring records to Better Stack. Shipping is best-effort and never replaces or suppresses the
+standard output and standard error contract (see [Run](#run)). With the shipping variables unset no
+log record leaves the process; partial configuration fails loud locally and ships nothing.
 
-Every record carries `bot: "quoter-bot"` and the configured `chainId`. `schemaVersion` is bound into
-the logger context of every record (currently `5`), so a
-consumer can pin the contract; it is bumped only on a breaking field rename or removal. Nested
-`status: "failed"`, `status: "halted"`, and `errorName` values, and a `kernel.stopped` whose
-`outcome` is not `clean`, are emitted at error level. Every record also carries the build's
-`revision` and `imageTag`.
+Records written through the CLI event writer pass an explicit allowlist: only the event names in
+`MONITORING_EVENT_NAMES` plus `offer-invalidation.transaction-submitted` cross that boundary.
+Everything else the CLI writes stays local. The final run report is never shipped: it lands on
+standard output on success, and on standard error, attached to `quoter-bot.error`, on failure. Its
+content ships as the flat `cycle.completed`, `guardrail.*`, and `bot.failed` records instead.
+Separately, `bot.unexpected-error` (with `origin` and `errorName`) goes straight through the
+shipping logger, bypassing the allowlist: the process emits it for an entrypoint failure that no
+reported error classifies, an uncaught exception, or an unhandled rejection.
+
+With a Better Stack or OpenTelemetry sink configured, `start`, `bootstrap`, and `ladder` add
+`--verbose` automatically, unless it is already set. It adds only what each market observed to the
+market reports the command prints (a `sharedLendBudget` desk's report shows its members'
+observations with or without it): every monitoring record below ships with or without it.
+
+Every record carries `bot: "quoter-bot"`, a `chainId` label resolved once at startup from
+`CHAIN_ID` or the configuration file (`8453` when that fails), and, when the build identity is
+available, its `revision` and `imageTag`. `schemaVersion` (currently `5`) is bound into the logger
+context of every record, so a consumer can pin the contract. It is bumped only on a breaking field
+rename or removal; adding an optional field is not breaking. Nested `status: "failed"`, `status: "halted"`, and `errorName`
+values, and a `kernel.stopped` whose `outcome` is not `clean`, are emitted at error level.
 Unexpected failures include only a sanitized `errorName`; private keys, RPC/API credentials, signed
 or raw transaction payloads, provider payloads, and untrusted raw error messages are never added to
 observability records.
@@ -580,51 +666,69 @@ Useful Better Stack source queries/filters include:
 - failures by reason: `bot:quoter-bot AND event:(bot.failed OR bot.unexpected-error)`;
 - configured scope: `bot:quoter-bot AND event:(bot.configured OR market.configured)`;
 - monitor cycles: `bot:quoter-bot AND event:cycle.completed` plus `workflow`, `action`, or `status`;
+- market state: `bot:quoter-bot AND event:(position.observed OR book.observed OR offer.consumed)`;
 - failures: `bot:quoter-bot AND level:error`, optionally grouped by `event` and `errorName`.
 
 Create the log source and its label rules in Better Stack yourself. Morpho's own deployment keeps
 its quoter dashboard and alerts as code in its private deploy configuration
 (`deploy/quoter/betterstack/`), which the published package does not include.
 
-Every shipped record carries a named top-level `event` and a flat scalar payload, so Better Stack
-metric expressions can group on it; the `bot.action` fallback is unreachable for this bot.
+Every shipped record carries a named top-level `event`, and every field to group on is a top-level
+scalar, so Better Stack metric expressions can group on it; the `bot.action` fallback is unreachable
+for this bot.
 
 **Units.** Every `*Assets` field is an unsigned raw smallest-unit amount of the configured
-`loanAsset`. Every `*Bps` field is an integer basis-point value. Both serialize as decimal strings
-because the kit logger flattens `bigint` before shipping. The bot never reads token decimals, so
-no field is human-scaled — resolve decimals downstream from the `loanAsset` address in
+`loanAsset`; the capacity, reservation, and exposure-cap `*Assets` fields count face credit, as
+`creditAssets` does. Every `*Units` field is a raw amount of Midnight credit units (face, in the same
+smallest unit), and every `*Bps` field is an integer basis-point value. These, the loss factors, and
+`maturityTimestamp` (Unix seconds) serialize as decimal strings, because the kit logger flattens
+`bigint` before shipping. Counts (`omittedRungs`, `clearedRungs`, `configuredRungs`, `fundedRungs`,
+`rungs`), the cadence and window fields (`ladderIntervalSeconds`, `bootstrapIntervalSeconds`,
+`referenceLookbackSeconds`), and `heldMs` are plain numbers. The bot never reads token decimals, so
+no field is human-scaled: resolve decimals downstream from the `loanAsset` address in
 `bot.configured`.
 
-| Event                            | Fires when                                                                                                | Fields                                                                                                                                                                                                                                                                 |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bot.configured`                 | Once per process start                                                                                    | `bootstrapIntervalSeconds`, `loanAsset`, `referenceMode`, `referenceLookbackSeconds`, `readOnly`                                                                                                                                                                       |
-| `market.configured`              | Once per configured market, at startup                                                                    | `marketId`, `ladder`, `bootstrap`, `ladderIntervalSeconds?`                                                                                                                                                                                                            |
-| `bot.failed`                     | A terminal failure stops the process                                                                      | `workflow?`, `reason`, `errorName?`                                                                                                                                                                                                                                    |
-| `cycle.completed`                | Every market of every setup/bootstrap/ladder cycle                                                        | `workflow`, `marketId?`, `status`, `stage?`, `action?`, `reason?`, `errorName?`, `adapterOperation?`                                                                                                                                                                   |
-| `guardrail.rate-omitted`         | A cycle omitted rates outside the hard range (per side and bound, count > 0)                              | `workflow`, `marketId`, `side?`, `omittedRungs`, `omittedAssets`, `bound`, `outermostRateBps`, `referenceRateBps?`, `minimumRateBps`, `maximumRateBps`                                                                                                                 |
-| `guardrail.cross-book-cleared`   | Own bootstrap-buy clearance repriced rungs during generation (per side, count > 0)                        | `workflow`, `marketId`, `side`, `clearedRungs`                                                                                                                                                                                                                         |
-| `guardrail.book-crossed`         | A third party crosses the resting ladder on that side (per side, verbose cycles)                          | `workflow`, `marketId`, `side`, `clearable`, `suppressed`                                                                                                                                                                                                              |
-| `guardrail.exposure-capped`      | A bootstrap offer was reduced below its request                                                           | `workflow`, `marketId`, `requestedAssets`, `cappedAssets`, `cap`                                                                                                                                                                                                       |
-| `guardrail.rungs-truncated`      | Funded rungs are fewer than configured (per side)                                                         | `marketId`, `side`, `configuredRungs`, `fundedRungs`                                                                                                                                                                                                                   |
-| `guardrail.spread-rejected`      | A bootstrap result's `adapterOperation` is `negative-spread`                                              | `marketId`                                                                                                                                                                                                                                                             |
-| `guardrail.publication-withheld` | A prepared buy was released unpublished after its replaced groups were cancelled                          | `workflow`, `marketId`, `reason` (`capacity-changed` \| `price-changed` \| `loss-factor-mismatch` \| `snapshot-unavailable` \| `below-minimum-offer` \| `rate-out-of-range`), `minimumAssets?`                                                                         |
-| `guardrail.lend-halted`          | A loss-factor mismatch halts lending on a market; on change and every ten cycles while it lasts           | `workflow`, `marketId`, `lossFactor`, `acceptedLossFactor`, `defaulted`, `direction`, `incrementalLossBps?` (only for `above`)                                                                                                                                         |
-| `guardrail.halted`               | A cycle halted (offers pulled)                                                                            | `workflow`, `marketId?`, `stage`, `reason`, `strategyInvalidated`, `adapterOperation?`                                                                                                                                                                                 |
-| `reference.observed`             | A verbose cycle read the reference rate                                                                   | `workflow`, `marketId`, `referenceRateBps`, `targetRateBps?`                                                                                                                                                                                                           |
-| `inventory-skew.observed`        | A verbose ladder cycle priced its buys with a configured inventory skew                                   | `workflow`, `marketId`, `inventorySkewBps`, `skewClamped`, `creditAssets`, `neutralCredit`                                                                                                                                                                             |
-| `position.observed`              | A verbose ladder cycle observed post-check market state                                                   | `marketId`, `cashBalanceAssets?`, `creditAssets?`, `otherMarketCreditAssets?`, `reservedAssets?`, `marketReservedAssets?`, `maturityTimestamp?`, `lowerRateCapacityAssets?`, `higherRateCapacityAssets?`, `targetMarketCapacityAssets?`, `maximumTotalCapacityAssets?` |
-| `bootstrap.progress`             | A verbose bootstrap cycle observed position state                                                         | `marketId`, `creditAssets`, `creditTargetAssets`                                                                                                                                                                                                                       |
-| `book.observed`                  | A verbose ladder cycle observed post-check market state (both sides always)                               | `marketId`, `side`, `state`, `rungs`, `totalUnits`, `bestRateBps?`, `worstRateBps?`, `centerRateBps?`                                                                                                                                                                  |
-| `offer.consumed`                 | A group's monotonic `consumed` grew since the previous cycle                                              | `marketId`, `side`, `consumedDeltaUnits`, `groupRateBps`, `remainingUnits`, `groupId` _(trace only)_                                                                                                                                                                   |
-| `transaction.settled`            | A submitted transaction confirmed; `marketId` is absent for strategy-wide halt/invalidation cancellations | `workflow`, `marketId?`, `operation`, `txHash` _(trace only)_                                                                                                                                                                                                          |
-| `position.redeemed`              | A redemption withdrew the maker's credit at par and confirmed                                             | `workflow`, `marketId`, `redeemedUnits`, `txHash` _(trace only)_                                                                                                                                                                                                       |
-| `book.held`                      | Other markets' plans held the book from a market for a poll interval; once per such wait                  | `workflow`, `marketId`, `deskId?`, `intentId` _(trace only; the last plan that executed while holding the book, which may have ended since)_, `heldMs` _(since the book was first held from the market, not how long that plan held it)_                               |
-| `setup.check-failed`             | One named setup check failed, blocking readiness                                                          | `check`, `status`                                                                                                                                                                                                                                                      |
-| `setup.check-warning`            | One named setup check warned without blocking readiness                                                   | `check`, `status`                                                                                                                                                                                                                                                      |
-| `signer.policy_violation`        | The signer's policy refused a transaction the kernel asked it to sign                                     | `check`, `reason`, `to`, `nonce`                                                                                                                                                                                                                                       |
-| `signer.balance`                 | A writer's signer native balance, about once a minute                                                     | `address`, `balanceWei`, `balanceEth`                                                                                                                                                                                                                                  |
-| `signer.balance_failed`          | The signer balance read failed                                                                            | `address`, `status: failed`                                                                                                                                                                                                                                            |
-| `kernel.retired-indexed`         | At most once a minute, while the Morpho API index lists groups the kernel holds retired                   | `count` (most in one read), `maxBlocksSinceRetired`, `maxSecondsSinceRetired` (oldest retirement)                                                                                                                                                                      |
+| Event                            | Fires when                                                                                                                                                                                                                       | Fields                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bot.configured`                 | Once per `start`, from the validated configuration                                                                                                                                                                               | `bootstrapIntervalSeconds`, `loanAsset`, `referenceMode` (`static` \| `variable` \| `mixed`), `referenceLookbackSeconds` (the window `variable_rate_avg` averages over), `readOnly`                                                                                                                                      |
+| `market.configured`              | Once per configured market, right after `bot.configured`                                                                                                                                                                         | `marketId`, `ladder`, `bootstrap` (the workflows the market is configured for), `ladderIntervalSeconds?` (that market's `loopIntervalSeconds`; absent for a bootstrap-only market)                                                                                                                                       |
+| `bot.failed`                     | A terminal failure stops the process; one per process                                                                                                                                                                            | `workflow?` (`setup-check` when `setup-check` or the startup readiness gate fails, otherwise absent), `reason`, `errorName?`                                                                                                                                                                                             |
+| `cycle.completed`                | Each markets poll, once per market it reports, and each act's outcome; for `setup-check`, once per `setup-check` run, per periodic readiness check under `start`, and for a failed startup readiness gate whose cleanup succeeds | `workflow`, `marketId?` (absent for `setup-check`), `status` (`ready` \| `failed` for `setup-check`), `stage?`, `action?`, `reason?`, `errorName?`, `adapterOperation?`, `condition?` (the condition a read-only act would have signed)                                                                                  |
+| `guardrail.rate-omitted`         | A cycle omitted rates outside the hard range instead of publishing them: the ladder once per side and bound, the bootstrap for its one withheld offer                                                                            | `workflow`, `marketId`, `side?` (absent for `bootstrap`), `omittedRungs`, `omittedAssets`, `bound` (`minimum` \| `maximum`), `outermostRateBps`, `referenceRateBps?`, `minimumRateBps`, `maximumRateBps`                                                                                                                 |
+| `guardrail.cross-book-cleared`   | Own bootstrap-buy clearance repriced rungs during generation (per side, count > 0)                                                                                                                                               | `workflow`, `marketId`, `side`, `clearedRungs`                                                                                                                                                                                                                                                                           |
+| `guardrail.book-crossed`         | A third party crosses the resting ladder on that side (per side)                                                                                                                                                                 | `workflow`, `marketId`, `side`, `clearable` (the rate window could still clear it), `suppressed` (the replacement cooldown held)                                                                                                                                                                                         |
+| `guardrail.exposure-capped`      | A bootstrap offer was sized below its request by an inventory limit                                                                                                                                                              | `workflow`, `marketId`, `requestedAssets`, `cappedAssets`, `cap` (`offer-size` \| `credit-target` \| `cash-balance` \| `market-exposure` \| `total-exposure`)                                                                                                                                                            |
+| `guardrail.rungs-truncated`      | Funded rungs are fewer than configured (per side)                                                                                                                                                                                | `marketId`, `side`, `configuredRungs`, `fundedRungs`                                                                                                                                                                                                                                                                     |
+| `guardrail.spread-rejected`      | A bootstrap result's `adapterOperation` is `negative-spread`                                                                                                                                                                     | `marketId`                                                                                                                                                                                                                                                                                                               |
+| `guardrail.publication-withheld` | A prepared buy was released unpublished after its replaced groups were cancelled, or its cycle failed with `adapterOperation: "snapshot-unavailable"`                                                                            | `workflow`, `marketId`, `reason` (`capacity-changed` \| `price-changed` \| `loss-factor-mismatch` \| `snapshot-unavailable` \| `below-minimum-offer` \| `rate-out-of-range`), `minimumAssets?`                                                                                                                           |
+| `guardrail.side-withdrawn`       | A side was left unpublished because no aligned tick encoded its rates (a ladder side, or the bootstrap buy at its snapshot), or a ladder's buys because the market was sell-only at the publication block                        | `workflow`, `marketId`, `side` (`higher` for the bootstrap buy)                                                                                                                                                                                                                                                          |
+| `guardrail.lend-halted`          | A loss-factor mismatch halts lending on a market; on change and on every tenth report while it lasts                                                                                                                             | `workflow`, `marketId`, `lossFactor`, `acceptedLossFactor`, `defaulted`, `direction`, `incrementalLossBps?` (only for `above`)                                                                                                                                                                                           |
+| `guardrail.halted`               | A bootstrap or ladder cycle halted the bot                                                                                                                                                                                       | `workflow`, `marketId?`, `stage`, `reason`, `strategyInvalidated`, `adapterOperation?`, `failedMarketId?`                                                                                                                                                                                                                |
+| `reference.observed`             | A cycle read the reference rate                                                                                                                                                                                                  | `workflow`, `marketId`, `referenceRateBps`, `targetRateBps?`                                                                                                                                                                                                                                                             |
+| `inventory-skew.observed`        | A ladder cycle priced its buys with a configured inventory skew                                                                                                                                                                  | `workflow`, `marketId`, `inventorySkewBps`, `skewClamped`, `creditAssets`, `neutralCredit`                                                                                                                                                                                                                               |
+| `position.observed`              | A ladder cycle, or a bootstrap cycle a callback funds, read the market                                                                                                                                                           | `marketId`, `cashBalanceAssets?`, `creditAssets?`, `otherMarketCreditAssets?`, `reservedAssets?`, `marketReservedAssets?`, `maturityTimestamp?`, `lowerRateCapacityAssets?`, `higherRateCapacityAssets?`, `targetMarketCapacityAssets?`, `maximumTotalCapacityAssets?`                                                   |
+| `bootstrap.progress`             | A bootstrap cycle observed position state                                                                                                                                                                                        | `marketId`, `creditAssets`, `creditTargetAssets` (the shortfall is `max(creditTargetAssets − creditAssets, 0)`)                                                                                                                                                                                                          |
+| `book.observed`                  | A ladder cycle read the market; one record per side, both sides always                                                                                                                                                           | `marketId`, `side`, `state` (`quoting` \| `empty`), `rungs`, `totalUnits`, `bestRateBps?`, `worstRateBps?`, `centerRateBps?` (absent when no quote is active)                                                                                                                                                            |
+| `offer.consumed`                 | A group's monotonic `consumed` grew since the previous cycle                                                                                                                                                                     | `marketId`, `side`, `consumedDeltaUnits`, `groupRateBps`, `remainingUnits`, `groupId` _(trace only)_                                                                                                                                                                                                                     |
+| `transaction.settled`            | A transaction a market's act sent confirmed; withdrawals at startup, at shutdown, and by `invalidate` ship none                                                                                                                  | `workflow`, `marketId?`, `operation` (`cancel` \| `ratify` \| `publish` \| `redeem`), `txHash` _(trace only)_                                                                                                                                                                                                            |
+| `position.redeemed`              | A redemption withdrew the maker's credit at par and confirmed                                                                                                                                                                    | `workflow`, `marketId`, `redeemedUnits`, `txHash` _(trace only)_                                                                                                                                                                                                                                                         |
+| `funding.observed`               | Each read of the signer while the top-up or return mode is on, or, with a callback, of an AWS signer                                                                                                                             | `mode`, `status` (`observed` \| `unavailable`), `signerCashAssets?`, `minimumSupplyAssets?`, `minimumReturnAssets?`, `operation?`, `amountAssets?`, `reason?` (why no transaction: `below-minimum` \| `nothing-to-return` \| `startup-pending` \| `zero-shares` \| `rounding-loss` \| `partial-allowance`), `errorName?` |
+| `funding.act`                    | A funding transaction ended                                                                                                                                                                                                      | `mode`, `status` (`applied` \| `logged` \| `failed`), `operation` (`approve` \| `supply` \| `return`), `amountAssets`, `signerCashAssets?`, `minimumSupplyAssets?`, `minimumReturnAssets?`, `intentId` _(trace only)_, `txHash?` _(trace only)_, `reason?` (the kernel notice that ended a failed one), `errorName?`     |
+| `book.held`                      | Other markets' plans held the book from a market for a poll interval; once per such wait                                                                                                                                         | `workflow`, `marketId`, `deskId?`, `intentId` _(trace only; the last plan that executed while holding the book, which may have ended since)_, `heldMs` _(since the book was first held from the market, not how long that plan held it)_                                                                                 |
+| `setup.check-failed`             | One named setup check failed, blocking readiness                                                                                                                                                                                 | `check`, `status`                                                                                                                                                                                                                                                                                                        |
+| `setup.check-warning`            | One named setup check warned without blocking readiness                                                                                                                                                                          | `check`, `status`                                                                                                                                                                                                                                                                                                        |
+| `signer.policy_violation`        | The signer's policy refused a transaction the kernel asked it to sign                                                                                                                                                            | `check`, `reason`, `to`, `nonce`                                                                                                                                                                                                                                                                                         |
+| `signer.balance`                 | A writer's signer native balance, about once a minute                                                                                                                                                                            | `address`, `balanceWei`, `balanceEth`                                                                                                                                                                                                                                                                                    |
+| `signer.balance_failed`          | The signer balance read failed                                                                                                                                                                                                   | `address`, `status: failed`                                                                                                                                                                                                                                                                                              |
+| `kernel.retired-indexed`         | At most once a minute, while the Morpho API index lists groups the kernel holds retired                                                                                                                                          | `count` (most in one read), `maxBlocksSinceRetired`, `maxSecondsSinceRetired` (oldest retirement)                                                                                                                                                                                                                        |
+
+The kernel's own records ship too: `transaction.lifecycle` (each transaction's state, with
+`intentId`, the kernel plan it belongs to), `kernel.notice`, `kernel.commitment`, `kernel.advance`,
+`kernel.error`, `kernel.alarm`, `kernel.stopped`, `journal.pruned`, and `journal.capped`.
+
+With a `callback`, `position.observed` also reports `parkedAssets?`, the callback's supply in its Blue
+Market, and `parkedLiquidityAssets?`, that market's supply less its borrows, while
+`cashBalanceAssets` stays the maker's wallet balance.
 
 Borrowing markets also report `debtAssets?` and `debtCeilingAssets?` on `position.observed`. A
 market from 300 seconds before its `sellOnlyFrom` on reports `sellOnly: true` there, and a
@@ -650,47 +754,66 @@ Review these dashboards and queries before running a shared lend budget:
 
 `txHash` and `groupId` are unbounded trace-only correlation fields: use them to join records, never
 as grouping dimensions. The safe dimensions are `workflow`, `marketId`, `side`, `status`, `stage`,
-`action`, `reason`, `check`, `bound`, `cap`, `operation`, `state`, `referenceMode`,
+`action`, `reason`, `check`, `bound`, `cap`, `operation`, `state`, `referenceMode`, `mode`,
 `adapterOperation`, `guardrail.lend-halted`'s `direction` and `defaulted`,
-and `guardrail.book-crossed`'s `clearable` and `suppressed`.
+and `guardrail.book-crossed`'s `clearable` and `suppressed`. `marketId` is safe only because the
+configured allowlist bounds it. `adapterOperation` is an allowlisted operation name, withheld when
+unrecognized, so it never carries provider text; it names the check that failed where the
+`errorName` class alone cannot.
 Guardrail records are aggregated per side per cycle and emitted only when the count is non-zero,
 because a side can hold up to 512 rungs and regenerate every second. Error text never ships — only
 allowlisted `errorName` classifications.
 
 Alert recipes:
 
-| Question             | Signal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Crash / halt         | `bot.failed` (grouped by `workflow`) OR `bot.unexpected-error`, which is the only record an unclassified entrypoint failure emits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Liveness             | Absence of a healthy `cycle.completed` — `workflow` `ladder` or `bootstrap` with `status` `applied`, `observed`, or `logged` — for longer than the shortest configured interval plus the longest cycle. A market in flight is silent until its act ends, which can take up to `TRANSACTION_RECEIPT_TIMEOUT_MS` per transaction, so size the window from that bound. A crash loop that dies before its first healthy cycle, a hung process, and a stopped log pipeline all read as silence. Configure one alert per `chainId`, each opening an incident on missing data: Better Stack's default does not fire when no records arrive, and a grouped query stays non-empty while any other chain still reports |
-| Halt / guardrail     | `guardrail.halted`; `guardrail.*` counts over a window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Stale reference      | Absence of `reference.observed` for a `marketId` beyond two of its `ladderIntervalSeconds`. Scope to `market.configured` with `ladder: true`; a bootstrap-only market can go silent legitimately (see below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Inventory / exposure | `position.observed` gauges plus `guardrail.exposure-capped` grouped by `cap`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Fills                | `offer.consumed`, summing `consumedDeltaUnits` by `marketId` and `side`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| PnL / losses         | Derived downstream from `offer.consumed`, `position.observed`, and `maturityTimestamp`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Not quoting          | `book.observed` with `state: "empty"` — emitted for both sides even with no active quote                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Question             | Signal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Crash / halt         | `bot.failed` OR `bot.unexpected-error`. Group `bot.failed` by `reason` and `errorName`; only a readiness failure in `setup-check` or at startup carries `workflow` (`setup-check`). A failure no reported error classifies emits `bot.unexpected-error` and no `bot.failed`, so alerting on `bot.failed` alone misses it. A hard process death emits neither, and only the liveness alert catches it                                                                                                                                                                                                                      |
+| Liveness             | Absence of a healthy `cycle.completed` — `workflow` `ladder` or `bootstrap` with `status` `applied`, `observed`, or `logged` — for longer than the poll interval (the shortest configured `loopIntervalSeconds`, capped at 60 seconds) plus time to read and report (see below). A crash loop that dies before its first healthy cycle, a hung process, and a stopped log pipeline all read as silence. Configure one alert per `chainId`, each opening an incident on missing data: Better Stack's default does not fire when no records arrive, and a grouped query stays non-empty while any other chain still reports |
+| Halt / guardrail     | Any `guardrail.halted`, first those with `strategyInvalidated: true`; `guardrail.*` counts over a window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Stale reference      | Absence of `reference.observed` with `workflow: ladder` for a `marketId` beyond two poll intervals plus time to read and report (see the scoping note below). A ladder decision emits this record when it has a reference rate, even with a transaction pending; for a `hardcoded` target it says nothing about the archive endpoint, which that target never reads. Scope to `market.configured` with `ladder: true`; a bootstrap-only market can go silent legitimately (see below)                                                                                                                                     |
+| Inventory / exposure | `position.observed` gauges plus `guardrail.exposure-capped` grouped by `cap`, which names the limit that bound                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Fills                | `offer.consumed`, summing `consumedDeltaUnits` by `marketId` and `side`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| PnL / losses         | Derived downstream from `offer.consumed`, `position.observed`, and `maturityTimestamp`; the bot emits primitives, not attribution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Not quoting          | `book.observed` with `state: "empty"`. Both sides ship whenever a ladder market is read, even with no active quote, so not quoting is a record rather than silence                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-Absence alerts are scoped per market by `market.configured`, which names the market and its own
-`ladderIntervalSeconds`; a single process-wide interval would make slower markets look overdue.
-`bot.configured` scopes the process-wide `bootstrapIntervalSeconds`.
+Absence alerts are scoped per market by `market.configured`, which names each configured market.
+Size their windows from the poll interval, not from a market's own `ladderIntervalSeconds`: every
+markets poll decides every market, and the bot polls at the smallest `ladderIntervalSeconds`, capped
+at `bot.configured`'s `bootstrapIntervalSeconds` (60). Allow time for reads and reporting, not for transaction confirmation: a market with a pending
+transaction still reports its decision. The `ladder` and `bootstrap` flags tell a market
+that missed a cycle from one that never configured that workflow. Only `start` emits these two
+records, at every process start, so the scope follows each redeploy; a standalone `bootstrap` or
+`ladder` run emits neither.
+
+`bot.failed` describes what no cycle record can: a readiness check that fails during startup, before
+any market may act, and a halt, which stops the whole bot. The process emits one, naming why it
+stopped; the per-market cause is on the last `cycle.completed` records before it.
+
+The liveness alert is process-level, so it cannot prove that a given market was read or quoted. A
+handled per-market failure ships `cycle.completed` with `status: "failed"` and is retried on the next
+interval while the other markets keep quoting, and it can leave that market's previous offers live
+until five consecutive charged poll intervals halt the bot (see [Run](#run)). Alert on failed cycle
+records to catch a market that is dark while the process stays healthy.
 
 **Known limits.**
 
 - Fills are diffed from monotonic per-group `consumed`. A group first seen establishes a baseline and
-  emits nothing, so a restart loses one cycle of fill telemetry.
+  emits nothing, and baselines live in process memory only, so a restart loses one cycle of fill
+  telemetry. A baseline survives a poll in which the index omits its group, because the index is
+  eventually consistent, so the fill in between still ships.
 - `offer.consumed.groupRateBps` is the configured rate of the group's rung nearest the center, not
   the rate that executed. Under `groupMode: per-book` every rung on a side shares one protocol group,
   so it is only the best of several shared rates; and because publication aligns a rate to the
-  market's tick spacing, it can differ slightly from the published rate on either mode.
-- `position.observed.maturityTimestamp` is projected from maker groups already read this cycle rather
-  than a dedicated market read, so it is absent when the maker holds no indexed group in that market.
-- `book.observed.state` is `quoting` or `empty` only: `readActive` reconstructs indexed and
-  not-yet-indexed groups into one quote set, so a pending-index state is not observable at this seam.
-- Bootstrap does not always read a reference. `decidePositionBootstrapTransition` decides before any
-  rate derivation once the credit target is reached, or once the initial target completed with
-  `autoRefill` off, and `reference.observed` is emitted only when the decision holds a reference
-  rate — so for a bootstrap-only market its absence often means "not needed" rather than "stale".
-  A ladder market reads a reference every cycle.
+  market's tick spacing, it can differ slightly from the published rate on either mode. Treat it as
+  the intended price level, not an execution price.
+- `book.observed.state` is `quoting` or `empty` only: it does not say whether the API has indexed
+  the quote yet.
+- A bootstrap market does not always report a reference. `reference.observed` ships only when the
+  decision holds a reference rate, and `decidePositionBootstrapTransition` decides before any rate
+  derivation once the credit target is reached, or once the initial target completed with
+  `autoRefill` off — so for a bootstrap-only market its absence often means "not needed" rather than
+  "stale". A ladder market reports a reference every cycle.
 - A broken projection cannot halt quoting: the reporter falls back to the `cycle.completed` records
   alone, so telemetry can be lost but the liveness signal is not. A failing writer never stops the
   run or holds a send: each failed record is counted and printed to stderr as
@@ -710,28 +833,30 @@ Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or a signal-specific
 metrics over OTLP/HTTP with JSON encoding. Telemetry follows
 the same contract as Better Stack shipping: strictly opt-in (unset means nothing is registered and
 no telemetry code runs), strictly best-effort (no export failure can interrupt or halt quoting),
-and strictly sanitized. It is configured independently of `BETTERSTACK_*`; either sink alone
-auto-enables the safe `--verbose` event stream for `start`, `bootstrap`, and `ladder`.
+and strictly sanitized. It is configured independently of `BETTERSTACK_*`; either sink alone adds
+`--verbose` to `start`, `bootstrap`, and `ladder` (see
+[Better Stack observability](#better-stack-observability)).
 
-**Traces.** Every setup/bootstrap/ladder cycle runs inside a `quoter-bot.cycle` span tagged
-`workflow`, and every outbound `fetch`/undici request (RPC and Morpho API calls) becomes a child
-client span via `diagnostics_channel` instrumentation, with the semconv
-`http.client.request.duration` histogram recorded alongside. Every URL-bearing attribute (`url.full`, `server.address`, on
-spans and the duration metric alike) is reduced to a classified origin: path and query are
-dropped and subdomain labels collapse to `[redacted]` (some providers encode keys as hostname
-labels), keeping only the last two hostname labels, the scheme, and the port — IP literals and
-one- or two-label hosts pass through. Failures are sanitized the
-same way: a span processor strips every `exception` event and status message before export, so a
-failed request or cycle span carries only an error status plus low-cardinality classifications
-(`error.type`, the allowlisted `errorName`) — raw error text never reaches the exporter. A cycle
-whose result reports a handled failure — a `failed`/`halted` market result, a not-ready readiness
-report — carries the same error status, and one-shot `setup-check`, `bootstrap`, and `ladder`
-invocations wrap their whole run in the same span and mirror their result into the same flat
-monitoring records for the sinks (never onto stdout, whose one-shot contract stays a single
-result), so trace and metric coverage match the monitors. Monitor and `start` service
-construction — withdrawing adopted offers and the readiness preflight that run before the
-first cycle — is traced as a `quoter-bot.startup` span. AWS KMS calls use the AWS SDK's `node:http` stack, not
-undici, so they appear inside the cycle span's duration but not as child spans.
+**Traces.** `setup-check` runs its readiness check inside one `quoter-bot.cycle` span tagged
+`workflow`, and a one-shot `bootstrap` or `ladder` runs inside one that covers building its service
+and the whole run. Under `start`, each periodic readiness check runs inside its own
+`quoter-bot.cycle` span tagged `workflow: setup-check`. `start` and a monitored
+`bootstrap` or `ladder` trace only building their service, which loads the configuration and the
+signer, as a `quoter-bot.startup` span. The engine starts after that span ends: its withdrawal of
+what an earlier run left, its readiness gate, and its markets polls run outside any `quoter-bot.*`
+span. Every outbound `fetch`/undici request (RPC and Morpho API calls) becomes a client span via
+`diagnostics_channel` instrumentation, a child of the enclosing span when there is one, with the
+semconv `http.client.request.duration` histogram recorded alongside. Every URL-bearing attribute
+(`url.full`, `server.address`, on spans and the duration metric alike) is reduced to a classified
+origin: path and query are dropped and subdomain labels collapse to `[redacted]` (some providers
+encode keys as hostname labels), keeping only the last two hostname labels, the scheme, and the
+port — IP literals and one- or two-label hosts pass through. Failures are sanitized the same way: a
+span processor strips every `exception` event and status message before export, so a failed request
+or command span carries only an error status plus low-cardinality classifications (`error.type`,
+the allowlisted `errorName`) — raw error text never reaches the exporter. A span whose command fails
+carries that error status, and so does a readiness check that reports not ready; a one-shot run
+with a failed or halted market fails its command. AWS KMS calls use the AWS SDK's `node:http`
+stack, not undici, so they appear inside the enclosing span's duration but not as child spans.
 
 **Metrics.** The `quoter_bot.*` instruments are derived from the same shipped monitoring records
 documented above, so the log stream and the metric stream can never disagree about what happened.
@@ -747,24 +872,27 @@ failures) and never a path, query, or free-form text. `*_assets` and
 lose precision but keep scale). The book `*_rate_bps` gauges exist only while that side is
 quoting: an empty side drops its rate data points rather than freezing the last published rate,
 so a rate reading always sits beside `quoter_bot.book.quoting = 1`. Position and reference gauges
-are last-observed values, refreshed by every verbose cycle that carries the field — an optional
-field absent from one record (for example `maturityTimestamp` with no indexed group) keeps its
+are last-observed values, refreshed by every cycle that carries the field — an optional
+field absent from one record (for example `debtAssets` on a market with no `debt`) keeps its
 previous reading rather than being dropped, exactly like its log counterpart.
 
-| Instrument                                                            | Kind    | Source record                                                                      |
-| --------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------- |
-| `quoter_bot.cycles`                                                   | counter | `cycle.completed`                                                                  |
-| `quoter_bot.failures`                                                 | counter | `bot.failed`                                                                       |
-| `quoter_bot.guardrail.events`                                         | counter | `guardrail.*`, tagged `type`                                                       |
-| `quoter_bot.transactions`                                             | counter | `offer-invalidation.transaction-submitted` + `transaction.settled`, tagged `phase` |
-| `quoter_bot.transaction.lifecycle`                                    | counter | `transaction.lifecycle`, tagged `state` and `reason`                               |
-| `quoter_bot.offers.consumed` / `.consumed_units`                      | counter | `offer.consumed`                                                                   |
-| `quoter_bot.setup.checks`                                             | counter | `setup.check-failed` / `-warning`                                                  |
-| `quoter_bot.reference.rate_bps` / `.target_rate_bps`                  | gauge   | `reference.observed`                                                               |
-| `quoter_bot.market.inventory_skew_bps`                                | gauge   | `inventory-skew.observed`                                                          |
-| `quoter_bot.position.*`                                               | gauge   | `position.observed`, one per field                                                 |
-| `quoter_bot.bootstrap.credit_assets` / `.credit_target_assets`        | gauge   | `bootstrap.progress`                                                               |
-| `quoter_bot.book.*` (`rungs`, `total_units`, `quoting`, `*_rate_bps`) | gauge   | `book.observed`                                                                    |
+| Instrument                                                            | Kind    | Source record                                                                                                                                                                                                                            |
+| --------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `quoter_bot.cycles`                                                   | counter | `cycle.completed`                                                                                                                                                                                                                        |
+| `quoter_bot.failures`                                                 | counter | `bot.failed`                                                                                                                                                                                                                             |
+| `quoter_bot.guardrail.events`                                         | counter | `guardrail.*`, tagged `type`                                                                                                                                                                                                             |
+| `quoter_bot.transactions`                                             | counter | `offer-invalidation.transaction-submitted` + `transaction.settled`, tagged `phase`                                                                                                                                                       |
+| `quoter_bot.transaction.lifecycle`                                    | counter | `transaction.lifecycle`, tagged `state` and `reason`                                                                                                                                                                                     |
+| `quoter_bot.offers.consumed` / `.consumed_units`                      | counter | `offer.consumed`                                                                                                                                                                                                                         |
+| `quoter_bot.setup.checks`                                             | counter | `setup.check-failed` / `-warning`                                                                                                                                                                                                        |
+| `quoter_bot.market.lend_halted`                                       | gauge   | `guardrail.lend-halted` (1), and each `cycle.completed` naming a market with a status other than `failed` or `halted` (1 for `action: "lend-halted"` or `reason: "loss-factor-mismatch"`, otherwise 0); tagged `workflow` and `marketId` |
+| `quoter_bot.reference.rate_bps` / `.target_rate_bps`                  | gauge   | `reference.observed`                                                                                                                                                                                                                     |
+| `quoter_bot.market.inventory_skew_bps`                                | gauge   | `inventory-skew.observed`                                                                                                                                                                                                                |
+| `quoter_bot.position.*`                                               | gauge   | `position.observed`, one per field                                                                                                                                                                                                       |
+| `quoter_bot.funding.signer_cash_assets`                               | gauge   | `funding.observed`                                                                                                                                                                                                                       |
+| `quoter_bot.funding.acts`                                             | counter | `funding.act`, tagged `operation` and `status`                                                                                                                                                                                           |
+| `quoter_bot.bootstrap.credit_assets` / `.credit_target_assets`        | gauge   | `bootstrap.progress`                                                                                                                                                                                                                     |
+| `quoter_bot.book.*` (`rungs`, `total_units`, `quoting`, `*_rate_bps`) | gauge   | `book.observed`                                                                                                                                                                                                                          |
 
 Every exported span and metric carries resource identity `service.name: quoter-bot`
 (`OTEL_SERVICE_NAME` overrides), `service.version`, and `chainId`. Metrics export every 60 s
@@ -783,8 +911,9 @@ claim a deployed OpenTelemetry collector or dashboard.
 ### YAML schema
 
 The root accepts exactly `chain`, `identity`, `contracts`, `apis`, `markets`, `setup`,
-`redeemWithdrawable`, `bootstrap`, and `ladder`; unknown keys at any level are rejected. Every supported key appears in
-[`quoter-bot.example.yaml`](./quoter-bot.example.yaml).
+`redeemWithdrawable`, `returnInflows`, `returnInflowsMinimumAssets`, `callback`, `bootstrap`, and `ladder`; unknown keys at any level are rejected.
+[`quoter-bot.example.yaml`](./quoter-bot.example.yaml) shows every supported key except the
+deprecated `apis.routerBaseUrl` and `sharedLendBudget` (see [Shared lend budget](#shared-lend-budget)).
 
 - `chain`: `id`, `rpcUrl`, `archiveRpcUrl`.
 - `identity`: `makerAddress`, `keyStorageMethod`, `makerPrivateKey`, `keystorePath`,
@@ -796,7 +925,10 @@ The root accepts exactly `chain`, `identity`, `contracts`, `apis`, `markets`, `s
 - `setup`: `nativeReserveWei`, `signerNativeReserveWei`, `maxFeeGwei`,
   `maxTransactionSpendWei`, `maxPublicationGas`, `maxPublicationDataBytes`, `maxCancellationGas`,
   `maxBatchCancellationGas`, `maxBatchCancellationDataBytes`, `maxRatificationGas`,
-  `requestTimeoutMs`, `transactionReceiptTimeoutMs`.
+  `maxContinuousFeeCap`, `finality`, `kernelEnrollment`, `requestTimeoutMs`,
+  `transactionReceiptTimeoutMs`.
+- `callback`: `address` and `blueMarketId`, set both or neither, and `minimumSupplyAssets`, which
+  needs both. An empty `minimumSupplyAssets` is refused; remove the key to leave the top-up off.
 - `bootstrap`: an ordered list of the exact per-market objects documented below.
 - `ladder`: shared fields with a `markets` list, or an ordered list of complete per-market
   entries; see [Shared ladder](#shared-ladder).
@@ -842,7 +974,8 @@ Setup verifies all of the following from the typed configuration:
   sells credit. Both the ladder and the bootstrap size each buy by the lesser of wallet balance and
   remaining allowance, so a draining approval shrinks the book rather than halting the bot;
   monitoring reports a `warning` below the figure, including a revoked approval, but never fails. Approve headroom above the figure, or an unlimited
-  amount, to keep quoting at full size.
+  amount, to keep quoting at full size. With a `callback` the allowance is not read and the check is
+  `not-required`, because every buy draws on the callback's Blue supply and none on the maker's wallet.
 - Active maker offers: an offer on an unconfigured market, or a crossed/inverted book, fails
   readiness. A live offer group the bot cannot attribute to itself is reported as `warning` and
   does not block readiness — group ownership is the kernel ledger, so redeploying onto a fresh
@@ -856,6 +989,16 @@ Setup verifies all of the following from the typed configuration:
   maturity, and agrees between API and chain state. A ladder `sellOnlyFrom` comes at least 300
   seconds before that maturity.
 - The exact Blue reference market is readable from the archive provider.
+- A configured `callback`: the chain's `BlueBuyCallbackFactory` registered it; its runtime is the
+  pinned `BlueBuyCallback` build, with the maker as `OWNER`, the configured Midnight as `MIDNIGHT`
+  and the chain's Morpho Blue as `BLUE`; its Blue Market lends the loan asset; and that market holds
+  supply. An empty market fails startup but only warns once the bot runs, because its last supplier
+  can leave at any time and halting would cancel every offer. Without a callback the check is
+  `not-required`.
+- `top-up` reads nothing, since every world read reads the signer's balance. It reports the mode,
+  who sells and redemptions pay, and the minimum. It is `not-required` with neither
+  `callback.minimumSupplyAssets` nor `returnInflows` set, with `--readonly`, and in return mode with
+  a local signer, which is the maker.
 - Active offer groups belong to configured namespaces and markets and are not crossed/inverted.
 
 `V0_OFFER_GROUP_IDS` is optional. Readiness and every writer use the same explicit ownership source:
@@ -913,7 +1056,7 @@ publication block it cancels the live offer and reports `action: "publication-wi
 maturity, so one bot can quote every configured maturity from one term structure: further maturity
 = higher premium. The initial `linear` shape resolves
 `floor(premiumPerYearBps × secondsToMaturity / 31,536,000)` from the fresh onchain maturity and
-latest Base block timestamp at every cycle, optionally capped by the inclusive `maximumPremiumBps`;
+latest block timestamp at every cycle, optionally capped by the inclusive `maximumPremiumBps`;
 a market at or past maturity contributes zero. The resolved term is added on top of the signed
 static `premiumBps` (urgency discount and duration compensation stay independently configured), so
 long maturities can quote above the reference while `premiumBps` still anchors the short end. The
@@ -960,13 +1103,12 @@ ladder:
 ```
 
 `morpho-quoter bootstrap` first runs the same one-shot readiness gate as `setup-check`, then runs
-until every market is steady, prints each market's final report, and exits, leaving its offers live
+until every market is steady, prints each bootstrap market's final report, and exits, leaving its offers live
 (see [Run](#run)). `morpho-quoter bootstrap --monitor` uses the same gate, repeats non-overlapping
 cycles every minute, and performs owned-group cleanup after its shutdown signal.
-`morpho-quoter bootstrap --verbose` adds safe rate, offer, transaction-hash, configuration, and
-before/after position diagnostics to each result. `morpho-quoter ladder --monitor` similarly repeats at the shortest configured ladder cadence,
-streams cycles, and cleans active owned ladder groups after shutdown; `--verbose` adds safe
-configuration, rate, quote, transaction-hash, and before/after capacity diagnostics. Version output,
+`morpho-quoter ladder --monitor` similarly repeats at the shortest configured ladder cadence,
+streams cycles, and cleans active owned ladder groups after shutdown. In either command, `--verbose`
+adds what each market observed to the printed report (see [Run](#run)). Version output,
 `setup-check`, and invalid usage never start either writer.
 
 Configuration is validated once when it loads, so invalid configuration stops the bot before either
@@ -981,33 +1123,34 @@ mutation and graceful-cleanup operation instead.
 Each `ladder` entry has a unique allowlisted `marketId`. Rates are integer BPS and asset/exposure
 amounts are exact raw loan-asset units. `quotePremiumBps` and `sizeSkewBps` are signed; all other
 integer fields are nonnegative or positive as shown below. `targetRate` defaults to
-`{ strategy: "variable_rate_avg" }`, `maturityPremium`, `inventorySkew` and `sellOnlyFrom` may be
-omitted entirely, and `bookCrossedCooldownSeconds` defaults to three loop intervals; every other
-field in each entry is required.
+`{ strategy: "variable_rate_avg" }`, `maturityPremium`, `inventorySkew`, `sellOnlyFrom` and `debt`
+may be omitted entirely, and `bookCrossedCooldownSeconds` defaults to three loop intervals; every
+other field in each entry is required.
 
-| Field                        | Unit / behavior                                                                                                                                                                                                      | Validation                                                                                                                                                                     |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `marketId`                   | 0x-prefixed 32-byte Midnight Market ID quoted by this entry.                                                                                                                                                         | Required, unique across the array, and present in `MARKET_IDS`.                                                                                                                |
-| `targetRate`                 | Target-rate method used as reference `R`.                                                                                                                                                                            | `variable_rate_avg`, or `hardcoded` with positive `hardcodedRateBps`; defaults to `variable_rate_avg`.                                                                         |
-| `quotePremiumBps`            | Signed BPS added to the fresh reference rate before the ladder spread is applied. Positive moves both sides higher; negative moves both lower.                                                                       | Signed decimal integer; the resulting funded rungs must remain inside the configured rate range.                                                                               |
-| `maturityPremium`            | Optional premium function of the market's time to maturity added to the effective center on top of `quotePremiumBps`.                                                                                                | Object with `shape: 'linear'`, positive `premiumPerYearBps`, optional positive `maximumPremiumBps`.                                                                            |
-| `spreadBps`                  | Full distance in BPS between the nearest lower and higher rates. Each nearest rung is half this value from the center.                                                                                               | Positive and even, so each half-spread is an exact integer BPS value.                                                                                                          |
-| `stepBps`                    | Additional BPS between successive rungs on the same side, moving farther from the center.                                                                                                                            | Positive.                                                                                                                                                                      |
-| `rungCount`                  | Maximum number of rungs constructed on each side before capacity and minimum-size filtering.                                                                                                                         | Positive safe integer no greater than `512`.                                                                                                                                   |
-| `sizeSkewBps`                | Signed change to each successive rung's allocation weight from the base weight `10000`. Positive favors outer rungs; negative favors inner rungs.                                                                    | Signed decimal integer; every configured rung weight must remain positive.                                                                                                     |
-| `lowerRateBudgetAssets`      | Maximum raw assets allocated across lower-rate rungs. This side posts reduce-only borrow-side sells and is additionally capped by the maker's accrued market credit.                                                 | `0` for a lend-only ladder, which never sells and holds the credit it buys to maturity; otherwise at least `minimumOfferAssets`.                                               |
-| `higherRateBudgetAssets`     | Maximum raw assets allocated across higher-rate rungs. This side posts lend-side buys and is additionally capped by available balance, allowance, and exposure.                                                      | Positive and at least `minimumOfferAssets`.                                                                                                                                    |
-| `targetMarketExposureAssets` | Raw cap for credit plus reserved lend-buy liquidity in this market. It caps only the higher-rate, exposure-increasing side.                                                                                          | Positive and no greater than `maximumTotalExposureAssets`.                                                                                                                     |
-| `maximumTotalExposureAssets` | Raw cap for credit plus reserved lend-buy liquidity across all configured markets. It caps only the higher-rate, exposure-increasing side.                                                                           | Positive.                                                                                                                                                                      |
-| `minimumOfferAssets`         | Smallest raw size permitted for any emitted rung. Capacity funds the closest rungs first and omits a side or outer rungs that cannot each meet this floor.                                                           | Positive and no greater than either non-zero side budget. At least the Router's minimum offer size on the chain: 10.00148 USDC on Base, so `11000000` clears it.               |
-| `groupMode`                  | Consumption-cap grouping: `shared-rung` creates one independent group per rung; `per-book` creates one shared group for all funded rungs on each side.                                                               | Exactly `shared-rung` or `per-book`.                                                                                                                                           |
-| `loopIntervalSeconds`        | Requested delay between completed monitor cycles for this market set; the monitor uses the shortest configured value.                                                                                                | Positive integer no greater than `2147483`, keeping the millisecond delay within the runtime timer limit.                                                                      |
-| `bookCrossedCooldownSeconds` | Seconds one side of the resting ladder waits between replacements triggered by a third party crossing it. Anchored to the block timestamp the replaced publication was prepared at, and held in process memory only. | Optional positive integer no greater than `2147483`; defaults to three times `loopIntervalSeconds`.                                                                            |
-| `movementToleranceBps`       | Inclusive center-rate deadband. An existing center is retained until the effective center moves by strictly more than this value; capacity resizing still applies.                                                   | Nonnegative.                                                                                                                                                                   |
-| `minimumRateBps`             | Inclusive hard minimum for every funded final rung after premium, spread, and step offsets. A rung below it is omitted, not clamped.                                                                                 | Nonnegative and strictly less than `maximumRateBps`.                                                                                                                           |
-| `maximumRateBps`             | Inclusive hard maximum for every funded final rung after premium, spread, and step offsets. A rung above it is omitted, not clamped.                                                                                 | Positive and strictly greater than `minimumRateBps`; the complete static ladder shape must fit.                                                                                |
-| `inventorySkew`              | Optional lend-rate skew that raises every higher-rate rung with the face credit held in this market; lower-rate rungs never move. See [Inventory skew](#inventory-skew).                                             | Object with positive `unitsPerStep`, optional nonnegative `neutralCredit` (default `0`), and optional positive `maxSkewBps` no greater than `maximumRateBps − minimumRateBps`. |
-| `sellOnlyFrom`               | Optional UTC time from which the market only sells. From 300 seconds before it, its lend room is zero, so it cancels its buys and leaves any shared buys while its sells keep reselling its credit.                  | `YYYY-MM-DDTHH:MM:SSZ`, such as `'2026-12-11T00:00:00Z'`, after 1970; not with `debt`. See [Sell-only date](#sell-only-date).                                                  |
+| Field                        | Unit / behavior                                                                                                                                                                                                      | Validation                                                                                                                                                                                                                                                  |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `marketId`                   | 0x-prefixed 32-byte Midnight Market ID quoted by this entry.                                                                                                                                                         | Required, unique across the array, and present in `MARKET_IDS`.                                                                                                                                                                                             |
+| `targetRate`                 | Target-rate method used as reference `R`.                                                                                                                                                                            | `variable_rate_avg`, or `hardcoded` with positive `hardcodedRateBps`; defaults to `variable_rate_avg`.                                                                                                                                                      |
+| `quotePremiumBps`            | Signed BPS added to the fresh reference rate before the ladder spread is applied. Positive moves both sides higher; negative moves both lower.                                                                       | Signed decimal integer; the resulting funded rungs must remain inside the configured rate range.                                                                                                                                                            |
+| `maturityPremium`            | Optional premium function of the market's time to maturity added to the effective center on top of `quotePremiumBps`.                                                                                                | Object with `shape: 'linear'`, positive `premiumPerYearBps`, optional positive `maximumPremiumBps`.                                                                                                                                                         |
+| `spreadBps`                  | Full distance in BPS between the nearest lower and higher rates. Each nearest rung is half this value from the center.                                                                                               | Positive and even, so each half-spread is an exact integer BPS value.                                                                                                                                                                                       |
+| `stepBps`                    | Additional BPS between successive rungs on the same side, moving farther from the center.                                                                                                                            | Positive.                                                                                                                                                                                                                                                   |
+| `rungCount`                  | Maximum number of rungs constructed on each side before capacity and minimum-size filtering.                                                                                                                         | Positive safe integer no greater than `512`.                                                                                                                                                                                                                |
+| `sizeSkewBps`                | Signed change to each successive rung's allocation weight from the base weight `10000`. Positive favors outer rungs; negative favors inner rungs.                                                                    | Signed decimal integer; every configured rung weight must remain positive.                                                                                                                                                                                  |
+| `lowerRateBudgetAssets`      | Maximum raw assets allocated across lower-rate rungs. This side posts reduce-only borrow-side sells and is additionally capped by the maker's accrued market credit.                                                 | `0` for a lend-only ladder, which never sells and holds the credit it buys to maturity; otherwise at least `minimumOfferAssets`.                                                                                                                            |
+| `higherRateBudgetAssets`     | Maximum raw assets allocated across higher-rate rungs. This side posts lend-side buys and is additionally capped by available balance, allowance, and exposure.                                                      | Positive and at least `minimumOfferAssets`.                                                                                                                                                                                                                 |
+| `targetMarketExposureAssets` | Raw cap for credit plus reserved lend-buy liquidity in this market. It caps only the higher-rate, exposure-increasing side.                                                                                          | Positive and no greater than `maximumTotalExposureAssets`.                                                                                                                                                                                                  |
+| `maximumTotalExposureAssets` | Raw cap for credit plus reserved lend-buy liquidity across all configured markets. It caps only the higher-rate, exposure-increasing side.                                                                           | Positive.                                                                                                                                                                                                                                                   |
+| `minimumOfferAssets`         | Smallest raw size permitted for any emitted rung. Capacity funds the closest rungs first and omits a side or outer rungs that cannot each meet this floor.                                                           | Positive and no greater than either non-zero side budget. At least the Router's minimum offer size on the chain: 10.00148 USDC on Base, so `11000000` clears it.                                                                                            |
+| `groupMode`                  | Consumption-cap grouping: `shared-rung` creates one independent group per rung; `per-book` creates one shared group for all funded rungs on each side.                                                               | Exactly `shared-rung` or `per-book`.                                                                                                                                                                                                                        |
+| `loopIntervalSeconds`        | Requested delay between completed monitor cycles for this market set; the monitor polls every market at the shortest configured value, capped at 60 seconds.                                                         | Positive integer no greater than `2147483`, keeping the millisecond delay within the runtime timer limit.                                                                                                                                                   |
+| `bookCrossedCooldownSeconds` | Seconds one side of the resting ladder waits between replacements triggered by a third party crossing it. Anchored to the block timestamp the replaced publication was prepared at, and held in process memory only. | Optional positive integer no greater than `2147483`; defaults to three times `loopIntervalSeconds`.                                                                                                                                                         |
+| `movementToleranceBps`       | Inclusive center-rate deadband. An existing center is retained until the effective center moves by strictly more than this value; capacity resizing still applies.                                                   | Nonnegative.                                                                                                                                                                                                                                                |
+| `minimumRateBps`             | Inclusive hard minimum for every funded final rung after premium, spread, and step offsets. A rung below it is omitted, not clamped.                                                                                 | Nonnegative and strictly less than `maximumRateBps`.                                                                                                                                                                                                        |
+| `maximumRateBps`             | Inclusive hard maximum for every funded final rung after premium, spread, and step offsets. A rung above it is omitted, not clamped.                                                                                 | Positive and strictly greater than `minimumRateBps`; the complete static ladder shape must fit.                                                                                                                                                             |
+| `inventorySkew`              | Optional lend-rate skew that raises every higher-rate rung with the face credit held in this market; lower-rate rungs never move. See [Inventory skew](#inventory-skew).                                             | Object with positive `unitsPerStep`, optional nonnegative `neutralCredit` (default `0`), and optional positive `maxSkewBps` no greater than `maximumRateBps − minimumRateBps`.                                                                              |
+| `sellOnlyFrom`               | Optional UTC time from which the market only sells. From 300 seconds before it, its lend room is zero, so it cancels its buys and leaves any shared buys while its sells keep reselling its credit.                  | `YYYY-MM-DDTHH:MM:SSZ`, such as `'2026-12-11T00:00:00Z'`, after 1970; not with `debt`. See [Sell-only date](#sell-only-date).                                                                                                                               |
+| `debt`                       | Optional borrowing limit: the lower-rate sells may borrow against loan-asset collateral supplied by hand. See [Loan-as-collateral markets](#loan-as-collateral-markets).                                             | Object with both a positive `maximumDebtUnits`, in face units, and a non-negative safe integer `stopBorrowingBeforeMaturitySeconds` (`'0'` borrows until maturity). Needs a nonzero `lowerRateBudgetAssets`; not with `sellOnlyFrom` or `sharedLendBudget`. |
 
 The rung limit bounds local allocation to 1,024 offers for a two-sided ladder, a height-10 tree
 below the Midnight SDK's height-20 protocol limit.
@@ -1124,7 +1267,7 @@ configured rate window, so the cross is reported and nothing is acted on.
 maturity, so one bot can quote every configured maturity from one term structure: further maturity
 = higher center. The initial `linear` shape resolves
 `floor(premiumPerYearBps × secondsToMaturity / 31,536,000)` from the fresh onchain maturity and
-latest Base block timestamp at every cycle, optionally capped by the inclusive `maximumPremiumBps`;
+latest block timestamp at every cycle, optionally capped by the inclusive `maximumPremiumBps`;
 a market at or past maturity contributes zero. The resolved term is added on top of the signed
 static `quotePremiumBps`, and the premium decays as maturity approaches; `movementToleranceBps`
 absorbs that slow decay exactly like reference movement, so a retained center rests until the
@@ -1473,9 +1616,9 @@ inside one sweep.
 
 With `inventorySkew` configured, a missing or negative credit observation fails the decision and
 halts the strategy with `ladder-decision-failed`, so the ladder never lends at the unskewed rate by
-accident. Verbose cycles report `diagnostics.inventorySkew` (`inventorySkewBps`, `skewClamped`,
-`creditAssets`, `neutralCredit`), emit `inventory-skew.observed`, and gauge
-`quoter_bot.market.inventory_skew_bps`. Omit the object entirely to keep today's quotes exactly.
+accident. Every such cycle emits `inventory-skew.observed` and gauges
+`quoter_bot.market.inventory_skew_bps`, and a `--verbose` report shows `diagnostics.inventorySkew`
+(`inventorySkewBps`, `skewClamped`, `creditAssets`, `neutralCredit`). Omit the object entirely to keep today's quotes exactly.
 
 Safety failures are separate from the four normal decisions. Reference or decision failure
 requests a strategy-wide hard halt; a market-state read failure requests market-local
@@ -1496,15 +1639,15 @@ invalid YAML while YAML parser hazards still fail closed.
 ### Units of each limit
 
 Every exposure limit and offer budget is meant as face credit, the credit units a buy acquires and
-that repay one raw loan asset each at maturity; wallet cash, allowance, and `minimumOfferAssets` are
-loan assets.
+that repay one raw loan asset each at maturity; wallet cash, allowance, a callback's Blue supply, and
+`minimumOfferAssets` are loan assets.
 
 | Limit                                                                                                       | Unit                              |
 | ----------------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `creditTarget`, `acceptanceAssets`                                                                          | Face credit, compared with credit |
 | `targetMarketExposureAssets`, `maximumTotalExposureAssets`, `maximumMarketExposure`, `maximumTotalExposure` | Face credit plus reserved buys    |
 | `lowerRateBudgetAssets`, `higherRateBudgetAssets`, `offerSize`                                              | Face credit, the offer's cap      |
-| Wallet balance, allowance, `minimumOfferAssets`                                                             | Loan assets                       |
+| Wallet balance, allowance, callback supply, `minimumOfferAssets`                                            | Loan assets                       |
 
 Every offer is capped in credit units (`maxUnits`), so a group acquires exactly its cap in face and
 every face limit holds. A units buy pays at most one loan asset per unit, since no tick prices above
@@ -1550,48 +1693,45 @@ chain's liveness alerts for it. To upgrade one chain:
 6. Once it has started, set `KERNEL_ENROLLMENT=enrolled` for every later start. An enrolled start
    that finds no ledger refuses to start rather than quoting blind.
 
-Before the deploy, update the dashboards and alerts for the log changes below.
+Before the deploy, update dashboards, alerts and standard-output consumers for what changed since
+0.x, then check them against [Better Stack observability](#better-stack-observability):
 
-### Rolling back past `midnight-offers@4`
+- `guardrail.book-cleared` is gone.
+- `cycle.completed` drops `durationMs` and `snapshotErrorOperation`, and fires for each market a
+  poll reports and each act outcome rather than once per workflow cycle, so count and rate alerts
+  change meaning.
+- `transaction.settled` comes from the act's kernel outcome once its plan settles, not from the
+  bot's own receipt wait.
+- The standard-output records `bootstrap.transaction-submitted`, `ladder.transaction-submitted` and
+  `readonly.make` are gone; `cycle.completed` and `kernel.notice` carry what they reported.
 
-This version records the groups it publishes under validator `midnight-offers@4`, which accepts
-ledgers from `@2` and `@3`. An earlier release registers `midnight-offers@3` and accepts only `@2`,
-and the kernel refuses at startup a ledger holding a version no validator accepts
-([kernel SPEC §9.1](../../framework/kernel/SPEC.md#91-contract), "Versioning"). Once this version
-has written an entry, an earlier release cannot start on its ledger. To roll back one chain:
+### Rolling back past `midnight-offers@5`
+
+This version records the groups it publishes under validator `midnight-offers@5`, which accepts
+ledgers from `@2`, `@3` and `@4`. An earlier release registers `midnight-offers@4` and accepts only
+`@2` and `@3`, and the kernel refuses at startup a ledger holding a version no validator accepts
+([kernel SPEC §9.1](../../framework/kernel/SPEC.md#91-contract), "Versioning"). An earlier release
+cannot start on a ledger that still holds an entry this version wrote. To roll back one chain:
 
 1. Stop the running bot. Its shutdown cancels every offer group it owns.
 2. Run `invalidate --readonly` and confirm that no offer group remains; cancel any survivor with
    `invalidate`, or `invalidate <group>` for a group the API has not indexed yet.
-3. Move the ledger, `kernel-<chain>-<signer>.json`, out of `$XDG_STATE_HOME/morpho-quoter-bot`.
-4. Start the earlier version with `KERNEL_ENROLLMENT=enrolling`, then set it back to `enrolled`.
-
-### Log changes from 0.x
-
-`schemaVersion` is now `5`.
-
-- `cycle.completed` is reported once per market per markets poll, rather than per workflow cycle. It
-  drops `durationMs` and `snapshotErrorOperation`, and a read-only run adds `condition`, the
-  condition it would sign under.
-- `transaction.settled` comes from the act's kernel outcome, once the plan settled, rather than from
-  the bot's own receipt wait.
-- `transaction.lifecycle` adds `intentId`, the kernel plan the transaction belongs to.
-- `guardrail.book-cleared` is gone. The ladder still clears the resting market book when it
-  prepares a publication, but no record says when that repriced a rung.
-- New records: `kernel.notice`, `kernel.commitment`, `kernel.advance`, `kernel.error`,
-  `kernel.alarm`, `kernel.stopped` (error level unless its `outcome` is `clean`),
-  `signer.policy_violation`, `journal.pruned` and `journal.capped`.
-- Every record carries `revision` and `imageTag`.
-- `position.observed` adds `debtAssets` and `debtCeilingAssets` on loan-as-collateral markets.
-- The local stdout records `bootstrap.transaction-submitted`, `ladder.transaction-submitted` and
-  `readonly.make` are gone; `cycle.completed` and `kernel.notice` carry what they reported. A write
-  that fails to reach the log is reported once on stderr as `monitoring.write-failed`.
+3. Check that the last run's `kernel.stopped` record has `outcome: clean`. The preview in step 2
+   doesn't show open nonce records, but a clean stop leaves the ledger with no unretired entry and
+   no nonce record
+   ([kernel SPEC §10](../../framework/kernel/SPEC.md#10-recovery-controller-and-lifecycle)). A
+   targeted `invalidate <group>` writes no `kernel.stopped` record and can exit before its
+   cancellation is final, so after one the record from step 1 no longer covers the ledger. After
+   one, or after an `unsafe` stop, start this version again so it recovers what the ledger holds,
+   then go back to step 1.
+4. Keep the ledger, `kernel-<chain>-<signer>.json`, and start the earlier version on it with
+   `KERNEL_ENROLLMENT=enrolled`.
 
 ### Exposure guarantee
 
 Sizing and replacement read exposure from one snapshot: accrued credit on every allowlisted market,
-wallet balance and allowance, and onchain consumption of every known maker buy group, all pinned
-to one block. Only group ids, caps, markets, and buy ticks come from the Morpho API. A group is capped in
+wallet balance and allowance, or a callback's Blue supply in their place, and onchain consumption
+of every known maker buy group, all pinned to one block. Only group ids, caps, markets, and buy ticks come from the Morpho API. A group is capped in
 either loan assets (`max_assets`) or credit units (`max_units`); a group with both or neither fails
 closed, and a units-capped buy reserves its remaining units as exposure and those units priced at
 its highest buy tick as cash. A group at the protocol cancellation sentinel counts as zero, and an unindexed durable group
@@ -1651,7 +1791,7 @@ turns sell-only 300 seconds before it, the shortest offer life the Midnight API 
 first reading at or after that block timestamp, the market's `targetMarketExposureAssets` counts as
 zero: the next cycle replaces the ladder without its buys, and its sells keep reselling the credit
 it holds. A shared lend budget drops the market from its buys and the other members keep buying.
-Verbose `position.observed` records carry `sellOnly: true` from then on.
+`position.observed` records carry `sellOnly: true` from then on.
 
 Every buy signed while `sellOnlyFrom` is set expires the second before it, or at maturity when that
 comes first, so no buy fills at or after the configured date, whether or not the replacement has
@@ -1709,7 +1849,7 @@ list. Buy fills repay debt before they add credit.
   itself: at `lltv = 1` a liquidator earns nothing. Repay the debt and withdraw the collateral by
   hand, optionally together through a Midnight flash loan.
 
-`debtAssets` and `debtCeilingAssets` on `position.observed` report the position each verbose cycle
+`debtAssets` and `debtCeilingAssets` on `position.observed` report the position each cycle
 was sized from.
 
 The Midnight signing validator permits borrowing sells only in configured debt markets, requires
@@ -1719,6 +1859,186 @@ coexist during cancellation; the post-cancellation decision enforces the actual 
 
 Before enabling this feature in production, verify that the Morpho API accepts collateral-backed
 sells through its mempool validation. A rejection fails publication visibly.
+
+### Funding buys from a Blue callback
+
+With `callback` configured, every buy offer, ladder and bootstrap, names the callback and carries the
+Blue Market's params as its callback data, the same across each group. A take of one has the
+callback withdraw exactly the fill's assets from its own supply in that market for Midnight to pull,
+instead of Midnight pulling them from the maker's wallet. No sell names a callback. Sells and
+redemptions pay the maker, unless the [top-up](#topping-up-the-callback-from-the-signers-inflows)
+has reduce-only sells and redemptions pay the signer. The offers validator refuses a buy that
+names no callback, another callback or other data
+([validators SPEC §6](../../framework/validators/SPEC.md#6-midnight-offers-blue-callback-and-inflows-to-the-signer)).
+
+Lend offers size from the callback's supply where they sized from wallet cash: its supply shares in
+the market, converted to assets at the snapshot's block as Blue's `withdraw` rounds them, down,
+from Blue's stored totals. Interest accrued since the market's last update is left out, so the
+figure can understate the supply but never overstates it. The maker's wallet balance and allowance
+count for nothing, and loan assets in the wallet fund no offer until the maker supplies them to the
+callback. Reservations, exposure limits and the [exposure guarantee](#exposure-guarantee) work as
+they do with wallet cash: every live buy group, one the kernel ledger does not hold included,
+reserves against the supply until it ends.
+
+The market's withdrawable liquidity, its supply less its borrows, is reported but doesn't shrink
+offers; a fill past it reverts, or the router caps it. The bot never withdraws from Blue and
+supplies to it only through the top-up, so after the read the supply falls only through fills, a
+Blue loss or the maker's own withdrawal. Each ladder cycle that isn't lend-halted
+(`guardrail.lend-halted`), and each bootstrap cycle, reports the supply, the liquidity and the
+maker's wallet balance on `position.observed`, and a read-only run reports the same.
+
+Turning the callback on or off, or changing its market, is a restart. At start the kernel refuses a
+ledger entry recorded under another callback or market and withdraws it, and startup waits for
+that withdrawal to settle before it publishes, so no group the ledger holds is still takeable once
+new offers go out. A group the ledger doesn't hold isn't covered, so stop the bot, run
+`invalidate --readonly` and cancel any group it still lists with `invalidate`, or
+`invalidate <group>` for a group the API has not indexed yet, before you start with the new
+settings.
+
+A live buy group the bot does not own keeps reserving against the supply until it ends, and the
+active-offer check reports it as a `warning`. While a callback is configured, every bootstrap cycle
+of a market where a group named in `V0_OFFER_GROUP_IDS` is live fails with `unowned-group` until
+that group is cancelled, since it predates the callback and pulls from the wallet. The run halts
+and withdraws its own quotes after five consecutive poll intervals charged for this failure. The
+halt doesn't cancel the V0 group, so each restart halts again until the group is cancelled. Cancel
+every `V0_OFFER_GROUP_IDS` group before you turn the callback on.
+
+The bot doesn't create the callback or make its first supply; the maker sends those transactions by
+hand:
+
+1. Create a callback owned by the maker with the chain's `BlueBuyCallbackFactory`
+   (`createBlueBuyCallback(owner, salt)`).
+2. Supply the loan asset to the chosen Blue Market on the callback's behalf. Anyone can supply for
+   it; only the maker, or an account the maker authorizes, can withdraw.
+3. Switch with `CALLBACK_ADDRESS` and `CALLBACK_BLUE_MARKET_ID` set.
+4. Once the old offers' cancellations are final, the maker must revoke its loan-asset approval of
+   Midnight. No offer the bot publishes needs it any more, and while it stands a Midnight delegate
+   of the maker, such as a stolen signer key, can still reach the wallet's loan assets through it.
+
+To change markets, switch with the new `CALLBACK_BLUE_MARKET_ID`. Once the cancellations are final
+and the old writer stopped clean, so no top-up it sent can still land in the old market, withdraw
+from the old market and supply the new one. `invalidate --readonly` can't prove that no
+old offer survives, so a late fill of one may revert, which costs the maker nothing.
+
+To turn the callback off, the maker re-approves Midnight for the loan asset, since startup fails
+with no allowance while any buy is configured, then switches with both settings unset. Lend offers
+size from the wallet again. Once the cancellations are final and the old writer stopped clean, so no
+top-up it sent can still land, the maker withdraws the supply from Blue by hand, accepting that a late fill of an old offer no inventory lists reverts.
+
+### Topping up the callback from the signer's inflows
+
+With `callback.minimumSupplyAssets` set, the loan assets that reduce-only sells and redemptions bring
+in go back to the callback's supply, where they fund buys again, instead of idling in the maker's
+wallet.
+
+With an AWS signer, every reduce-only sell names the signer as its receiver and every redemption
+pays the signer. Borrowing sells still pay the maker, who owes their debt. The offers validator
+refuses any other payee
+([validators SPEC §6](../../framework/validators/SPEC.md#6-midnight-offers-blue-callback-and-inflows-to-the-signer)). The maker
+gives the signer no allowance and no Blue authorization, and the bot never signs as the maker.
+
+A one-shot `ladder` or `bootstrap` run with an AWS signer refuses to start while the top-up is on:
+it stops funding when it exits, so what its sells or redemptions pay the signer, during the run or
+after it, would stay with the signer. Quote with `--monitor` or `start`.
+
+Beside every world read, the bot reads the signer's loan-asset balance, its allowance to Morpho Blue
+and the Blue Market's totals, all at the kernel's head, with the market's interest accrued to that
+block as Blue accrues it before a supply. Once the balance reaches the minimum, the bot supplies all
+of it to that market on the callback's behalf, so the callback's supply, and the next sizing, grow
+by it. When the allowance is zero, the bot first approves Blue for the maximum, as a transaction of
+its own. It holds instead while a supply would mint no share, or would lose 1 bp of the balance or
+more to Blue rounding its shares down. It also holds, reporting `partial-allowance`, on any
+allowance above zero but below the balance, whatever the token, since some tokens, such as USDT,
+refuse to raise a nonzero allowance: the operator resets it or approves the maximum by hand.
+
+The bot sends one funding transaction at a time, each for a fixed amount decided from a read at or
+after the block that included the previous one, or another transaction at its nonce, and none while
+a funding transaction's nonce is unresolved, as after a restart or a reorg. The act rests on its
+read's decision: if a later read decides otherwise before the transaction is signed, the kernel
+refuses it. Each goes through the kernel like an offer transaction: the Blue funding validator
+([validators SPEC §7](../../framework/validators/SPEC.md#7-blue-funding)) accepts only an approval of Blue, a supply on the
+callback's behalf in its configured market or, in return mode, a transfer to the maker; every call
+is simulated first; and the signer policy caps its gas at 120,000 for an approval, 400,000 for a
+supply and 150,000 for a transfer. A failed funding transaction is reported and decided again from a
+later poll's read, or, when it reverts onchain, once that revert is final. It doesn't halt the
+bot or count against any market's failure budget. Funding transactions share the signer's nonces
+with offer transactions, so a stuck one holds them back as a stuck offer transaction does.
+
+A local or keystore signer is the maker, so nothing changes who is paid. With the top-up on, the bot
+supplies the maker's own wallet balance once it reaches the minimum, but only after every ledger
+entry an earlier run left is retired, since a buy group from before the callback can draw on that
+wallet until its cancellation is final. For the same reason a command that quotes refuses to start
+when any ladder market sets `debt`: borrowing sells pay the maker the cash it keeps for that debt,
+and the top-up would supply it. Sign with an AWS KMS delegate, or remove
+`callback.minimumSupplyAssets` or every market's `debt`.
+
+Only the commands that quote, and `return-inflows`, read the signer and fund: `invalidate` does
+neither. With a callback
+and both `callback.minimumSupplyAssets` and `returnInflows` unset, the bot still reads an AWS
+signer's balance at each poll and reports it as `funding.observed` with `mode: off`, so inflows that
+reach it, such as a late fill of a sell signed while the top-up was on, stay visible.
+
+`--readonly` signs nothing. It decides as the maker would, reports each funding transaction as
+`funding.act` with `status: logged`, and reports the `top-up` check as `not-required`. While the
+allowance is zero it logs the approval but never the supply after it, since a logged approval
+changes no allowance.
+
+The minimum sets when the bot tries a supply; it doesn't cap the signer's balance. Between
+supplies, the signer holds up to the minimum, plus whatever arrives before the next read. While the
+top-up holds for another reason, such as `partial-allowance`, what sells and redemptions pay the
+signer keeps accumulating there until the hold clears. The market steward and the risk team choose
+the Blue Market and the minimum, and own the risk of the signer holding loan assets meanwhile. The
+bot never withdraws from Blue, borrows there or changes an authorization, and changing the market is
+the manual cutover [above](#funding-buys-from-a-blue-callback).
+
+To turn the top-up off, set `RETURN_INFLOWS` (`returnInflows`) to `true` in place of
+`CALLBACK_MINIMUM_SUPPLY_ASSETS` and restart. New offers and redemptions pay the maker again.
+Offers already signed keep their receiver, and at start the kernel cancels the sell groups that name
+the signer, which return mode no longer allows. Return mode requires `RETURN_INFLOWS_MINIMUM_ASSETS`
+(`returnInflowsMinimumAssets`). An AWS signer transfers its whole loan-asset balance to the maker
+after each read that finds at least that much, including what a late fill of an earlier sell pays
+it, and holds a smaller balance with `reason: below-minimum`. Leave return mode on until all three
+hold:
+
+1. Every sell group that named the signer is cancelled at finality, or a finalized block is past its
+   expiry. An offer can fill in its expiry second, and expires by its market's maturity.
+2. Every redemption or funding transaction that could pay the signer or spend from it is final.
+3. A read of the signer's loan-asset balance at a finalized block, taken after both, shows it below
+   `RETURN_INFLOWS_MINIMUM_ASSETS`. An earlier read doesn't count, and `funding.observed` reads at
+   the head, so its reading doesn't count either. The bot never moves less than the minimum, so that
+   dust stays at the signer when its key retires.
+
+Return mode with quoting needs its readiness checks to pass, and buys need funding to pass them.
+When the bot can't or shouldn't quote, as when the callback is the reason for the rollback or the
+maker has revoked Midnight's allowance, retire the signer's key instead, as the next section says.
+
+#### Retiring the signer's key
+
+Retire or rotate the signer's key in this order. One key can serve several chains, as the production
+configs give Ethereum and Base the same KMS key, and each `return-inflows` run covers one chain and
+one maker. It sends the signer's whole loan-asset balance on its chain to its maker, so it can't
+split a balance that several makers' sells paid into: don't use it on a key that served several
+makers on one chain.
+
+1. Stop every writer that uses the key, on every chain, and check that each stopped clean: its
+   `kernel.stopped` record says `outcome: clean`. Where one didn't, start it again on the same
+   ledger and stop it again until it does. `invalidate` doesn't prove a clean stop: with no group
+   left it reports `matchedGroups: 0` without starting the kernel.
+2. On every chain the key served, the maker revokes the key's Midnight authorization.
+3. Wait until every revocation is final.
+4. On every chain, run `return-inflows` with the key and `--revocation` set to that chain's
+   revocation transaction, until it stops clean.
+5. Retire the key once step 4 holds on every chain. Start a new key on a chain only once
+   `return-inflows` stopped clean there, because a maker runs one writer at a time.
+
+A `ledger-open` refusal means a writer stopped without withdrawing its offers. They can't fill while
+the revocation stands, but the revoked key can't cancel them, and the kernel retires them only past
+their expiry, at most their Market's maturity. Wait until then, or have the maker authorize the key
+again, run `invalidate` until it stops clean, and go back to step 2. Authorizing the key again
+revives its offers that aren't cancelled or expired, so do it only for that.
+
+The retired key's approval of Blue can stay, because Blue pulls only from the account that calls
+`supply`. The callback's supply stays in Blue until the maker withdraws it by hand.
 
 ### Loss-factor guard
 
@@ -1767,8 +2087,13 @@ Outcomes: `status: "observed"` (no live buy), `"applied"` (cancellation confirme
 lend-halted outcome clears a pending publication failure from the failure budget. A `failed` or
 `halted` result whose cancellation went wrong still carries the known halt fields, so the alert
 and gauge report the halt regardless of the cancellation outcome. The
-`guardrail.lend-halted` record is emitted when a halt starts or its values change and every ten
-cycles while it continues; `quoter_bot.market.lend_halted` gauges each market (0/1). A halted
+`guardrail.lend-halted` record is emitted when a halt starts or its values change, and again on
+every tenth report that carries the unchanged halt; its silence alone does not prove the halt
+ended. The `quoter_bot.market.lend_halted` gauge reads 1 per workflow and market while lending is
+halted (see [OpenTelemetry observability](#opentelemetry-observability)), but only a
+`cycle.completed` naming the market clears it. A shared desk's `cycle.completed` usually names its
+first member, so a desk member's gauge can stay at 1 after its halt ends, or the first member's read
+0 during one: read a desk member's halt from its `guardrail.lend-halted` records instead. A halted
 market's credit still counts toward total exposure.
 
 **Guarantee.** Enforcement is per cycle, per workflow, and in writer mode only. Within one cycle of

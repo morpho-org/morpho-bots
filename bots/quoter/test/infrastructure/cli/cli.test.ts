@@ -447,6 +447,59 @@ describe('Cli', () => {
     expect(run.mock.calls[0]?.[0]?.groupId).toBe(groupId)
   })
 
+  test('quoter-bot return-inflows runs until its report, under the shutdown signal, and forwards the signer and the revocation', async () => {
+    const revocation: Hex = `0x${'ee'.repeat(32)}`
+    const report = {
+      status: 'applied' as const,
+      signer: '0x2222222222222222222222222222222222222222' as const,
+      transfers: [],
+      signerBalance: { assets: 0n, block: 1, timestamp: 1n }
+    }
+    const run = vi.fn(async (_parameters: { revocation: Hex; signal: AbortSignal }) => report)
+    let signerEnvironment: Record<string, string> | undefined
+    const application = new Cli(
+      new VersionService(),
+      () => ({ assertReady: async () => readyReport }),
+      {
+        bootstrap: () => runs(),
+        ladder: () => runs(),
+        inflowReturn: options => {
+          signerEnvironment = options.signerEnvironment
+          return { run }
+        }
+      }
+    )
+    const controller = new AbortController()
+
+    expect(
+      await application.run(['--aws', 'return-inflows', '--revocation', revocation], {
+        signal: controller.signal
+      })
+    ).toBe(report)
+    expect(signerEnvironment).toEqual({ KEY_STORAGE_METHOD: 'aws' })
+    expect(run).toHaveBeenCalledWith({ revocation, signal: controller.signal })
+  })
+
+  test.each([
+    ['without a revocation', []],
+    ['with a revocation that is no transaction hash', ['--revocation', '0x1234']]
+  ])(
+    'quoter-bot return-inflows refuses %s before constructing the service',
+    async (_, revocationArguments) => {
+      const inflowReturn = vi.fn(() => ({ run: async () => undefined as never }))
+      const application = new Cli(
+        new VersionService(),
+        () => ({ assertReady: async () => readyReport }),
+        { bootstrap: () => runs(), ladder: () => runs(), inflowReturn }
+      )
+
+      await expect(
+        application.run(['--aws', 'return-inflows', ...revocationArguments])
+      ).rejects.toBeInstanceOf(CliUsageError)
+      expect(inflowReturn).not.toHaveBeenCalled()
+    }
+  )
+
   test('quoter-bot invalidate rejects a malformed group before constructing the writer', async () => {
     const invalidation = vi.fn(() => ({ run: async () => undefined as never }))
     const application = new Cli(

@@ -1454,3 +1454,304 @@ describe('ConfigService YAML and environment loading', () => {
     }
   })
 })
+
+describe('ConfigService callback', () => {
+  const callbackAddress = '0x5555555555555555555555555555555555555555'
+  const blueMarketId: Hex = `0x${'ab'.repeat(32)}`
+  const marketParams = {
+    loanToken: '0x3333333333333333333333333333333333333333',
+    collateralToken: '0x6666666666666666666666666666666666666666',
+    oracle: '0x7777777777777777777777777777777777777777',
+    irm: '0x8888888888888888888888888888888888888888',
+    lltv: 860_000_000_000_000_000n
+  } as const
+  const callbackYaml = `callback:\n  address: "${callbackAddress}"\n  blueMarketId: "${blueMarketId}"\n`
+  const unexpectedRead = () => Promise.reject(new Error('unexpected read'))
+
+  test('reads the YAML callback market once at load and exposes the resolved callback', async () => {
+    const directory = await temporaryDirectory()
+    const path = join(directory, 'operator.yaml')
+    await writeFile(path, yaml(callbackYaml))
+    const requests: unknown[] = []
+
+    const config = await ConfigService.load(
+      { CALLBACK_ADDRESS: '', CALLBACK_BLUE_MARKET_ID: ' ' },
+      {
+        configPath: path,
+        readBlueMarketParams: async request => {
+          requests.push(request)
+          return marketParams
+        }
+      }
+    )
+
+    expect(requests).toEqual([
+      {
+        chainId: 8453,
+        rpcUrl: 'https://rpc.yaml.example',
+        requestTimeoutMs: 10_000,
+        marketId: blueMarketId
+      }
+    ])
+    expect(config.callback).toEqual({ address: callbackAddress, blueMarketId, marketParams })
+    expect(config.setup.callback).toEqual(config.callback)
+  })
+
+  test('reads the callback from the environment in read-only mode, normalizing the market id', async () => {
+    const config = await ConfigService.load(
+      {
+        ...environment,
+        CALLBACK_ADDRESS: callbackAddress.toLowerCase(),
+        CALLBACK_BLUE_MARKET_ID: ` ${blueMarketId.toUpperCase().replace('0X', '0x')} `
+      },
+      {
+        cwd: await temporaryDirectory(),
+        readOnly: true,
+        readBlueMarketParams: async () => marketParams
+      }
+    )
+
+    expect(config.callback).toEqual({ address: callbackAddress, blueMarketId, marketParams })
+  })
+
+  test('configures no callback and reads nothing without the section', async () => {
+    const config = await ConfigService.load(
+      { ...environment, CALLBACK_ADDRESS: ' ', CALLBACK_BLUE_MARKET_ID: '' },
+      { cwd: await temporaryDirectory(), readBlueMarketParams: unexpectedRead }
+    )
+
+    expect(config.callback).toBeUndefined()
+    expect(config.setup).not.toHaveProperty('callback')
+  })
+
+  test.each([
+    [
+      'an address without a market',
+      { CALLBACK_ADDRESS: callbackAddress },
+      { field: 'CALLBACK_BLUE_MARKET_ID', reason: 'missing' }
+    ],
+    [
+      'a market without an address',
+      { CALLBACK_BLUE_MARKET_ID: blueMarketId },
+      { field: 'CALLBACK_ADDRESS', reason: 'missing' }
+    ],
+    [
+      'a malformed address',
+      { CALLBACK_ADDRESS: '0x1234', CALLBACK_BLUE_MARKET_ID: blueMarketId },
+      { field: 'CALLBACK_ADDRESS', reason: 'invalid-address' }
+    ],
+    [
+      'a malformed market id',
+      { CALLBACK_ADDRESS: callbackAddress, CALLBACK_BLUE_MARKET_ID: '0x1234' },
+      { field: 'CALLBACK_BLUE_MARKET_ID', reason: 'invalid-bytes32' }
+    ]
+  ])('refuses %s before any read', async (_name, callback, rejection) => {
+    await expect(
+      ConfigService.load(
+        { ...environment, ...callback },
+        { cwd: await temporaryDirectory(), readBlueMarketParams: unexpectedRead }
+      )
+    ).rejects.toMatchObject(rejection)
+  })
+
+  test('refuses an empty YAML callback section', async () => {
+    const directory = await temporaryDirectory()
+    const path = join(directory, 'operator.yaml')
+    await writeFile(path, yaml('callback: {}\n'))
+
+    await expect(
+      ConfigService.load({}, { configPath: path, readBlueMarketParams: unexpectedRead })
+    ).rejects.toMatchObject({ field: 'callback', reason: 'missing' })
+  })
+
+  test('refuses an unknown callback key', async () => {
+    const directory = await temporaryDirectory()
+    const path = join(directory, 'operator.yaml')
+    await writeFile(path, yaml(`${callbackYaml}  marketId: "${blueMarketId}"\n`))
+
+    await expect(
+      ConfigService.load({}, { configPath: path, readBlueMarketParams: unexpectedRead })
+    ).rejects.toThrow('unsupported key')
+  })
+
+  test('fails loud when a callback is configured and no market reader is wired', () => {
+    expect(() =>
+      ConfigService.from({
+        ...environment,
+        CALLBACK_ADDRESS: callbackAddress,
+        CALLBACK_BLUE_MARKET_ID: blueMarketId
+      })
+    ).toThrow(
+      new ConfigValidationError(
+        'callback',
+        'unavailable',
+        'callback requires a Morpho Blue Market reader'
+      )
+    )
+  })
+})
+
+describe('ConfigService funding', () => {
+  const callbackAddress = '0x5555555555555555555555555555555555555555'
+  const blueMarketId: Hex = `0x${'ab'.repeat(32)}`
+  const marketParams = {
+    loanToken: '0x3333333333333333333333333333333333333333',
+    collateralToken: '0x6666666666666666666666666666666666666666',
+    oracle: '0x7777777777777777777777777777777777777777',
+    irm: '0x8888888888888888888888888888888888888888',
+    lltv: 860_000_000_000_000_000n
+  } as const
+  const callbackYaml = `callback:\n  address: "${callbackAddress}"\n  blueMarketId: "${blueMarketId}"\n`
+  const callbackEnvironment = {
+    CALLBACK_ADDRESS: callbackAddress,
+    CALLBACK_BLUE_MARKET_ID: blueMarketId
+  }
+  const fromYaml = async (text: string, overrides: Record<string, string> = {}) => {
+    const path = join(await temporaryDirectory(), 'operator.yaml')
+    await writeFile(path, yaml(text))
+    return ConfigService.load(overrides, {
+      configPath: path,
+      readBlueMarketParams: async () => marketParams
+    })
+  }
+
+  test('reads callback.minimumSupplyAssets, which only a non-blank environment overrides', async () => {
+    const minimum = `${callbackYaml}  minimumSupplyAssets: 100\n`
+    expect((await fromYaml(minimum)).funding).toEqual({ mode: 'supply', minimumSupplyAssets: 100n })
+    expect((await fromYaml(minimum, { CALLBACK_MINIMUM_SUPPLY_ASSETS: '250' })).funding).toEqual({
+      mode: 'supply',
+      minimumSupplyAssets: 250n
+    })
+    expect((await fromYaml(minimum, { CALLBACK_MINIMUM_SUPPLY_ASSETS: ' ' })).funding).toEqual({
+      mode: 'supply',
+      minimumSupplyAssets: 100n
+    })
+  })
+
+  test('reads root YAML returnInflows and returnInflowsMinimumAssets, which only a non-blank environment overrides', async () => {
+    const returning = 'returnInflows: true\nreturnInflowsMinimumAssets: 1000\n'
+    const config = await fromYaml(returning)
+    expect(config.funding).toEqual({ mode: 'return', minimumReturnAssets: 1000n })
+    expect(config.setup.funding).toEqual({ mode: 'return', minimumReturnAssets: 1000n })
+    expect(
+      (await fromYaml('returnInflows: true\n', { RETURN_INFLOWS: 'false' })).funding
+    ).toBeUndefined()
+    expect((await fromYaml(returning, { RETURN_INFLOWS: '' })).funding).toEqual({
+      mode: 'return',
+      minimumReturnAssets: 1000n
+    })
+    expect((await fromYaml(returning, { RETURN_INFLOWS_MINIMUM_ASSETS: '250' })).funding).toEqual({
+      mode: 'return',
+      minimumReturnAssets: 250n
+    })
+    expect((await fromYaml(returning, { RETURN_INFLOWS_MINIMUM_ASSETS: ' ' })).funding).toEqual({
+      mode: 'return',
+      minimumReturnAssets: 1000n
+    })
+  })
+
+  test.each([
+    {
+      field: 'minimumSupplyAssets',
+      section: `${callbackYaml}  `,
+      variable: 'CALLBACK_MINIMUM_SUPPLY_ASSETS',
+      funding: { mode: 'supply', minimumSupplyAssets: 250n }
+    },
+    {
+      field: 'returnInflowsMinimumAssets',
+      section: 'returnInflows: true\n',
+      variable: 'RETURN_INFLOWS_MINIMUM_ASSETS',
+      funding: { mode: 'return', minimumReturnAssets: 250n }
+    }
+  ])(
+    'refuses an empty YAML $field, which only a non-blank environment value replaces',
+    async ({ field, section, variable, funding }) => {
+      const rejection = { field, reason: 'empty' }
+      const text = `${section}${field}: " "\n`
+      await expect(fromYaml(text)).rejects.toMatchObject(rejection)
+      await expect(fromYaml(text, { [variable]: ' ' })).rejects.toMatchObject(rejection)
+      expect((await fromYaml(text, { [variable]: '250' })).funding).toEqual(funding)
+    }
+  )
+
+  test('requires the return minimum for return-inflows, whatever mode the configuration sets', async () => {
+    const load = async (funding: Record<string, string>) =>
+      ConfigService.load(
+        {
+          ...environment,
+          ...callbackEnvironment,
+          CALLBACK_MINIMUM_SUPPLY_ASSETS: '100',
+          ...funding
+        },
+        {
+          cwd: await temporaryDirectory(),
+          readBlueMarketParams: async () => marketParams,
+          returnInflows: true
+        }
+      )
+    expect((await load({ RETURN_INFLOWS_MINIMUM_ASSETS: '5' })).funding).toEqual({
+      mode: 'return',
+      minimumReturnAssets: 5n
+    })
+    await expect(load({})).rejects.toMatchObject({
+      field: 'RETURN_INFLOWS_MINIMUM_ASSETS',
+      reason: 'missing'
+    })
+  })
+
+  test('is off with neither set', async () => {
+    const config = await fromYaml(callbackYaml)
+    expect(config.funding).toBeUndefined()
+    expect(config.setup).not.toHaveProperty('funding')
+  })
+
+  test.each([
+    [
+      'a minimum without a callback',
+      { CALLBACK_MINIMUM_SUPPLY_ASSETS: '100' },
+      { field: 'CALLBACK_MINIMUM_SUPPLY_ASSETS', reason: 'missing' }
+    ],
+    [
+      'a minimum beside return mode',
+      { ...callbackEnvironment, CALLBACK_MINIMUM_SUPPLY_ASSETS: '100', RETURN_INFLOWS: 'true' },
+      { field: 'RETURN_INFLOWS', reason: 'conflict' }
+    ],
+    [
+      'a return flag that is not a boolean',
+      { RETURN_INFLOWS: 'yes' },
+      { field: 'RETURN_INFLOWS', reason: 'invalid-boolean' }
+    ],
+    [
+      'return mode without a return minimum',
+      { RETURN_INFLOWS: 'true' },
+      { field: 'RETURN_INFLOWS_MINIMUM_ASSETS', reason: 'missing' }
+    ],
+    [
+      'a zero return minimum',
+      { RETURN_INFLOWS: 'true', RETURN_INFLOWS_MINIMUM_ASSETS: '0' },
+      { field: 'RETURN_INFLOWS_MINIMUM_ASSETS', reason: 'out-of-range' }
+    ],
+    [
+      'a return minimum that is not an integer',
+      { RETURN_INFLOWS: 'true', RETURN_INFLOWS_MINIMUM_ASSETS: '1.5' },
+      { field: 'RETURN_INFLOWS_MINIMUM_ASSETS', reason: 'invalid-unsigned-integer' }
+    ],
+    [
+      'a return minimum outside return mode',
+      { RETURN_INFLOWS_MINIMUM_ASSETS: '100' },
+      { field: 'RETURN_INFLOWS_MINIMUM_ASSETS', reason: 'conflict' }
+    ],
+    [
+      'a zero minimum',
+      { ...callbackEnvironment, CALLBACK_MINIMUM_SUPPLY_ASSETS: '0' },
+      { field: 'CALLBACK_MINIMUM_SUPPLY_ASSETS' }
+    ]
+  ])('refuses %s', async (_name, funding, rejection) => {
+    await expect(
+      ConfigService.load(
+        { ...environment, ...funding },
+        { cwd: await temporaryDirectory(), readBlueMarketParams: async () => marketParams }
+      )
+    ).rejects.toMatchObject(rejection)
+  })
+})

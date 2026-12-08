@@ -3,14 +3,20 @@ import type { Hex } from 'viem'
 import {
   bytesToHex,
   getAddress,
+  hexToBigInt,
   hexToBytes,
   isAddress,
   isAddressEqual,
   isHex,
+  keccak256,
+  maxUint160,
+  numberToHex,
   size,
+  sliceHex,
   maxUint128
 } from 'viem'
 
+import type { blueBuyCallbackBuild } from '../../config/supported-chains.utils'
 import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap'
 
 import { hasInvalidOwnedBootstrapLadderSpread } from '../../domain/intentional-overlap'
@@ -234,4 +240,40 @@ export const uint128Value = (value: unknown, operation: string) => {
     throw new ProviderResponseError('rpc', operation, `${operation} response must be a uint128`)
   }
   return value
+}
+
+const IMMUTABLE_WORD_BYTES = 32
+const ADDRESS_BYTES = 20
+
+/**
+ * Reads the immutables a `BlueBuyCallback` embeds in its runtime code.
+ * @param code - Runtime code read at the callback's address.
+ * @param build - The chain's pinned build, from `blueBuyCallbackBuild`.
+ * @returns The `OWNER`, `MIDNIGHT` and `BLUE` addresses, or `undefined` when the code is not the
+ * pinned build: another size, another byte outside the immutable words, an immutable whose words
+ * disagree, or a word that holds no address.
+ */
+export const blueBuyCallbackImmutables = (
+  code: Hex,
+  build: ReturnType<typeof blueBuyCallbackBuild>
+) => {
+  if (size(code) !== build.size) return undefined
+  const masked = hexToBytes(code)
+  for (const offset of Object.values(build.immutableOffsets).flat()) {
+    masked.fill(0, offset, offset + IMMUTABLE_WORD_BYTES)
+  }
+  if (keccak256(masked) !== build.maskedRuntimeHash) return undefined
+  const immutable = (offsets: readonly number[]) => {
+    const values = new Set(
+      offsets.map(offset => hexToBigInt(sliceHex(code, offset, offset + IMMUTABLE_WORD_BYTES)))
+    )
+    const [value] = values
+    return values.size === 1 && value !== undefined && value <= maxUint160
+      ? getAddress(numberToHex(value, { size: ADDRESS_BYTES }))
+      : undefined
+  }
+  const owner = immutable(build.immutableOffsets.owner)
+  const midnight = immutable(build.immutableOffsets.midnight)
+  const blue = immutable(build.immutableOffsets.blue)
+  return owner && midnight && blue ? { owner, midnight, blue } : undefined
 }

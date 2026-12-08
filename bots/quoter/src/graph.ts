@@ -33,21 +33,28 @@ import { declareLiveLog } from '@repo/kit'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import type { Observed, Prepared } from './application/engine/decision'
+import type { FundingPolicy } from './application/engine/funding'
 import type { LadderCrossings } from './application/engine/ladder-decision'
 import type { PrepareAnswer } from './application/engine/market-decision'
 import type { ReportIdentity, Workflow } from './application/engine/market-report'
-import type { ReferenceReading, SetupReading } from './application/engine/readings'
+import type { Read, ReferenceReading, SetupReading } from './application/engine/readings'
 import type { SharedPrepareAnswer } from './application/engine/shared-ladder'
-import type { WorldAccounting, WorldOwnership, WorldValue } from './application/engine/world'
+import type {
+  SignerCash,
+  WorldAccounting,
+  WorldOwnership,
+  WorldValue
+} from './application/engine/world'
 import type { SetupCheckReport, SetupCheckService } from './application/setup/setup-check.service'
 import type { ValidLadderConfig } from './domain/ladder'
 import type { LadderDesk } from './domain/ladder-desk'
 import type { ValidBootstrapConfig } from './domain/position-bootstrap'
+import type { FundingEvent } from './infrastructure/engine/funding-acts'
 import type { ActEvent, Decided } from './infrastructure/engine/quoter-acts'
-import type { QuoterSigning } from './infrastructure/engine/quoter-plans'
+import type { FundingTargets, QuoterSigning } from './infrastructure/engine/quoter-plans'
 import type { Polls, QuoterReport } from './infrastructure/engine/quoter-polls'
 import type { WorldBasis } from './infrastructure/engine/quoter-sources'
-import type { WorldReads } from './infrastructure/engine/world-reads'
+import type { WorldBlock, WorldReads } from './infrastructure/engine/world-reads'
 import type { Publication, QuoterOwnership } from './infrastructure/kernel/quoter-holdings'
 import type { GroupCache } from './infrastructure/kernel/quoter-ownership'
 import type { ReferenceRates } from './infrastructure/reference/reference-rates'
@@ -59,6 +66,7 @@ import {
   foldCompleted,
   reachesInitialTarget
 } from './application/engine/cycles'
+import { FUNDING_KEY } from './application/engine/funding'
 import { advanceCrossings } from './application/engine/ladder-decision'
 import {
   decideMarket,
@@ -78,6 +86,7 @@ import {
 import { operatorErrorName } from './application/monitoring/operator-error-name.utils'
 import { readinessVerdict } from './application/setup/setup-check.utils'
 import { ladderDesks } from './domain/ladder-desk'
+import { declareFundingActs, declareFundingFacts } from './infrastructure/engine/funding-acts'
 import { declareActs } from './infrastructure/engine/quoter-acts'
 import { quoterMaterializer } from './infrastructure/engine/quoter-plans'
 import { createPolls, NO_POLLS } from './infrastructure/engine/quoter-polls'
@@ -165,8 +174,19 @@ type QuoterGraphOptions = Readonly<{
     /** Resolves once `ms` have passed, or at once on `signal`; a timer unless a test replaces it. */
     wait?: (ms: number, signal: AbortSignal) => Promise<void>
   }>
+  /**
+   * The signer's funding of the callback: its policy, the accounts its calls name, absent while the
+   * policy is off and decides none, and the read of the signer's cash at a block, taken beside each
+   * world read and never part of it.
+   */
+  funding?: Readonly<{
+    policy: FundingPolicy
+    targets?: FundingTargets
+    readCash: (block: WorldBlock) => Promise<SignerCash>
+  }>
   onActivity?: KernelHostOptions['onActivity']
   onReport?: (report: QuoterReport) => void
+  onFunding?: (event: FundingEvent) => void
   onSetup?: (reading: SetupReading) => void
   onEvent?: (event: ActEvent) => void
   onAdvance?: (event: WorkflowEvent) => void
@@ -592,6 +612,12 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
     })
   )
 
+  const funding = options.funding && {
+    ...declareFundingFacts(g, domain, options.funding.policy),
+    requests: g.node<KernelRequest>('quoter.funding.requests'),
+    events: g.node<FundingEvent>('quoter.funding.events')
+  }
+
   const { dry: dryWorld, ...hosting } = options.kernel
   const kernel = declareKernel(g, {
     ...hosting,
@@ -604,7 +630,14 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
         dry: dryWorld === true
       })
     },
-    requests: [actRequests, advances, budgetHalts, readinessHalts, referenceHalts],
+    requests: [
+      actRequests,
+      advances,
+      budgetHalts,
+      readinessHalts,
+      referenceHalts,
+      ...(funding ? [funding.requests] : [])
+    ],
     facts: domain.facts(),
     ...(options.onActivity && { onActivity: options.onActivity })
   })
@@ -780,6 +813,69 @@ export const declareQuoter = (g: GraphBuilder, options: QuoterGraphOptions) => {
       }
     }
   })
+
+  if (funding && options.funding) {
+    const { readCash, targets } = options.funding
+    declareFundingActs(g, {
+      runId: options.runId,
+      domain,
+      targets,
+      world: funding.world,
+      decisions: funding.decisions,
+      desires: funding.desires,
+      kernel: kernel.nodes.state,
+      activity: kernel.nodes.activity,
+      gate,
+      requests: funding.requests,
+      events: funding.events,
+      dry: options.dry
+    })
+    g.effect('funding.read', {
+      requests: { generation: every(worldRequests) },
+      samples: { state: kernel.nodes.state },
+      results: funding.writes,
+      lane: lane('funding', WORLD_LANE),
+      latestOnly: true,
+      handle: async (_, context) => {
+        const readAt = context.now()
+        if (readAt - context.stamp.at > timing.everyMs) return
+        const state = context.samples.state()
+        const { head } = state
+        if (head === undefined) return
+        const block = {
+          number: BigInt(head.number),
+          hash: head.hash as Hex,
+          timestamp: head.timestamp
+        }
+        // A failed signer read stays a value rather than `failed` coverage, so `decideFunding`
+        // reports it as `unavailable` and `return-inflows` counts it toward its failure limit.
+        let cash: Read<SignerCash>
+        try {
+          cash = { ok: true, value: await readCash(block) }
+        } catch (error) {
+          cash = { ok: false, errorName: operatorErrorName(error) }
+        }
+        context.write({
+          coverage: 'complete',
+          entries: {
+            [FUNDING_KEY]: {
+              cash,
+              startupPending: Object.values(state.entries).some(
+                entry => entry.adopted === true && entry.state !== 'retired'
+              )
+            }
+          },
+          basis: { block: head.number, blockHash: head.hash },
+          expiry: readAt + VALID_FOR_READS * timing.everyMs
+        })
+      }
+    })
+    g.effect('quoter.funding.report', {
+      requests: { event: every(funding.events) },
+      finishOnStop: true,
+      handle: ({ value }) => options.onFunding?.(value)
+    })
+  }
 
   const bootstrapKeys = options.bootstrap.map(config => marketKey('bootstrap', config.marketId))
   const bootstrapDueAt = (read: Keyed<ReferenceReading>, at: number) =>

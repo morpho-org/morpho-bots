@@ -1,4 +1,5 @@
 import type { Command, KernelEffects, Payload as KernelPayload, StepSpec } from '@repo/kernel'
+import type { BlueFundingConfig } from '@repo/validators'
 import type { Address, Hex } from 'viem'
 
 import {
@@ -7,6 +8,7 @@ import {
   Tree,
   type TreeCreateParams
 } from '@morpho-org/midnight-sdk'
+import { blueAbi } from '@morpho-org/morpho-sdk/abis'
 import { getChainAddress } from '@morpho-org/morpho-ts'
 import { parseIntentId } from '@repo/controller'
 import {
@@ -15,9 +17,11 @@ import {
   midnightPublicationPlan,
   midnightRedemption
 } from '@repo/validators'
+import { encodeFunctionData, erc20Abi, maxUint256 } from 'viem'
 
 import type { BootstrapActPayload } from '../../application/engine/bootstrap-decision'
 import type { Act } from '../../application/engine/decision'
+import type { FundingAct } from '../../application/engine/funding'
 import type { LadderActPayload } from '../../application/engine/ladder-decision'
 import type { RedemptionActPayload } from '../../application/engine/redemption'
 
@@ -33,19 +37,67 @@ export type QuoterSigning = Readonly<{
   chainId: number
   maker: Address
   signer: Address
+  /** Who a redemption pays when not the maker: the signer, while its inflows top up the callback. */
+  receiver?: Address
   /** Resolved only when a publication is planned, so a run that publishes nothing never needs it. */
   ratifier: () => 'ecrecover' | 'setter'
 }>
+
+/** Where the signer's funding calls go, as its validator allows them, without the signer. */
+export type FundingTargets = DistributiveOmit<BlueFundingConfig, 'signer'>
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+
+/**
+ * The one transaction of a funding act. Supply mode: the loan token's approval of Blue for the
+ * maximum, or Blue's `supply` of `assets` by assets for the callback with no callback data.
+ * Return mode: the loan token's transfer of `assets` to the maker.
+ * @param targets - The mode, chain and the accounts its calls name.
+ * @param act - The funding act to plan.
+ * @returns Its one step.
+ */
+export const fundingSteps = (targets: FundingTargets, act: FundingAct): StepSpec[] => {
+  const blue = getChainAddress(targets.chainId, 'morpho')
+  const call =
+    targets.mode === 'return'
+      ? {
+          to: targets.loanToken,
+          data: encodeFunctionData({
+            abi: erc20Abi,
+            functionName: 'transfer',
+            args: [targets.maker, act.assets]
+          })
+        }
+      : act.operation === 'approve'
+        ? {
+            to: targets.market.loanToken,
+            data: encodeFunctionData({
+              abi: erc20Abi,
+              functionName: 'approve',
+              args: [blue, maxUint256]
+            })
+          }
+        : {
+            to: blue,
+            data: encodeFunctionData({
+              abi: blueAbi,
+              functionName: 'supply',
+              args: [targets.market, act.assets, 0n, targets.callback, '0x']
+            })
+          }
+  return [{ kind: 'tx', payload: { kind: 'tx', ...call, value: 0n } }]
+}
 
 /** The tree a replacement publishes, as its act recorded it. */
 const treeOf = (act: Act): TreeCreateParams | undefined =>
   act.kind === 'replace' ? (act.payload as unknown as Publication).publication.witness : undefined
 
 /**
- * The kernel steps of one act: a redemption's one `withdraw` of the maker's credit to the maker, or
- * a cancellation of the groups it names, if any, then for a replacement the publication of its
- * prepared tree, whose dependent step the materializer builds.
- * @param signing - Chain, maker, signer, and the lazily resolved ratifier kind.
+ * The kernel steps of one act: a redemption's one `withdraw` of the maker's credit, paid to
+ * `receiver` or else the maker, or a cancellation of the groups it names, if any, then for a
+ * replacement the publication of its prepared tree, whose dependent step the materializer builds.
+ * @param signing - Chain, maker, signer, any redemption receiver, and the lazily resolved ratifier
+ * kind.
  * @param act - The act to plan.
  * @returns The ordered steps; empty for a cancellation that names no group.
  */
@@ -55,7 +107,11 @@ export const quoterSteps = (signing: QuoterSigning, act: Act): StepSpec[] => {
     return [
       {
         kind: 'tx',
-        payload: midnightRedemption(signing.chainId, signing.maker, { market: params, units })
+        payload: midnightRedemption(signing.chainId, signing.maker, {
+          market: params,
+          units,
+          ...(signing.receiver && { receiver: signing.receiver })
+        })
       }
     ]
   }

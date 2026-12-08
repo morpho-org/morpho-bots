@@ -105,8 +105,9 @@ export type LadderBookSideCrossing = { crossed: boolean; clearable: boolean }
 /**
  * Fresh inventory by rate side plus exposure-increasing lend capacity for one ladder market.
  * @remarks Lower-rate capacity is accrued credit for reduce-only sells. Higher-rate capacity is
- * available loan-token balance and allowance for lend buys; target and total capacities cap only
- * that higher-rate exposure-increasing side. `bootstrapBuyRateBps` is the lowest live own
+ * the loan-token cash lend buys can draw, the parked position while a callback funds them and the
+ * balance and allowance otherwise; target and total capacities cap only that higher-rate
+ * exposure-increasing side. `bootstrapBuyRateBps` is the lowest live own
  * bootstrap-buy rate; sells quote at least {@link CROSS_BOOK_CLEARANCE_BPS} below it so the ladder
  * cannot cross the own bootstrap offer.
  *
@@ -140,6 +141,9 @@ export type LadderMarketState = {
   bootstrapBuyRateBps?: bigint
   bookCrossing?: { lower: LadderBookSideCrossing; higher: LadderBookSideCrossing }
   cashBalanceAssets?: bigint
+  /** The callback's supply in its Blue Market, and that market's liquidity; only with a callback. */
+  parkedAssets?: bigint
+  parkedLiquidityAssets?: bigint
   creditAssets?: bigint
   otherMarketCreditAssets?: bigint
   reservedAssets?: bigint

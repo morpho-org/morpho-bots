@@ -7,6 +7,7 @@ import { isShippableRecord } from '../../application/monitoring/monitoring-event
 import { operatorErrorName } from '../../application/monitoring/operator-error-name.utils'
 import { terminalMonitoringEvents } from '../../application/monitoring/terminal-monitoring.utils'
 import {
+  InflowReturnFailedError,
   OfferInvalidationFailedError,
   QuoterRunFailedError,
   StartupCleanupFailedError,
@@ -35,6 +36,7 @@ const REPORTED_ERRORS = [
   QuoterRunFailedError,
   StartupCleanupFailedError,
   OfferInvalidationFailedError,
+  InflowReturnFailedError,
   SetupFailedError
 ] as const
 

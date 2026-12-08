@@ -1,8 +1,11 @@
 import type { IMarket } from '@morpho-org/midnight-sdk'
 import type { Address, Hex } from 'viem'
 
-import { TakeAmountsLib, TickLib } from '@morpho-org/midnight-sdk'
-import { MathLib } from '@morpho-org/morpho-ts'
+import { MarketUtils, TakeAmountsLib, TickLib } from '@morpho-org/midnight-sdk'
+import { getChainAddress, MathLib } from '@morpho-org/morpho-ts'
+import { marketParamsAbi } from '@morpho-org/morpho-ts/abis/marketParams'
+import { midnightOffersValidator, midnightPublicationPlan } from '@repo/validators'
+import { encodeAbiParameters, zeroAddress } from 'viem'
 import { describe, expect, test } from 'vitest'
 
 import type {
@@ -175,6 +178,32 @@ describe('buildLadderTree', () => {
         [false, maturity]
       ])
     })
+  })
+
+  test('pays the inflow receiver from reduce-only sells, and the maker from borrowing sells', () => {
+    const signer: Address = '0x8888888888888888888888888888888888888888'
+    const receivers = (debtCapable: boolean) =>
+      buildLadderTree({
+        quote: { ...quote('shared-rung'), ...(debtCapable && { debtCapable }) },
+        market,
+        maker,
+        ratifier,
+        now,
+        minimumRateBps: 1n,
+        maximumRateBps: 10_000n,
+        debt: { maximumDebtUnits: 100n, stopBorrowingBeforeMaturitySeconds: 0 },
+        inflowReceiver: signer
+      })
+        .tree.offers.filter(offer => !offer.buy)
+        .map(offer => [offer.reduceOnly, offer.receiverIfMakerIsSeller])
+    expect(receivers(false)).toEqual([
+      [true, signer],
+      [true, signer]
+    ])
+    expect(receivers(true)).toEqual([
+      [false, maker],
+      [false, maker]
+    ])
   })
 
   test('refuses a debt-capable quote without a debt config', () => {
@@ -670,6 +699,79 @@ describe('buildLadderTree', () => {
       })
     ).toThrow('Ladder adapter failed')
   })
+})
+
+describe('a ladder funded by a Blue callback', () => {
+  const chainId = 8453
+  const onChain = {
+    ...market,
+    params: { ...market.params, midnight: getChainAddress(chainId, 'midnight') }
+  } as unknown as IMarket
+  const blueMarket = {
+    loanToken,
+    collateralToken: collateral,
+    oracle,
+    irm: '0x8888888888888888888888888888888888888888' as Address,
+    lltv: 860_000_000_000_000_000n
+  }
+  const callback = {
+    address: '0x9999999999999999999999999999999999999999' as Address,
+    marketParams: blueMarket
+  }
+  const ecrecover = getChainAddress(chainId, 'ecrecoverRatifier')
+  const build = (quoteSet: LadderQuoteSet) =>
+    buildLadderTree({
+      quote: quoteSet,
+      market: onChain,
+      maker,
+      ratifier: ecrecover,
+      now,
+      minimumRateBps: 1n,
+      maximumRateBps: 10_000n,
+      callback
+    }).tree
+  const validator = (options: { callback?: boolean } = {}) =>
+    midnightOffersValidator({
+      chainId,
+      maker,
+      markets: [MarketUtils.toId(onChain.params)],
+      maxContinuousFeeCap: 0n,
+      ...(options.callback === false
+        ? {}
+        : { callback: { address: callback.address, market: blueMarket } })
+    })
+  const reading = (tree: ReturnType<typeof build>, options?: Parameters<typeof validator>[0]) => {
+    const [sign] = midnightPublicationPlan({
+      chainId,
+      maker,
+      signer: maker,
+      tree,
+      ratifier: 'ecrecover'
+    }).steps
+    return validator(options).read(sign!.payload!, sign!.witness, { account: maker, chainId })
+  }
+  const funding = (tree: ReturnType<typeof build>) =>
+    tree.offers.map(offer => [offer.buy, offer.callback, offer.callbackData])
+
+  test.each(['shared-rung', 'per-book'] as const)(
+    'names the callback on every buy in %s mode, with the Blue Market params onBuy decodes, and on no sell',
+    groupMode => {
+      const tree = build(quote(groupMode))
+      const data = encodeAbiParameters([marketParamsAbi], [blueMarket])
+
+      expect(funding(tree)).toEqual([
+        [false, zeroAddress, '0x'],
+        [false, zeroAddress, '0x'],
+        [true, callback.address, data],
+        [true, callback.address, data]
+      ])
+      expect(reading(tree)).toMatchObject({ ok: true })
+      expect(reading(tree, { callback: false })).toMatchObject({
+        ok: false,
+        reason: 'offer has a callback'
+      })
+    }
+  )
 })
 
 describe('lend-only ladder publication', () => {

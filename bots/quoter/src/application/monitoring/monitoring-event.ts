@@ -30,8 +30,8 @@ export type MonitoringSide = 'lower' | 'higher'
  *   token decimals, so no field is human-scaled. Capacity, reservation, and exposure-cap
  *   `*Assets` fields count face credit, as `creditAssets` does.
  * - **Cardinality.** Only `workflow`, `marketId`, `side`, `status`, `stage`, `action`, `reason`,
- *   `check`, `bound`, `cap`, `operation`, `state`, `referenceMode`, `direction`, `defaulted`, and
- *   `adapterOperation` may be used as grouping dimensions; `adapterOperation` is an allowlisted literal, never provider text.
+ *   `check`, `bound`, `cap`, `operation`, `state`, `referenceMode`, `direction`, `defaulted`, `mode`,
+ *   and `adapterOperation` may be used as grouping dimensions; `adapterOperation` is an allowlisted literal, never provider text.
  *   `txHash` and `groupId` are unbounded trace-only correlation fields and must never be grouped on.
  *   Error text never appears — only allowlisted `errorName` classifications.
  */
@@ -206,6 +206,9 @@ type MonitoringRecord =
       event: 'position.observed'
       marketId: Hex
       cashBalanceAssets?: bigint
+      /** The callback's supply in its Blue Market, and that market's liquidity; only with a callback. */
+      parkedAssets?: bigint
+      parkedLiquidityAssets?: bigint
       creditAssets?: bigint
       otherMarketCreditAssets?: bigint
       reservedAssets?: bigint
@@ -259,6 +262,43 @@ type MonitoringRecord =
       marketId: Hex
       redeemedUnits: bigint
       txHash: Hex
+    }
+  | {
+      /**
+       * One read of the signer's loan-token balance, `signerCashAssets`, with the funding call it
+       * decides on, or `reason` naming why it makes none; `unavailable` when the read failed.
+       */
+      event: 'funding.observed'
+      mode: 'supply' | 'return' | 'off'
+      status: 'observed' | 'unavailable'
+      signerCashAssets?: bigint
+      minimumSupplyAssets?: bigint
+      minimumReturnAssets?: bigint
+      operation?: 'approve' | 'supply' | 'return'
+      amountAssets?: bigint
+      reason?: string
+      errorName?: string
+    }
+  | {
+      /**
+       * A funding act ended: `applied` once included in `txHash`, `logged` in a read-only run, or
+       * `failed`, its `reason` the kernel's notice, which `kernel.notice` for `intentId` details; a
+       * failed act is decided again from the next read.
+       */
+      event: 'funding.act'
+      mode: 'supply' | 'return' | 'off'
+      status: 'applied' | 'logged' | 'failed'
+      operation: 'approve' | 'supply' | 'return'
+      amountAssets: bigint
+      /** The signer's balance, and the mode's minimum, the act was decided on. */
+      signerCashAssets?: bigint
+      minimumSupplyAssets?: bigint
+      minimumReturnAssets?: bigint
+      /** The kernel plan of the act; trace-only. */
+      intentId: string
+      txHash?: Hex
+      reason?: string
+      errorName?: string
     }
   | {
       event: 'transaction.lifecycle'
@@ -386,6 +426,8 @@ const MONITORING_EVENT_NAMES = [
   'offer.consumed',
   'transaction.settled',
   'position.redeemed',
+  'funding.observed',
+  'funding.act',
   'transaction.lifecycle',
   'kernel.notice',
   'kernel.commitment',

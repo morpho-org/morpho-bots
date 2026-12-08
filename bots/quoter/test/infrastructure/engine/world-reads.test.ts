@@ -6,14 +6,28 @@ import {
   MAX_CONTINUOUS_FEE,
   midnightAbi
 } from '@morpho-org/midnight-sdk'
+import { blueAbi, blueAdaptiveCurveIrmAbi } from '@morpho-org/morpho-sdk/abis'
 import { getChainAddress } from '@morpho-org/morpho-ts'
-import { createClient, custom, encodeAbiParameters, getAbiItem, zeroAddress } from 'viem'
+import {
+  createClient,
+  custom,
+  encodeAbiParameters,
+  encodeFunctionResult,
+  getAbiItem,
+  isAddressEqual,
+  slice,
+  toFunctionSelector,
+  zeroAddress
+} from 'viem'
 import { base } from 'viem/chains'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { ConfigService } from '../../../src/config/config.service'
 
-import { createWorldReads } from '../../../src/infrastructure/engine/world-reads'
+import {
+  createSignerCashRead,
+  createWorldReads
+} from '../../../src/infrastructure/engine/world-reads'
 import {
   createReadClients,
   type ReadClient
@@ -26,6 +40,7 @@ const group: Hex = `0x${'22'.repeat(32)}`
 const HELD: Hex = `0x${'aa'.repeat(32)}`
 const REORGED: Hex = `0x${'bb'.repeat(32)}`
 const blockOf = (hash: Hex) => ({ number: 7n, hash, timestamp: 1_000n })
+const POSITION = toFunctionSelector(getAbiItem({ abi: blueAbi, name: 'position' }))
 
 const config = {
   chainId: CHAIN_ID,
@@ -46,7 +61,7 @@ type RpcRequest = Readonly<{ id: number; method: string; params: readonly unknow
  * pinned to a hash it does not hold fails, as EIP-1898 requires, and every call's block parameter
  * is recorded.
  */
-const node = () => {
+const node = (result?: (call: { to: Hex; data: Hex }) => Hex | undefined) => {
   const blocks: unknown[] = []
   const answer = (request: RpcRequest) => {
     if (request.method === 'eth_chainId') return { result: `0x${CHAIN_ID.toString(16)}` }
@@ -55,7 +70,11 @@ const node = () => {
     blocks.push(block)
     if ((block as { blockHash?: Hex } | undefined)?.blockHash !== HELD)
       return { error: { code: -32000, message: 'header not found' } }
-    return { result: encodeAbiParameters([{ type: 'uint256' }], [42n]) }
+    return {
+      result:
+        result?.(request.params[0] as { to: Hex; data: Hex }) ??
+        encodeAbiParameters([{ type: 'uint256' }], [42n])
+    }
   }
   vi.stubGlobal('fetch', async (_: unknown, init: { body: string }) => {
     const body = JSON.parse(init.body) as RpcRequest | RpcRequest[]
@@ -160,6 +179,42 @@ describe('the production world reads', () => {
     ])
   })
 
+  test("read a callback's Blue supply in place of the allowance, at the same block, as Blue rounds it", async () => {
+    const blue = getChainAddress(CHAIN_ID, 'morpho')
+    const blocks = node(call => {
+      if (!isAddressEqual(call.to, blue)) return undefined
+      return slice(call.data, 0, 4) === POSITION
+        ? encodeFunctionResult({
+            abi: blueAbi,
+            functionName: 'position',
+            result: [1_000_000n, 0n, 0n]
+          })
+        : encodeFunctionResult({
+            abi: blueAbi,
+            functionName: 'market',
+            result: [1_000n, 2_000_000n, 400n, 400_000n, 1n, 0n]
+          })
+    })
+    const reads = createWorldReads(
+      Object.assign(Object.create(config) as ConfigService, {
+        callback: {
+          address: '0x5555555555555555555555555555555555555555',
+          blueMarketId: `0x${'66'.repeat(32)}`,
+          marketParams: {} as never
+        }
+      }),
+      createReadClients(config).chain
+    )
+
+    expect(await reads.readCash(blockOf(HELD))).toEqual({
+      cashBalance: 42n,
+      parked: { assets: 333n, liquidityAssets: 600n }
+    })
+    expect(blocks).toEqual(
+      Array.from({ length: 3 }, () => ({ blockHash: HELD, requireCanonical: true }))
+    )
+  })
+
   test('fail every chain read at a block the node no longer holds, never reading by number', async () => {
     const blocks = node()
     const reads = createWorldReads(config, createReadClients(config).chain)
@@ -194,5 +249,79 @@ describe('the production world reads', () => {
     expect(await reads.readPositions([lensMarketId], block, block.timestamp)).toEqual([
       { status: 'rejected', reason: refused }
     ])
+  })
+})
+
+describe("the signer's cash read", () => {
+  const signer: Hex = '0x2222222222222222222222222222222222222222'
+  const irm: Hex = '0x4444444444444444444444444444444444444444'
+  const WAD = 10n ** 18n
+  const MARKET_STATE = [10n ** 12n, WAD, 5n * 10n ** 11n, WAD / 2n, 900n, WAD / 10n] as const
+  const funded = (funding: object, marketIrm: Hex = irm) =>
+    Object.assign(Object.create(config) as ConfigService, {
+      funding,
+      callback: {
+        address: '0x5555555555555555555555555555555555555555',
+        blueMarketId: `0x${'66'.repeat(32)}`,
+        marketParams: {
+          loanToken: config.setup.loanAsset,
+          collateralToken: '0x7777777777777777777777777777777777777777',
+          oracle: '0x8888888888888888888888888888888888888888',
+          irm: marketIrm,
+          lltv: 860_000_000_000_000_000n
+        }
+      }
+    })
+  const answering = (rate: bigint) => (call: { to: Hex; data: Hex }) => {
+    if (isAddressEqual(call.to, getChainAddress(CHAIN_ID, 'morpho')))
+      return encodeFunctionResult({ abi: blueAbi, functionName: 'market', result: MARKET_STATE })
+    if (isAddressEqual(call.to, irm))
+      return encodeFunctionResult({
+        abi: blueAdaptiveCurveIrmAbi,
+        functionName: 'borrowRateView',
+        result: rate
+      })
+    return undefined
+  }
+
+  const interest = 500_000n
+  const feeShares = (50_000n * (WAD + 10n ** 6n)) / (10n ** 12n + interest - 50_000n + 1n)
+  test.each([
+    { name: 'with an IRM', irm, calls: 4, accrued: interest, fee: feeShares },
+    { name: 'without an IRM, reading no rate', irm: zeroAddress, calls: 3, accrued: 0n, fee: 0n }
+  ])(
+    "prices a supply on the market's totals as Blue accrues them at the read block, $name",
+    async ({ irm: marketIrm, calls, accrued, fee }) => {
+      const blocks = node(answering(10_000_000_000n))
+      const read = createSignerCashRead(
+        funded({ mode: 'supply', minimumSupplyAssets: 1n }, marketIrm),
+        createReadClients(config).chain,
+        signer
+      )
+
+      expect(await read(blockOf(HELD))).toEqual({
+        cashBalance: 42n,
+        blue: {
+          allowance: 42n,
+          totalSupplyAssets: 10n ** 12n + accrued,
+          totalSupplyShares: WAD + fee
+        }
+      })
+      expect(blocks).toEqual(
+        Array.from({ length: calls }, () => ({ blockHash: HELD, requireCanonical: true }))
+      )
+    }
+  )
+
+  test('reads only the balance in return mode', async () => {
+    const blocks = node(answering(10_000_000_000n))
+    const read = createSignerCashRead(
+      funded({ mode: 'return' }),
+      createReadClients(config).chain,
+      signer
+    )
+
+    expect(await read(blockOf(HELD))).toEqual({ cashBalance: 42n })
+    expect(blocks).toHaveLength(1)
   })
 })

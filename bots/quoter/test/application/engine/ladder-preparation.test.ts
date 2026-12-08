@@ -94,6 +94,7 @@ const prepare = (
     ratifier,
     v0OfferGroupIds: [],
     cancellationFits: () => true,
+    callback: undefined,
     ...overrides
   })
 
@@ -453,7 +454,8 @@ describe('prepareLadder', () => {
         maker,
         ratifier,
         v0OfferGroupIds: [],
-        cancellationFits: () => true
+        cancellationFits: () => true,
+        callback: undefined
       })
 
     test('publishes borrowing sells expiring at the cutoff while its own block is open', () => {

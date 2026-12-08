@@ -22,15 +22,20 @@ import { createKernel, validateLedger } from '@repo/kernel'
 import { FakeChain, MemoryStore, startKernel } from '@repo/kernel/testing'
 import { NONCE_FILL_MAX_GAS } from '@repo/kit'
 import {
+  blueBuyCallbackData,
   midnightCancellation as cancellation,
   midnightCommitmentId,
   midnightPublicationPlan as publicationPlan,
   midnightRedemption
 } from '@repo/validators'
+import { mkdtemp } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   encodeFunctionData,
   getAbiItem,
+  maxUint256,
   recoverTransactionAddress,
   size,
   toFunctionSelector,
@@ -42,6 +47,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { MonitoringEvent } from '../src/application/monitoring/monitoring-event'
 
 import { ConfigService } from '../src/config/config.service'
+import { fundingSteps } from '../src/infrastructure/engine/quoter-plans'
 import { createReadClients } from '../src/infrastructure/provider/read-clients'
 import {
   cancellationBatches,
@@ -50,7 +56,8 @@ import {
   dryHosting,
   loadQuoterSigner,
   quoterKernelConfig,
-  quoterKernelSpec
+  quoterKernelSpec,
+  signerFunding
 } from '../src/kernel'
 import { localKms } from './fixtures/local-kms'
 
@@ -110,8 +117,13 @@ const environment = (ratifier: 'ecrecoverRatifier' | 'setterRatifier') => ({
   ROUTER_API_BASE_URL: 'https://router.example'
 })
 
-const offer = (ratifier: Address, buy: boolean) => {
+const offer = (
+  ratifier: Address,
+  buy: boolean,
+  funding: Pick<Parameters<typeof Offer.create>[0], 'callback' | 'callbackData'> = {}
+) => {
   const params: Parameters<typeof Offer.create>[0] = {
+    ...funding,
     market,
     buy,
     maker: maker.address,
@@ -379,6 +391,56 @@ describe('quoter kernel plans', () => {
     ).toEqual(['refused'])
   })
 
+  test('keeps the loan cap with a Blue callback, and reads every buy against it', async () => {
+    const blueMarket = {
+      loanToken: market.loanToken,
+      collateralToken: market.collateralParams[0]!.token,
+      oracle: market.collateralParams[0]!.oracle,
+      irm: '0x8888888888888888888888888888888888888888' as Address,
+      lltv: 860_000_000_000_000_000n
+    }
+    const callback: Address = '0x9999999999999999999999999999999999999999'
+    const funded = await ConfigService.load(
+      {
+        ...environment('ecrecoverRatifier'),
+        CALLBACK_ADDRESS: callback,
+        CALLBACK_BLUE_MARKET_ID: `0x${'ab'.repeat(32)}`
+      },
+      {
+        cwd: await mkdtemp(join(tmpdir(), 'quoter-kernel-')),
+        readBlueMarketParams: async () => blueMarket
+      }
+    )
+    const kernelConfig = quoterKernelConfig(funded, maker.address)
+    expect(kernelConfig.caps).toEqual(
+      quoterKernelConfig(ConfigService.from(environment('ecrecoverRatifier')), maker.address).caps
+    )
+
+    const ecrecover = getChainAddress(CHAIN, 'ecrecoverRatifier')
+    const read = (tree: Tree) => {
+      const [sign] = publicationPlan({
+        chainId: CHAIN,
+        maker: maker.address,
+        signer: maker.address,
+        tree,
+        ratifier: 'ecrecover'
+      }).steps
+      return kernelConfig.validators[0]!.read(sign!.payload!, sign!.witness, {
+        account: maker.address,
+        chainId: CHAIN
+      })
+    }
+    const fundedBuy = offer(ecrecover, true, {
+      callback,
+      callbackData: blueBuyCallbackData(blueMarket)
+    })
+    expect(read(Tree.create([fundedBuy]))).toMatchObject({ ok: true })
+    expect(read(Tree.create([offer(ecrecover, true)]))).toMatchObject({
+      ok: false,
+      reason: 'buy offer does not name the configured callback'
+    })
+  })
+
   test('bounds the kernel from configuration alone', () => {
     const config = ConfigService.from(environment('ecrecoverRatifier'))
     const kernelConfig = quoterKernelConfig(config, maker.address)
@@ -391,7 +453,7 @@ describe('quoter kernel plans', () => {
     expect(kernelConfig.policy.recoveryTargets).toEqual([getChainAddress(CHAIN, 'midnight')])
     expect(
       kernelConfig.validators.map(v => ({ id: `${v.id}@${v.version}`, accepts: v.accepts }))
-    ).toEqual([{ id: 'midnight-offers@4', accepts: [2, 3] }])
+    ).toEqual([{ id: 'midnight-offers@5', accepts: [2, 3, 4] }])
     expect(cancellation(CHAIN, maker.address, [`0x${'11'.repeat(32)}`]).to).toBe(
       kernelConfig.policy.recoveryTargets[0]
     )
@@ -944,4 +1006,183 @@ describe('cancellation batches', () => {
       })
     )
   })
+})
+
+describe('the signer funding the callback', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const strangerKey = `0x${'22'.repeat(32)}` as const
+  const stranger = privateKeyToAccount(strangerKey)
+  const blue = getChainAddress(CHAIN, 'morpho')
+  const callback: Address = '0x9999999999999999999999999999999999999999'
+  const blueMarket = {
+    loanToken: market.loanToken,
+    collateralToken: market.collateralParams[0]!.token,
+    oracle: market.collateralParams[0]!.oracle,
+    irm: '0x8888888888888888888888888888888888888888' as Address,
+    lltv: 860_000_000_000_000_000n
+  }
+  const kms = {
+    MAKER_PRIVATE_KEY: undefined,
+    MAX_RATIFICATION_GAS: undefined,
+    KEY_STORAGE_METHOD: 'aws',
+    AWS_KMS_KEY_ID: 'alias/quoter',
+    AWS_REGION: 'eu-west-1',
+    SIGNER_NATIVE_RESERVE_WEI: '10'
+  }
+  const configured = async (funding: Record<string, string | undefined>) =>
+    ConfigService.load(
+      {
+        ...environment('ecrecoverRatifier'),
+        CALLBACK_ADDRESS: callback,
+        CALLBACK_BLUE_MARKET_ID: `0x${'ab'.repeat(32)}`,
+        ...funding
+      },
+      {
+        cwd: await mkdtemp(join(tmpdir(), 'quoter-kernel-')),
+        readBlueMarketParams: async () => blueMarket
+      }
+    )
+  const SUPPLY = { CALLBACK_MINIMUM_SUPPLY_ASSETS: '100000000' }
+  const RETURN = { RETURN_INFLOWS: 'true', RETURN_INFLOWS_MINIMUM_ASSETS: '5' }
+  const sell = (receiver: Address) =>
+    Offer.create({
+      market,
+      buy: false,
+      maker: maker.address,
+      start: NOW,
+      expiry: market.maturity,
+      ratifier: getChainAddress(CHAIN, 'ecrecoverRatifier'),
+      tick: 6_000n,
+      maxUnits: 1_000_000n,
+      continuousFeeCap: 0n,
+      reduceOnly: true,
+      receiverIfMakerIsSeller: receiver
+    })
+  const readSell = (config: ConfigService, signer: Address, receiver: Address) => {
+    const [sign] = publicationPlan({
+      chainId: CHAIN,
+      maker: maker.address,
+      signer,
+      tree: Tree.create([sell(receiver)]),
+      ratifier: 'ecrecover'
+    }).steps
+    return quoterKernelConfig(config, signer).validators[0]!.read(sign!.payload!, sign!.witness, {
+      account: signer,
+      chainId: CHAIN
+    })
+  }
+  const readFunding = (
+    config: ConfigService,
+    signer: Address,
+    step: ReturnType<typeof fundingSteps>[number]
+  ) =>
+    quoterKernelConfig(config, signer)
+      .validators.find(validator => validator.id === 'blue-funding')!
+      .read(step.payload!, undefined, { account: signer, chainId: CHAIN })
+
+  test('pays a separate signer the inflows it supplies, and lets it only approve and supply', async () => {
+    const config = await configured({ ...kms, ...SUPPLY })
+    const funding = signerFunding(config, stranger.address)
+    expect(funding).toStrictEqual({
+      policy: { mode: 'supply', minimumSupplyAssets: 100_000_000n, signerIsMaker: false },
+      targets: { mode: 'supply', chainId: CHAIN, callback, market: blueMarket },
+      receiver: stranger.address
+    })
+    const kernelConfig = quoterKernelConfig(config, stranger.address)
+    expect(kernelConfig.validators.map(validator => validator.id)).toEqual([
+      'midnight-offers',
+      'blue-funding'
+    ])
+    expect(kernelConfig.policy.targets).toEqual(expect.arrayContaining([blue, market.loanToken]))
+    expect(readSell(config, stranger.address, stranger.address)).toMatchObject({ ok: true })
+    expect(readSell(config, stranger.address, maker.address)).toMatchObject({
+      ok: false,
+      reason: 'reduce-only sell must pay the signer'
+    })
+    for (const act of [
+      { operation: 'approve' as const, assets: maxUint256, identity: 'approve' },
+      { operation: 'supply' as const, assets: 100_000_000n, identity: 'supply' }
+    ])
+      expect(
+        readFunding(config, stranger.address, fundingSteps(funding!.targets, act)[0]!)
+      ).toMatchObject({
+        ok: true
+      })
+  })
+
+  test('keeps a local signer, the maker, as the receiver, supplying its own balance', async () => {
+    const config = await configured(SUPPLY)
+    expect(signerFunding(config, maker.address)).toStrictEqual({
+      policy: { mode: 'supply', minimumSupplyAssets: 100_000_000n, signerIsMaker: true },
+      targets: { mode: 'supply', chainId: CHAIN, callback, market: blueMarket }
+    })
+    expect(readSell(config, maker.address, maker.address)).toMatchObject({ ok: true })
+  })
+
+  test("returns a separate signer's balance to the maker, and plans nothing for a local one", async () => {
+    const remote = await configured({ ...kms, ...RETURN })
+    const funding = signerFunding(remote, stranger.address)
+    expect(funding).toStrictEqual({
+      policy: { mode: 'return', minimumReturnAssets: 5n },
+      targets: { mode: 'return', chainId: CHAIN, maker: maker.address, loanToken: market.loanToken }
+    })
+    expect(readSell(remote, stranger.address, maker.address)).toMatchObject({ ok: true })
+    const [transfer] = fundingSteps(funding!.targets, {
+      operation: 'return',
+      assets: 5n,
+      identity: 'return'
+    })
+    expect(readFunding(remote, stranger.address, transfer!)).toMatchObject({ ok: true })
+    expect(quoterKernelConfig(remote, stranger.address).policy.targets).not.toContain(blue)
+
+    const local = await configured(RETURN)
+    expect(signerFunding(local, maker.address)).toBeUndefined()
+    expect(quoterKernelConfig(local, maker.address).validators.map(v => v.id)).toEqual([
+      'midnight-offers'
+    ])
+  })
+
+  /** `MAX_APPROVE_GAS`, `MAX_SUPPLY_GAS` and `MAX_TRANSFER_GAS` in `src/kernel.ts`. */
+  test.each([
+    { mode: SUPPLY, operation: 'approve' as const, ceiling: 120_000n },
+    { mode: SUPPLY, operation: 'supply' as const, ceiling: 400_000n },
+    { mode: RETURN, operation: 'return' as const, ceiling: 150_000n }
+  ])(
+    'signs a funding $operation up to its own gas ceiling, and no further',
+    async ({ mode, operation, ceiling }) => {
+      const config = await configured({ ...kms, ...mode })
+      const signer = await loadQuoterSigner(
+        {
+          readOnly: false,
+          maker: maker.address,
+          method: 'aws',
+          keyId: 'alias/quoter',
+          region: 'eu-west-1'
+        },
+        { kms: localKms(stranger) }
+      )
+      const [step] = fundingSteps(signerFunding(config, stranger.address)!.targets, {
+        operation,
+        assets: operation === 'approve' ? maxUint256 : 100_000_000n,
+        identity: operation
+      })
+      const sign = () =>
+        quoterKernelSpec({
+          config,
+          signer,
+          client: createReadClients(config).chain
+        }).hosting.effects.signTx(
+          step!.payload as never,
+          { nonce: 0, level: 1, kind: 'step', fee: 10n ** 9n, recoveryFee: 10n ** 9n },
+          { signal: new AbortController().signal, mayAct: () => true }
+        )
+      stubRpc((ceiling * 5n) / 6n)
+      await expect(sign()).resolves.toMatchObject({
+        hash: expect.stringMatching(/^0x[0-9a-f]{64}$/)
+      })
+      stubRpc(ceiling + 1n)
+      await expect(sign()).rejects.toMatchObject({ name: 'PolicyViolationError', check: 'gas' })
+    }
+  )
 })

@@ -147,6 +147,8 @@ export const ladderFactEvents = (marketId: Hex, facts: LadderFacts): readonly Mo
       event: 'position.observed',
       marketId,
       ...defined('cashBalanceAssets', market.cashBalanceAssets),
+      ...defined('parkedAssets', market.parkedAssets),
+      ...defined('parkedLiquidityAssets', market.parkedLiquidityAssets),
       ...defined('creditAssets', market.creditAssets),
       ...defined('debtAssets', market.debtAssets),
       ...defined('debtCeilingAssets', market.debtCeilingAssets),

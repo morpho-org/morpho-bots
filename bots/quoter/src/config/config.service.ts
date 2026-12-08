@@ -6,7 +6,7 @@ import { fundsStepBid } from '@repo/kit'
 import { inspect } from 'node:util'
 import { isAddressEqual } from 'viem'
 
-import type { SetupCheckConfig } from '../application/setup/setup-check.service'
+import type { BlueCallbackConfig, SetupCheckConfig } from '../application/setup/setup-check.service'
 import type { ValidLadderConfig } from '../domain/ladder'
 import type { ValidBootstrapConfig } from '../domain/position-bootstrap'
 import type { TargetRateConfigured } from '../domain/target-rate'
@@ -20,10 +20,12 @@ import { configurationFromEnvironment, loadConfigurationSources } from './config
 import {
   acceptedLossFactorValue,
   addressValue,
+  callbackTargetValue,
   chainIdValue,
   continuousFeeCapValue,
   enrollmentValue,
   finalityValue,
+  fundingValue,
   optionalBytes32Value,
   optionalUrlValue,
   positiveBigIntValue,
@@ -96,6 +98,13 @@ const writePolicyValue = (
   }
 }
 
+const callbackReaderMissing = () =>
+  new ConfigValidationError(
+    'callback',
+    'unavailable',
+    'callback requires a Morpho Blue Market reader'
+  )
+
 /** Immutable, validated quoter-bot runtime configuration loaded from YAML and environment values. */
 export class ConfigService {
   /**
@@ -108,12 +117,9 @@ export class ConfigService {
    */
   static from(
     environment: Environment = process.env,
-    options: Pick<ConfigurationLoadOptions, 'readOnly'> = {}
+    options: Pick<ConfigurationLoadOptions, 'readOnly' | 'returnInflows'> = {}
   ) {
-    return ConfigService.fromSource(
-      configurationFromEnvironment(environment, options),
-      options.readOnly
-    )
+    return ConfigService.fromSource(configurationFromEnvironment(environment, options), options)
   }
 
   /**
@@ -151,11 +157,32 @@ export class ConfigService {
       source.values.KEYSTORE_PASSWORD = await options.readPassword()
       source.values.KEYSTORE_INTERACTIVE = 'false'
     }
-    return ConfigService.fromSource(
-      source,
-      options.readOnly,
-      await ConfigService.ladderCollaterals(source, options.readMarketCollaterals)
-    )
+    return ConfigService.fromSource(source, options, {
+      marketCollaterals: await ConfigService.ladderCollaterals(
+        source,
+        options.readMarketCollaterals
+      ),
+      callbackMarketParams: await ConfigService.callbackMarketParams(
+        source,
+        options.readBlueMarketParams
+      )
+    })
+  }
+
+  private static async callbackMarketParams(
+    source: ConfigurationSource,
+    read: ConfigurationLoadOptions['readBlueMarketParams']
+  ) {
+    const environment = source.values as Environment
+    const target = callbackTargetValue(environment)
+    if (target === undefined) return undefined
+    if (read === undefined) throw callbackReaderMissing()
+    return read({
+      chainId: chainIdValue(environment),
+      rpcUrl: urlValue(environment, 'RPC_URL'),
+      requestTimeoutMs: requestTimeoutValue(environment),
+      marketId: target.blueMarketId
+    })
   }
 
   private static async ladderCollaterals(
@@ -184,11 +211,25 @@ export class ConfigService {
 
   private static fromSource(
     source: ConfigurationSource,
-    readOnly = false,
-    marketCollaterals?: MarketCollaterals
+    {
+      readOnly = false,
+      returnInflows
+    }: Pick<ConfigurationLoadOptions, 'readOnly' | 'returnInflows'>,
+    {
+      marketCollaterals,
+      callbackMarketParams
+    }: {
+      marketCollaterals?: MarketCollaterals
+      callbackMarketParams?: BlueCallbackConfig['marketParams']
+    } = {}
   ) {
     const environment = source.values as Environment
     const chainId = chainIdValue(environment)
+    const callbackTarget = callbackTargetValue(environment)
+    if (callbackTarget !== undefined && callbackMarketParams === undefined) {
+      throw callbackReaderMissing()
+    }
+    const funding = fundingValue(environment, returnInflows)
 
     const maker = addressValue(environment, 'MAKER_ADDRESS')
     const identity: SignerIdentity = readOnly
@@ -245,7 +286,11 @@ export class ConfigService {
           ladder.flatMap(item =>
             item.sellOnlyFrom === undefined ? [] : [[item.marketId, item.sellOnlyFrom]]
           )
-        )
+        ),
+        ...(callbackTarget === undefined || callbackMarketParams === undefined
+          ? {}
+          : { callback: { ...callbackTarget, marketParams: callbackMarketParams } }),
+        ...(funding && { funding })
       },
       rpcUrl: urlValue(environment, 'RPC_URL'),
       referenceRpcUrl: optionalUrlValue(environment, 'REFERENCE_RPC_URL'),
@@ -294,6 +339,26 @@ export class ConfigService {
   /** Exposes validated readiness requirements. @returns The complete validated requirements consumed by `SetupCheckService`. */
   get setup() {
     return this.values.setup
+  }
+
+  /**
+   * Exposes the configured Blue callback and the Blue Market it withdraws from.
+   * @returns The callback address, its Blue Market id and that market's params, or `undefined`
+   * when no `callback` is configured. Readiness checks the callback and market before any writer
+   * starts.
+   */
+  get callback() {
+    return this.values.setup.callback
+  }
+
+  /**
+   * Exposes what the signer does with the inflows sells and redemptions pay it.
+   * @returns `supply` with its minimum while the top-up is on, `return` in return mode, or
+   * `undefined` when neither is configured. A local signer is the maker, so return mode then moves
+   * nothing.
+   */
+  get funding() {
+    return this.values.setup.funding
   }
 
   /** Exposes the validated target chain. @returns The supported chain ID every client, address lookup, and Morpho API query is bound to. */

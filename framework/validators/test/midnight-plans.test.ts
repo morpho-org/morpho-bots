@@ -94,6 +94,24 @@ describe('Midnight plans, as the validator reads them', () => {
     ).toEqual({ ok: true, creates: [], exposes: [], carries: [], retires: [], consumes: {} })
   })
 
+  it('withdraws the credit to the signer it names, which a validator paying inflows to the signer reads as committing nothing', () => {
+    const signer: Address = '0x00000000000000000000000000000000000051Ef'
+    const topUp = midnightOffersValidator({
+      chainId: CHAIN,
+      maker: maker.address,
+      markets: [MarketUtils.toId(market)],
+      maxContinuousFeeCap: 0n,
+      inflowsToSigner: true
+    })
+    expect(
+      topUp.read(
+        midnightRedemption(CHAIN, maker.address, { market, units: 1_000n, receiver: signer }),
+        undefined,
+        { account: signer, chainId: CHAIN }
+      )
+    ).toEqual({ ok: true, creates: [], exposes: [], carries: [], retires: [], consumes: {} })
+  })
+
   it('signs an Ecrecover tree, then publishes a payload carrying that one signature over every group', async () => {
     const tree = ladder(ECRECOVER)
     const plan = midnightPublicationPlan({

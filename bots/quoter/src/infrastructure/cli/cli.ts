@@ -2,11 +2,13 @@ import type { Hex } from 'viem'
 
 import { withActiveSpan } from '@repo/telemetry'
 import { Command, CommanderError } from 'commander'
+import { isHash } from 'viem'
 
 import type { MarketReport } from '../../application/engine/market-report'
 import type { VersionService } from '../../application/quoter-bot/version.service'
 import type { SetupCheckReport } from '../../application/setup/setup-check.service'
 import type { QuoterRunReport } from '../../errors'
+import type { InflowReturnReport } from '../invalidation/inflow-return'
 import type {
   OfferInvalidationSuccessReport,
   OfferInvalidationTransactionSubmittedEvent
@@ -34,6 +36,10 @@ interface OfferInvalidationService {
       event: OfferInvalidationTransactionSubmittedEvent
     ) => void | Promise<void>
   }): Promise<OfferInvalidationSuccessReport>
+}
+
+interface InflowReturnService {
+  run(parameters: { revocation: Hex; signal: AbortSignal }): Promise<InflowReturnReport>
 }
 
 /** CLI-selected runtime and configuration-file options. */
@@ -83,7 +89,8 @@ export class Cli {
   }
 
   /**
-   * Configures version, address-only mode, individual workflows, combined monitoring, and invalidation.
+   * Configures version, address-only mode, individual workflows, combined monitoring, invalidation,
+   * and the inflow return.
    * @param version - Application version provider.
    * @param setup - Lazy readiness-service factory, invoked only for `setup-check`.
    * @remarks Each workflow factory runs only for its own command. Construction performs no
@@ -99,6 +106,7 @@ export class Cli {
       bootstrap,
       ladder,
       invalidation,
+      inflowReturn,
       quoterBot
     }: {
       bootstrap: (options: CliConfigurationOptions) => QuoterRunService | Promise<QuoterRunService>
@@ -106,6 +114,9 @@ export class Cli {
       invalidation?: (
         options: CliConfigurationOptions
       ) => OfferInvalidationService | Promise<OfferInvalidationService>
+      inflowReturn?: (
+        options: CliConfigurationOptions
+      ) => InflowReturnService | Promise<InflowReturnService>
       quoterBot?: (
         options: CliConfigurationOptions
       ) =>
@@ -234,6 +245,25 @@ export class Cli {
         })
       )
     })
+
+    const returnCommand = this.program
+      .command('return-inflows')
+      .description(
+        "once the maker's revocation of the AWS signer is final, return the signer's loan-asset balance to the maker, without quoting"
+      )
+      .requiredOption(
+        '--revocation <tx-hash>',
+        "the transaction in which the maker revoked the signer's Midnight authorization"
+      )
+
+    returnCommand.action(async () => {
+      if (!inflowReturn) throw new CliUsageError()
+      const { revocation } = returnCommand.opts<{ revocation: string }>()
+      if (!isHash(revocation)) throw new CliUsageError()
+      const options = this.configurationOptions()
+      const service = await inflowReturn({ ...options, writeEvent: this.runtime.writeEvent })
+      this.capture(await service.run({ revocation, signal: this.signal }))
+    })
   }
 
   private configurationOptions(): CliConfigurationOptions {
@@ -292,14 +322,16 @@ export class Cli {
    * @param argv - User arguments without the executable/runtime prefix.
    * @param runtime - Optional graceful-shutdown signal and monitoring-record writer.
    * @returns Version text, a complete setup report, each market's report, a run's stop report, or
-   * an invalidation result.
+   * an invalidation or inflow-return result.
    * @throws `CliUsageError` with a constant message and stable code on invalid usage; raw Commander
    * arguments, messages, option details, URLs, and causes are deliberately discarded. Provider and
    * readiness errors pass through.
    * @remarks `setup-check` is read-only and writers run only for their explicit commands. A
    * one-shot strategy command runs until every market is steady and leaves its offers; `--monitor`
-   * and `start` quote until shutdown and withdraw everything on stopping. `--verbose` adds what each
-   * market observed to printed reports, and `--readonly` never loads a private key.
+   * and `start` quote until shutdown and withdraw everything on stopping. `return-inflows` quotes
+   * nothing and runs until the signer's return to the maker is final.
+   * `--verbose` adds what each market observed to printed reports, and `--readonly` never loads a
+   * private key.
    */
   async run(argv: readonly string[], runtime: CliRuntimeOptions = {}): Promise<unknown> {
     if (argv.length === 0) throw new CliUsageError()

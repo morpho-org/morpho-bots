@@ -28,6 +28,27 @@ const RATIFIER_RUNTIME_HASHES = {
   }
 } as const
 
+/**
+ * The `BlueBuyCallback` runtime the registry's `midnightBlueBuyCallbackFactory` deploys (solc
+ * 0.8.34): its size, the keccak256 of its code with every immutable word zeroed, and the byte offset
+ * of each PUSH32 word holding an immutable. Both chains' factories deploy this same build, read from
+ * callbacks created on forks of each chain.
+ */
+const BLUE_BUY_CALLBACK_BUILD = {
+  size: 5_275,
+  maskedRuntimeHash: '0xc76d7455fe06e4ccec128a9758c84198370161a7d2bca25bbe1a1ea04e5451e7',
+  immutableOffsets: {
+    owner: [180, 764, 1_922, 3_581, 4_100],
+    midnight: [545, 3_523],
+    blue: [259, 613, 1_660, 2_150, 3_934]
+  }
+} as const
+
+const BLUE_BUY_CALLBACK_BUILDS = {
+  [BASE_CHAIN_ID]: BLUE_BUY_CALLBACK_BUILD,
+  [MAINNET_CHAIN_ID]: BLUE_BUY_CALLBACK_BUILD
+} as const
+
 /** Viem chain definitions for every chain the quoter-bot bot supports, keyed by chain ID. */
 const SUPPORTED_CHAINS = {
   [BASE_CHAIN_ID]: base,
@@ -47,6 +68,15 @@ export type SupportedChainId = keyof typeof SUPPORTED_CHAINS
  */
 export const ratifierRuntimeHash = (chainId: SupportedChainId, type: 'ecrecover' | 'setter'): Hex =>
   RATIFIER_RUNTIME_HASHES[chainId][type]
+
+/**
+ * The pinned `BlueBuyCallback` build a chain's callback factory deploys.
+ * @param chainId - Supported EVM chain identifier.
+ * @returns The build's runtime size, masked runtime hash and immutable offsets.
+ * @remarks Owner, Midnight and Blue are immutables, so each callback's code differs in those words
+ * only; compare the rest by hash and read the immutables from their offsets.
+ */
+export const blueBuyCallbackBuild = (chainId: SupportedChainId) => BLUE_BUY_CALLBACK_BUILDS[chainId]
 
 /**
  * The kind of `ratifier` when it is that chain's canonical deployment, else `undefined`: ratifier

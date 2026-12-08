@@ -2,7 +2,9 @@ import type { IMarket, TreeInput } from '@morpho-org/midnight-sdk'
 import type { Address, Hex } from 'viem'
 
 import { Group, Offer, Tree } from '@morpho-org/midnight-sdk'
+import { blueBuyCallbackData } from '@repo/validators'
 
+import type { BlueCallbackConfig } from '../../application/setup/setup-check.service'
 import type { LadderDebtConfig } from '../../domain/debt-ceiling'
 import type { LadderMarketState, LadderQuoteSet, LadderRung } from '../../domain/ladder'
 import type { TickWindow } from '../../domain/tick-window'
@@ -40,6 +42,13 @@ export type BuildLadderTreeParameters = {
   debt?: LadderDebtConfig
   /** The market's `sellOnlyFrom`; every buy expires before it, and none is signed while sell-only. */
   sellOnlyFrom?: bigint
+  /** The configured Blue callback; every buy names it, with its market's params as data. */
+  callback?: Pick<BlueCallbackConfig, 'address' | 'marketParams'>
+  /**
+   * Who a reduce-only sell pays instead of the maker: the signer, while its inflows top up the
+   * callback. A borrowing sell always pays the maker, whose debt it opens.
+   */
+  inflowReceiver?: Address
 }
 
 /** Complete locally built ladder tree plus group/rung ownership metadata. */
@@ -190,10 +199,16 @@ export const ladderSideOffers = (
     tickSpacing: parameters.market.tickSpacing,
     continuousFeeCap: BigInt(parameters.market.continuousFee),
     ...(buy
-      ? {}
+      ? parameters.callback && {
+          callback: parameters.callback.address,
+          callbackData: blueBuyCallbackData(parameters.callback.marketParams)
+        }
       : {
           reduceOnly: parameters.quote.debtCapable !== true,
-          receiverIfMakerIsSeller: parameters.maker
+          receiverIfMakerIsSeller:
+            parameters.quote.debtCapable === true
+              ? parameters.maker
+              : (parameters.inflowReceiver ?? parameters.maker)
         })
   }
   return entries.map(entry => ({
@@ -350,8 +365,8 @@ export const buildPublishableLadderTree = (
  * Converts one domain quote set into the exact mixed-side Midnight offer tree.
  * @param parameters - Quote, fresh market, maker, ratifier, block timestamp, optional minimum and
  * maximum APR bounds in basis points, an optional highest own bootstrap-buy tick that every sell
- * must clear, the optional opposing retained book ticks both sides must clear, and the market's
- * debt config and `sellOnlyFrom`.
+ * must clear, the optional opposing retained book ticks both sides must clear, the market's
+ * debt config and `sellOnlyFrom`, and the configured Blue callback every buy names, if any.
  * @returns Tree, protocol-group-to-rung mapping, and prospective book ticks.
  * @throws `LadderAdapterError` when the market has matured, the ladder is empty, the hard rate
  * range contains no aligned tick, a rung's rate is outside it (`rate-out-of-range`, which

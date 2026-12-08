@@ -173,8 +173,12 @@ export type PlanInput = {
   submissionId?: Id
   steps: readonly StepSpec[]
   /**
-   * The plan's deadline, the earliest expiry of the evidence it rests on: a plan submitted past it
-   * is refused, and an admitted plan ends at it (SPEC §4.4).
+   * The plan's initial deadline, usually the earliest expiry of the evidence it rests on: a plan
+   * submitted at or past it is refused. An admitted plan ends at its deadline, which starts at the
+   * earliest of this, `validUntil` and the expiries the kernel holds for its facts. An earlier
+   * expiry observed for one of them shortens it, and while the plan rests, a re-read of its facts
+   * at their decided versions can extend it, never past `validUntil`: a cap on the current stage
+   * that an `Advance` naming no `validUntil` carries over (SPEC §4.4).
    */
   notAfter: number
   /**

@@ -1,0 +1,57 @@
+{
+  "blue-funding@1": {
+    "a transfer of the loan token to the maker": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [],
+        "exposes": [],
+        "carries": [],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a transfer to the callback": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "transfers to another recipient than the maker"
+      }
+    },
+    "a transfer of nothing": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "transfers nothing"
+      }
+    },
+    "a transfer with trailing calldata": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "calldata is not canonical"
+      }
+    },
+    "an approval of Blue in return mode": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "return mode only transfers to the maker"
+      }
+    },
+    "a supply in return mode": {
+      "claims": false,
+      "reading": {
+        "ok": false,
+        "reason": "unrecognized target"
+      }
+    },
+    "a transferFrom of the signer's tokens": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "return mode only transfers to the maker"
+      }
+    }
+  }
+}

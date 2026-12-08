@@ -1,9 +1,8 @@
 # Quoter bot architecture
 
 This document describes the package structure and implementation boundaries for contributors. For
-installation, configuration, and strategy behavior, see the [README](../README.md); for the complete
-command, deployment, and operational-safety reference, see the
-[operations reference](./reference.md).
+installation, commands, configuration, deployment, strategy behavior, and operational safety, see
+the [README](../README.md).
 
 The implementation follows the repository's [coding conventions](../../../docs/CONVENTIONS.md).
 
@@ -15,8 +14,8 @@ The package uses a pragmatic hexagonal architecture:
   their configuration validation, maturity premiums, tick windows, and failure budgets. It may use
   SDK math but has no provider, signer, persistence, or CLI responsibilities.
 - `src/graph.ts`, `src/run.ts`, `src/kernel.ts` and `src/report.ts` are the framework skeleton
-  every bot shares (`docs/framework/AUTHORING.md`): the one static graph, the run that hosts it, the
-  kernel's options and signer policy, and the operator log over its events.
+  every bot shares: the one static graph, the run that hosts it, the kernel's options and signer
+  policy, and the operator log over its events.
 - `src/application/` owns setup readiness, invalidation, and each strategy's pure per-market
   decision under `application/engine/`, and the ports the readers implement live beside the reports
   they produce.
@@ -79,6 +78,11 @@ around it. Their contracts are [`framework/engine/SPEC.md`](../../../framework/e
   five charged poll intervals to the markets' reports, charging a market at most once per interval
   and charging a failed act until a later report resolves it, halting before that step sends
   anything.
+- **Funding** (`application/engine/funding.ts`, `infrastructure/engine/funding-acts.ts`) runs only
+  with the top-up or return mode. Beside every world read it reads the signer's loan-asset balance,
+  decides at most one approval, supply or return from it, and sends that as its own act under the
+  `funding` key, one at a time and outside the markets, so a failed one is decided again from the
+  next read and is charged to no market's failure budget.
 
 The acting layer's invariants are specified in
 [`src/infrastructure/engine/SPEC.md`](../src/infrastructure/engine/SPEC.md).
@@ -86,9 +90,9 @@ The acting layer's invariants are specified in
 A reference or decision failure halts the bot: the kernel withdraws every commitment it holds. A
 market-read failure withdraws that market alone, except on a shared desk, where it also withdraws
 the desk's shared buys and whatever its running operation publishes. Each decision carries its
-market's report as data; on every markets poll, each market not in flight reports once, from the
-outcome of an act that ended since its last report or else from its current decision, and that
-report becomes `cycle.completed` and the guardrail and observation records. A decision is never
+market's report as data. The reporter projects poll decisions, including those for markets in
+flight, into `cycle.completed` and the applicable guardrail and observation records. Acts report
+separately when they end. A decision is never
 `applied`: an act it wants is `queued` until the kernel settles it. An act its market superseded,
 with a newer admitted act or a later quoting act that settled without failing, and that ends
 abandoned or compensated, reports `observed` with `action: "superseded"` and is never counted: the

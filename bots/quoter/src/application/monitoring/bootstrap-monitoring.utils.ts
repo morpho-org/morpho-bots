@@ -30,6 +30,7 @@ export const bootstrapFactEvents = (
       creditAssets: facts.creditAssets,
       creditTargetAssets: facts.creditTargetAssets
     })
+  if (facts.parked) events.push({ event: 'position.observed', marketId, ...facts.parked })
   const diagnostics = facts.diagnostics
   if (!diagnostics) return events
   if (diagnostics.outOfRangeBound !== undefined)

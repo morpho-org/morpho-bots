@@ -170,7 +170,16 @@ const readyState = (): SetupStateService => {
       invertedMarketIds: []
     }),
     getDebt: async () => 0n,
-    getLoanCollateral: async () => undefined
+    getLoanCollateral: async () => undefined,
+    getCallback: async () => ({
+      registered: true,
+      pinnedBuild: true,
+      ownerMatches: true,
+      midnightMatches: true,
+      blueMatches: true,
+      totalSupplyAssets: 1n,
+      totalSupplyShares: 1n
+    })
   }
 }
 
@@ -403,6 +412,8 @@ describe('createApplication', () => {
       ['signer-authorization', 'not-required'],
       ['loan-allowance', 'passed'],
       ['ratifier', 'passed'],
+      ['callback', 'not-required'],
+      ['top-up', 'not-required'],
       ['books', 'passed'],
       ['reference', 'not-required'],
       ['offers', 'passed'],
@@ -1685,6 +1696,127 @@ describe('startup cancellation through the kernel', () => {
     expect(error).toBeInstanceOf(QuoterStartError)
     expect((error as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError)
     expect((error as QuoterStartError).report.outcome).toBe('clean')
+  })
+
+  describe('with the top-up beside a ladder market that borrows', () => {
+    const load = async (
+      overrides: Record<string, string | undefined> = {},
+      options: { readOnly?: boolean } = {}
+    ) =>
+      ConfigService.load(
+        {
+          ...combinedEnvironment,
+          CALLBACK_ADDRESS: '0x5555555555555555555555555555555555555555',
+          CALLBACK_BLUE_MARKET_ID: `0x${'ab'.repeat(32)}`,
+          CALLBACK_MINIMUM_SUPPLY_ASSETS: '1',
+          LADDER_MARKETS: JSON.stringify([
+            {
+              ...ladderConfiguration,
+              debt: { maximumDebtUnits: '5000', stopBorrowingBeforeMaturitySeconds: '86400' }
+            }
+          ]),
+          ...overrides
+        },
+        {
+          cwd: await mkdtemp(join(tmpdir(), 'quoter-borrowing-')),
+          readBlueMarketParams: async () => ({
+            loanToken: loanAsset,
+            collateralToken: zeroAddress,
+            oracle: zeroAddress,
+            irm: zeroAddress,
+            lltv: 0n
+          }),
+          ...options
+        }
+      )
+    /** Starts with startup cut short, so a start that gets past composition fails on the abort. */
+    const startWith = (
+      config: RuntimeConfig,
+      strategies: Readonly<{ ladder: boolean; bootstrap: boolean }>
+    ) => {
+      const operator = new AbortController()
+      const unreachable = () => Promise.reject(new Error('unreachable'))
+      return startQuoterEngine({
+        config,
+        clients: createReadClients(config),
+        strategies,
+        kernel: dryHosting(
+          config,
+          {},
+          {
+            writeEvent: () => operator.abort(),
+            follow: { latest: unreachable, block: unreachable, safe: unreachable }
+          }
+        ),
+        journal: memoryJournal,
+        signal: operator.signal
+      }).catch((error: unknown) => error)
+    }
+
+    test('reads and funds nothing with the top-up configured, since it quotes nothing', async () => {
+      const config = await load()
+      let reads = 0
+      const { written, writeEvent } = recorder()
+      const engine = await startQuoterEngine({
+        config,
+        clients: createReadClients(config),
+        strategies: { ladder: false, bootstrap: false },
+        kernel: dryHosting(config, {}),
+        journal: memoryJournal,
+        signerCash: async () => {
+          reads += 1
+          return {
+            cashBalance: 1_000_000n,
+            blue: {
+              allowance: maxUint256,
+              totalSupplyAssets: 1_000_000n,
+              totalSupplyShares: 1_000_000n
+            }
+          }
+        },
+        writeEvent
+      })
+      engine.refresh()
+      await new Promise(resolve => setTimeout(resolve, 500))
+
+      expect(reads).toBe(0)
+      expect(written.filter(event => event.event.startsWith('funding.'))).toEqual([])
+      engine.stop()
+      expect((await engine.stopped).outcome).toBe('clean')
+    })
+
+    test('refuses a start that quotes while the maker signs, since the top-up would supply the cash kept for its debt, and lets invalidate start', async () => {
+      const config = await load()
+      for (const strategies of [
+        { ladder: true, bootstrap: false },
+        { ladder: false, bootstrap: true }
+      ])
+        expect(await startWith(config, strategies)).toMatchObject({
+          field: 'CALLBACK_MINIMUM_SUPPLY_ASSETS',
+          reason: 'conflict',
+          message: expect.stringContaining('Sign with an AWS KMS delegate')
+        })
+      const invalidating = await startWith(config, { ladder: false, bootstrap: false })
+      expect(invalidating).toBeInstanceOf(QuoterStartError)
+      expect((invalidating as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError)
+    })
+
+    test('lets a KMS delegate and a read-only run quote', async () => {
+      const kms = await load({
+        MAKER_PRIVATE_KEY: undefined,
+        KEY_STORAGE_METHOD: 'aws',
+        AWS_KMS_KEY_ID: 'alias/quoter',
+        AWS_REGION: 'us-east-1',
+        SIGNER_NATIVE_RESERVE_WEI: '10',
+        RATIFIER_ADDRESS: getChainAddress(8453, 'ecrecoverRatifier')
+      })
+      const readOnly = await load({}, { readOnly: true })
+      for (const config of [kms, readOnly]) {
+        const started = await startWith(config, { ladder: true, bootstrap: false })
+        expect(started).toBeInstanceOf(QuoterStartError)
+        expect((started as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError)
+      }
+    })
   })
 
   test('submits nothing at startup without held or requested groups', async () => {

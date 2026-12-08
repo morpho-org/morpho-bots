@@ -69,6 +69,9 @@ export const createTelemetryRecordObserver = () => {
   const setupChecks = meter.createCounter('quoter_bot.setup.checks', {
     description: 'Failed and warning setup checks by check name.'
   })
+  const fundingActs = meter.createCounter('quoter_bot.funding.acts', {
+    description: 'Ended funding acts of the signer by operation and status.'
+  })
   const gauge = (name: string, description: string, unit?: string) =>
     meter.createGauge(name, { description, ...(unit === undefined ? {} : { unit }) })
   const referenceRate = gauge(
@@ -85,6 +88,14 @@ export const createTelemetryRecordObserver = () => {
   )
   const positionGauges = {
     cashBalanceAssets: gauge('quoter_bot.position.cash_balance_assets', 'Maker cash balance.'),
+    parkedAssets: gauge(
+      'quoter_bot.position.parked_assets',
+      "The Blue callback's supply that funds buys."
+    ),
+    parkedLiquidityAssets: gauge(
+      'quoter_bot.position.parked_liquidity_assets',
+      "Withdrawable liquidity in the Blue callback's market."
+    ),
     creditAssets: gauge('quoter_bot.position.credit_assets', 'Maker credit in the market.'),
     otherMarketCreditAssets: gauge(
       'quoter_bot.position.other_market_credit_assets',
@@ -122,6 +133,10 @@ export const createTelemetryRecordObserver = () => {
       'Most face debt the market lets the maker carry.'
     )
   }
+  const signerCash = gauge(
+    'quoter_bot.funding.signer_cash_assets',
+    "The signer's loan-token balance, which it supplies to the callback or returns to the maker."
+  )
   const bootstrapCredit = gauge('quoter_bot.bootstrap.credit_assets', 'Bootstrap credit progress.')
   const bootstrapCreditTarget = gauge(
     'quoter_bot.bootstrap.credit_target_assets',
@@ -312,6 +327,14 @@ export const createTelemetryRecordObserver = () => {
             marketId: event.marketId
           })
         )
+        return
+      case 'funding.observed': {
+        const cash = asNumber(event.signerCashAssets)
+        if (cash !== undefined) signerCash.record(cash)
+        return
+      }
+      case 'funding.act':
+        fundingActs.add(1, { operation: event.operation, status: event.status })
         return
       case 'transaction.lifecycle':
         transactionLifecycle.add(1, definedAttributes({ state: event.state, reason: event.reason }))

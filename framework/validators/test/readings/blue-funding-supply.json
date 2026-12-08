@@ -1,0 +1,170 @@
+{
+  "blue-funding@1": {
+    "an approval of Blue for the maximum": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [],
+        "exposes": [],
+        "carries": [],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a supply by assets to the market for the callback": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [],
+        "exposes": [],
+        "carries": [],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a supply in uppercase hex": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [],
+        "exposes": [],
+        "carries": [],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a Blue withdraw": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "only supply is allowed on Blue"
+      }
+    },
+    "a Blue borrow": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "only supply is allowed on Blue"
+      }
+    },
+    "a Blue setAuthorization": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "only supply is allowed on Blue"
+      }
+    },
+    "a supply by shares": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "supplies by shares"
+      }
+    },
+    "a supply of nothing": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "supplies nothing"
+      }
+    },
+    "a supply to another market": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "supplies to another market"
+      }
+    },
+    "a supply on behalf of the signer": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "supplies on behalf of another account than the callback"
+      }
+    },
+    "a supply with callback data": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "supplies with callback data"
+      }
+    },
+    "an approval of another spender": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "approves another spender than Blue"
+      }
+    },
+    "an approval for less than the maximum": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "approves less than the maximum"
+      }
+    },
+    "an approval on another token": {
+      "claims": false,
+      "reading": {
+        "ok": false,
+        "reason": "unrecognized target"
+      }
+    },
+    "a transfer to the maker outside return mode": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "only approve is allowed on the loan token outside return mode"
+      }
+    },
+    "value attached": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "a funding call carries no value"
+      }
+    },
+    "a witness attached": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "a funding call takes no witness"
+      }
+    },
+    "another sender": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "the account is not the configured signer"
+      }
+    },
+    "a kernel on another chain": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "the kernel is on another chain"
+      }
+    },
+    "a multicall to Blue": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "calldata does not decode"
+      }
+    },
+    "a typed payload": {
+      "claims": false,
+      "reading": {
+        "ok": false,
+        "reason": "only transactions are read"
+      }
+    },
+    "a release": {
+      "claims": false,
+      "reading": {
+        "ok": false,
+        "reason": "only transactions are read"
+      }
+    }
+  }
+}

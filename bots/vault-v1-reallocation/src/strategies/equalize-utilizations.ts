@@ -10,7 +10,10 @@ import { createReconciler } from './reconcile'
 type EqualizeUtilizationsConfig = {
   /** WAD-scaled cap scale factor (e.g. 99.99% as 0.9999e18). */
   capBufferWad: bigint
-  /** Firing threshold: at least one market's utilization must deviate from target by this (bips). */
+  /**
+   * Firing threshold (bips): at least one emitted leg must move its market's utilization by more
+   * than this.
+   */
   minUtilizationDeltaBips: (vault: Address) => number
 }
 
@@ -19,9 +22,9 @@ const { min, wDivDown } = MathLib
 /**
  * Converges every non-idle market toward the vault-wide average utilization
  * (`sum(totalBorrowAssets) / sum(totalSupplyAssets)`): withdraws from markets below it, deposits into
- * markets above it. The idle market is excluded entirely. Fires only when at least one market's
- * deviation exceeds the vault's min-delta threshold. Utilization-only, so markets on any IRM
- * participate.
+ * markets above it. The idle market is excluded entirely. Fires only when at least one emitted leg
+ * moves its market's utilization by more than the vault's min-delta threshold. Utilization-only, so
+ * markets on any IRM participate.
  *
  * The aggregate exceeds 100% in bad-debt states, so the target markets are actually sized against is
  * capped at {@link MAX_TARGET_UTILIZATION}; the side each market moves is still decided on the raw

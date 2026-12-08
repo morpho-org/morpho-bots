@@ -78,19 +78,17 @@ Write mode also requires these, with no defaults:
 
 - `RESOLVER_PRIVATE_KEY` — the `0x`-prefixed 32-byte key of the account that sends resolutions and
   receives their profit.
-- `MAX_FEE_GWEI` — the ceiling on one gas unit.
-- `MAX_SPEND_ETH` — the ceiling on what one transaction spends on fees. The kernel reserves it from
-  the account's ETH before every act, and refuses acts the balance cannot cover.
-- `MAX_GAS_LIMIT` — the ceiling on a signed transaction's gas limit, at least 21,000.
-- `FINALITY_8453` — `safe`, `finalized`, or a block depth.
-- `KERNEL_STATE_DIR` — where the kernel keeps its ledger and the journal; it must survive a restart.
-- `KERNEL_ENROLLMENT` — `enrolling` for the first start of an account, `enrolled` after.
-- `JOURNAL_RUN_CAP_BYTES` — the size at which a run's journal stops the bot cleanly.
-- `BUILD_REVISION` and `BUILD_IMAGE_TAG` — the build the journal names; the image sets them.
+- The kernel settings `MAX_FEE_GWEI`, `MAX_SPEND_ETH`, `MAX_GAS_LIMIT`, `FINALITY_8453`,
+  `KERNEL_STATE_DIR`, `KERNEL_ENROLLMENT`, `JOURNAL_RUN_CAP_BYTES`, `BUILD_REVISION` and
+  `BUILD_IMAGE_TAG`, which [Settings](../../framework/kernel/OPERATING.md#settings) describes. The
+  kernel reserves `MAX_SPEND_ETH` for each unresolved nonce against its own fixed capacity; it
+  doesn't read the account's balance.
 
-Write mode also reads the optional `CPU_PROFILE`: `on` adds a bounded CPU profile, logged as
-`process.profile`, every 15 minutes and when the event loop stalls, at most once per 5 minutes.
-`process.health` logs every minute regardless.
+Both modes read the optional `MAX_DEPLOYLESS_BATCH_SIZE`
+([Settings](../../framework/kernel/OPERATING.md#settings)). Write mode also reads the optional
+`CPU_PROFILE`: `on` adds a bounded CPU profile, logged as `process.profile`, every 15 minutes and
+when the event loop stalls, at most once per 5 minutes. `process.health` logs every minute
+regardless.
 
 Readonly mode needs `SIMULATION_CALLER_ADDRESS` instead: the non-zero public EOA that would execute
 resolutions in write mode, so `msg.sender`, profit transfers and reverts match execution without
@@ -142,15 +140,12 @@ defaults:
 
 At these values one transaction's L2 execution fee is at most 0.0075 ETH; Base's L1 data fee comes on
 top and grows with the resolution's calldata. Keep the account funded above `MAX_SPEND_ETH`: below
-it the kernel refuses every act. A readonly release sets `READONLY=true` and
+it, nodes can reject the bot's sends for insufficient funds. A readonly release sets `READONLY=true` and
 `SIMULATION_CALLER_ADDRESS` instead of the last five.
 
-The chart sets `KERNEL_STATE_DIR=/repo/state`, where it mounts the state volume, and
-`JOURNAL_RUN_CAP_BYTES` from `state.journalRunCapBytes` (1 GiB), and refuses a release whose `env`
-sets either. `state.storageClass` (`tools-gp3`) and `state.size` (`10Gi`) shape that volume. The
-claim `<statefulset>-state` holds the ledger, `kernel-8453-<account>.json`, and the journal; neither
-`helm uninstall`, deleting the Argo CD application, nor a prune deletes it. The pod gets 120 seconds
-to stop, so the kernel can settle what it has in flight.
+The chart sets the state directory and the journal cap itself;
+[On Kubernetes](../../framework/kernel/OPERATING.md#on-kubernetes) covers its state volume. The
+claim `<statefulset>-state` holds the ledger, `kernel-8453-<account>.json`, and the journal.
 
 ### Runtime secret
 
@@ -160,24 +155,11 @@ readonly), and optionally `MORPHO_API_KEY`, `BETTERSTACK_SOURCE_TOKEN`, `BETTERS
 production hold distinct keys, and no other bot signs with this one: a send from it outside the kernel
 moves the nonce past its ledger.
 
-### Enrollment
+### Kernel state
 
-`KERNEL_ENROLLMENT` is `enrolling` for the first start of an account with no ledger and `enrolled`
-for every start after it. The kernel refuses an enrollment over an existing ledger and an enrolled
-start with none: it logs `kernel.stopped` with `outcome: refused` and exits. An RPC outage
-longer than the kernel's 10-minute reorg window (3,000 blocks on Base) ends the run differently: it
-logs `kernel.stopped` at error with `outcome: unsafe` and exits 1, and the restart resumes from
-the current window with no operator step.
-
-1. Confirm the account has no transaction pending.
-2. Set `KERNEL_ENROLLMENT=enrolling` and sync. The start waits, signing nothing, until the account's
-   nonce at `safe` matches its latest one.
-3. Wait for `kernel.running`, logged once the first ledger write lands.
-4. Set `KERNEL_ENROLLMENT=enrolled` and sync before anything else restarts the pod.
-
-### Journal
-
-The journal is one file per run under `$KERNEL_STATE_DIR/journal`.
+The [operating guide](../../framework/kernel/OPERATING.md) covers enrollment, the journal, one file
+per run under `$KERNEL_STATE_DIR/journal`, the reorg window and stopping. The bot exports no
+`replayGraph`, so of the journal tool's commands only `where` reads its files.
 
 ## Observability
 

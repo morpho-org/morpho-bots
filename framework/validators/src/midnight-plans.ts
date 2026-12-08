@@ -71,18 +71,21 @@ export const midnightCancellation = (
   }
 }
 
-/** Withdraws `units` of the maker's credit in `market`, paid to the maker: the one `withdraw` the validator signs. */
+/**
+ * Withdraws `units` of the maker's credit in `market`, paid to `receiver`, the maker unless named:
+ * the one `withdraw` the validator signs, to the maker or, while inflows go to it, the signer.
+ */
 export const midnightRedemption = (
   chainId: number,
   maker: Address,
-  { market, units }: { market: MarketParams; units: bigint }
+  { market, units, receiver = maker }: { market: MarketParams; units: bigint; receiver?: Address }
 ): TxPayload => ({
   kind: 'tx',
   to: getChainAddress(chainId, 'midnight'),
   data: encodeFunctionData({
     abi: midnightAbi,
     functionName: 'withdraw',
-    args: [market, units, maker, maker]
+    args: [market, units, maker, receiver]
   }),
   value: 0n
 })

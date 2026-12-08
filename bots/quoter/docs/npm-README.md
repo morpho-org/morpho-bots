@@ -35,21 +35,27 @@ Start with `--readonly` to inspect every intended action before enabling signing
 
 ## Commands
 
-| Command                 | Behavior                                                                                |
-| ----------------------- | --------------------------------------------------------------------------------------- |
-| `setup-check`           | Run quoter readiness checks once                                                        |
-| `bootstrap`             | Bootstrap positions until steady, leaving offers live; `--monitor` runs until shutdown  |
-| `ladder`                | Reconcile the ladder until steady, leaving offers live; `--monitor` runs until shutdown |
-| `start`                 | Monitor setup, bootstrap, and ladder together until shutdown                            |
-| `invalidate [group-id]` | Cancel every active maker group, listed by the API or held by the kernel, or one group  |
+| Command                                 | Behavior                                                                                |
+| --------------------------------------- | --------------------------------------------------------------------------------------- |
+| `setup-check`                           | Run quoter readiness checks once                                                        |
+| `bootstrap`                             | Bootstrap positions until steady, leaving offers live; `--monitor` runs until shutdown  |
+| `ladder`                                | Reconcile the ladder until steady, leaving offers live; `--monitor` runs until shutdown |
+| `start`                                 | Monitor setup, bootstrap, and ladder together until shutdown                            |
+| `invalidate [group-id]`                 | Cancel every active maker group, listed by the API or held by the kernel, or one group  |
+| `return-inflows --revocation <tx-hash>` | Once the maker's revocation of the signer is final, return the signer's balance         |
 
 Root options precede the command: `--config <path>`, `--readonly`, `--json` (JSON Lines output for
-automation), and the signer options below. Add `--verbose` to writer commands for safe diagnostics
-and submitted transaction hashes. The `bootstrap --monitor` and `ladder --monitor` writer variants
-(and `start`) clean up owned offers on SIGINT/SIGTERM; `setup-check` stays read-only. A one-shot
-`bootstrap` or `ladder` that ends steady, or on SIGINT/SIGTERM after startup, leaves its offers
-live. The next start on the same ledger without `--readonly` withdraws them, and so does
-`invalidate` run while the bot is stopped; a `--readonly` run only logs what it would withdraw.
+automation), and the signer options below. Add `--verbose` to `bootstrap`, `ladder`, or `start` to
+add what each market observed to the market reports they print; a `sharedLendBudget` desk's report
+shows its members' observations with or without it. The `bootstrap --monitor` and `ladder --monitor`
+writer variants (and `start`) clean up owned offers on SIGINT/SIGTERM; `setup-check` stays
+read-only. A one-shot `bootstrap` or `ladder` that ends steady, or on
+SIGINT/SIGTERM after startup, leaves its offers live. The next start on the same ledger without
+`--readonly` withdraws them. A `--readonly` start does not name the groups it would withdraw.
+`invalidate --readonly` with the same `XDG_STATE_HOME` lists every active group the API indexes for the maker
+plus the groups held in local ledgers for that maker and chain. A restart withdraws only what its
+kernel holds. Other listed groups may belong to another signer or strategy. Confirm which are
+leftovers from this bot and cancel only those with `invalidate <group-id>` while the bot is stopped.
 
 ## Signing
 
@@ -87,8 +93,8 @@ with the chain unquoted for the window:
    every later start.
 
 `MAX_CONTINUOUS_FEE_CAP`, `FINALITY` and `JOURNAL_RUN_CAP_BYTES` are optional and default to the
-earlier behavior. Log events changed; the full reference lists every change under "Log changes
-from 0.x".
+earlier behavior. Log events changed: "Upgrading to the kernel" in the full reference lists the
+records 0.x consumers relied on that were removed or changed meaning.
 
 `--private-key <key>` and `--password <password>` exist for explicit automation but place secrets in
 argv, where process listings and shell history may expose them; prefer `MAKER_PRIVATE_KEY` and

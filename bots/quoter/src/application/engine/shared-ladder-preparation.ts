@@ -114,7 +114,8 @@ const tickByRung = (entries: TickEntries) =>
  * rung, each one group across the members at one cap; each member's sells are reduce-only, one
  * group per offer.
  * @param parameters - The reading, the request, each member's config, the maker, ratifier,
- * configured V0 group ids, and whether one transaction can cancel a set of groups.
+ * configured V0 group ids, whether one transaction can cancel a set of groups, the configured
+ * Blue callback every buy names, if any, and who reduce-only sells pay instead of the maker, if any.
  * @returns The prepared tree with each changed component's record, or none when nothing is left to
  * publish.
  * @throws `LadderAdapterError` `market-matured`, `negative-spread`, `shared-group-reconciliation` for
@@ -129,6 +130,8 @@ export const prepareSharedLadder = (parameters: {
   ratifier: Address
   v0OfferGroupIds: readonly Hex[]
   cancellationFits: (groupIds: readonly Hex[]) => boolean
+  callback: BuildLadderTreeParameters['callback'] | undefined
+  inflowReceiver?: Address
 }): PreparedSharedLadder => {
   const { reading, request, maker } = parameters
   const now = reading.block.timestamp
@@ -163,6 +166,8 @@ export const prepareSharedLadder = (parameters: {
       market,
       maker,
       ratifier: parameters.ratifier,
+      callback: parameters.callback,
+      ...(parameters.inflowReceiver && { inflowReceiver: parameters.inflowReceiver }),
       now,
       minimumRateBps: config.minimumRateBps,
       maximumRateBps: config.maximumRateBps,

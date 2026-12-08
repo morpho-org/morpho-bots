@@ -40,6 +40,7 @@ export const redemptionOf = (position: Read<WorldPosition> | undefined): Redempt
  * strategy's desire stands, so a workflow already in flight still rests on it and completes first.
  * The report names the market it redeems, which on a shared desk is one member, and keeps the
  * desk's identity and its members' facts and lend halts.
+ * A failed decision's report stands, so the cycle still reports why the strategy failed.
  * @param decision - The strategy's decision from the same read.
  * @param redemption - The redemption that read allows.
  * @returns The redeeming decision, or `decision` unchanged when it acts or halts.
@@ -65,14 +66,17 @@ export const redeeming = (decision: Decided, redemption: Redemption): Decided =>
       condition: `redeem: ${redemption.units} units`
     },
     steady: false,
-    detail: {
-      workflow,
-      marketId,
-      ...(deskId === undefined ? {} : { deskId, marketIds }),
-      ...(facts ? { facts } : {}),
-      ...(memberFacts ? { memberFacts } : {}),
-      ...(memberHalts ? { memberHalts } : {}),
-      ...decisionClassification(report, true)
-    } as MarketReport
+    detail:
+      decision.detail.status === 'failed'
+        ? decision.detail
+        : ({
+            workflow,
+            marketId,
+            ...(deskId === undefined ? {} : { deskId, marketIds }),
+            ...(facts ? { facts } : {}),
+            ...(memberFacts ? { memberFacts } : {}),
+            ...(memberHalts ? { memberHalts } : {}),
+            ...decisionClassification(report, true)
+          } as MarketReport)
   }
 }

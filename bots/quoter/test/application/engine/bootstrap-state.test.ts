@@ -8,6 +8,7 @@ import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer
 
 import { bootstrapReading } from '../../../src/application/engine/bootstrap-state'
 import { exposureSnapshot } from '../../../src/application/engine/exposure'
+import { decideMarket } from '../../../src/application/engine/market-decision'
 import { derive } from '../../../src/application/engine/world'
 import {
   bootstrapSizeCapacity,
@@ -20,6 +21,7 @@ import {
   intent,
   maker,
   marketId,
+  marketParams,
   otherMarketId,
   world
 } from './world.fixtures'
@@ -227,6 +229,107 @@ describe('bootstrapReading', () => {
         { ...position, credit: 60n, marketExposure: 60n, totalExposure: 60n }
       )
     ).toEqual({ assets: 30n, cap: 'cash-balance' })
+  })
+
+  test("sizes the next offer from a callback's parked position less other groups, never the maker's cash", () => {
+    const foreign: Hex = `0x${'44'.repeat(32)}`
+    const position = read(
+      world({
+        groups: [buyGroup(foreign, { maxUnits: 70n, marketIds: [otherMarketId] })],
+        cash: {
+          ok: true,
+          value: { cashBalance: 10_000n, parked: { assets: 100n, liquidityAssets: 0n } }
+        }
+      })
+    )
+
+    expect(position.cashBalance).toBe(30n)
+  })
+
+  const v0: WorldReading = {
+    ...world({
+      groups: [bootstrapGroup(firstGroup, { maxUnits: 100n })],
+      ownership: { bootstrapGroupIds: [firstGroup] },
+      cash: {
+        ok: true,
+        value: { cashBalance: 10_000n, parked: { assets: 0n, liquidityAssets: 0n } }
+      }
+    }),
+    strategy: 'bootstrap'
+  }
+  const v0Reading = (input: WorldReading) => {
+    const configured = { ...accounting, v0OfferGroupIds: [firstGroup] }
+    return bootstrapReading({
+      world: input,
+      exposure: derive(() => exposureSnapshot(input, configured, BootstrapAdapterError)),
+      config,
+      accounting: configured,
+      initialTargetCompleted: false
+    })
+  }
+
+  test('fails while a callback funds buys and a configured V0 group is live in the market', () => {
+    const position = (input: WorldReading) => v0Reading(input).position
+
+    expect(position(v0)).toEqual({
+      ok: false,
+      errorName: 'BootstrapAdapterError',
+      adapterOperation: 'unowned-group'
+    })
+    expect(
+      position({ ...v0, cash: { ok: true, value: { cashBalance: 400n, allowance: 400n } } })
+    ).toMatchObject({ ok: true, value: { activeOffer: { assets: 100n } } })
+  })
+
+  test('keeps the cycle failed while it redeems withdrawable credit', () => {
+    const decision = decideMarket(v0Reading(v0), config, {
+      context: {
+        reference: { status: 'unobserved' },
+        view: { live: [] },
+        crossings: {},
+        completed: false,
+        redemption: { params: marketParams, units: 40n }
+      },
+      prepare: { status: 'pending' }
+    })
+
+    expect(decision.act).toMatchObject({ kind: 'redeem', condition: 'redeem: 40 units' })
+    expect(decision.detail).toMatchObject({ status: 'failed', stage: 'position-read' })
+  })
+
+  test("reports a callback's parked position, its liquidity and the maker's wallet in a bootstrap-only cycle", () => {
+    const funded = {
+      ...world({
+        cash: {
+          ok: true,
+          value: { cashBalance: 7n, parked: { assets: 300n, liquidityAssets: 50n } }
+        }
+      }),
+      strategy: 'bootstrap' as const
+    }
+    const decision = decideMarket(
+      bootstrapReading({
+        world: funded,
+        exposure: derive(() => exposureSnapshot(funded, accounting, BootstrapAdapterError)),
+        config,
+        accounting,
+        initialTargetCompleted: false
+      }),
+      config,
+      {
+        context: {
+          reference: { status: 'unobserved' },
+          view: { live: [] },
+          crossings: {},
+          completed: false
+        },
+        prepare: { status: 'pending' }
+      }
+    )
+
+    expect(decision.detail.facts).toMatchObject({
+      parked: { cashBalanceAssets: 7n, parkedAssets: 300n, parkedLiquidityAssets: 50n }
+    })
   })
 
   test('fails as its position read failed, named as the bootstrap names it', () => {

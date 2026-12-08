@@ -1030,6 +1030,12 @@ Facts, from the Midnight contracts source and `@morpho-org/midnight-sdk` 1.3.0:
   payload, **signature included**, to the Morpho API. The quoter validates the unsigned tree before
   ratification and a Setter tree again after its ratification lands; it posts no Ecrecover
   signature (`production-ladder.ts`) (review).
+- A buy offer's callback is the payer: `take` calls its `onBuy` with the offer's `callbackData`,
+  then pulls the fill's assets from it rather than from the maker. `BlueBuyCallback.onBuy` requires
+  that the buyer is its owner, decodes the data with `abi.decode(data, (MarketParams))` as a Blue
+  market lending the offer's loan token, withdraws exactly the fill's assets from its own position
+  there, and approves Midnight to pull them. Its owner, Midnight and Blue are immutable, and
+  `BlueBuyCallbackFactory` fixes its code (review).
 
 The validator. A transaction payload is `{to, data, value}`, exactly what is signed: a validator
 decodes `data`, and nothing between it and the signer re-encodes anything. The reference model,
@@ -1037,15 +1043,15 @@ decodes `data`, and nothing between it and the signer re-encodes anything. The r
 JSON of the real function and argument names) where the production validator
 (`midnightOffersValidator` in `@repo/validators`) decodes the SDK payload codec and ABIs (review).
 
-| Payload                                                     | Witness | Reading                                                                                                                                                         |
-| ----------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| typed `OfferTree{root}` at `ecrecoverRatifier`              | tree    | root check; offers must have the kernel's maker, the Ecrecover ratifier, allowlisted markets, and positive caps; `creates` one `broadcast` commitment per group |
-| `publish(items)` to the mempool                             | tree    | root check; with signatures, `exposes` the tree's groups and `carries` the signatures; without (Setter), nothing                                                |
-| release to `midnight-api` (`mempoolValidate`)               | tree    | the same as a signed publish                                                                                                                                    |
-| `setIsRootRatified(maker = account, root, true)`            | tree    | root check; offers must have the Setter ratifier; `creates` one `inclusion` commitment per group                                                                |
-| `setConsumed(group, type(uint128).max, account)`            | —       | `retires [midnight:group]`                                                                                                                                      |
-| `withdraw(market, units > 0, maker, maker)`, not batched    | —       | nothing; the market must be allowlisted on this Midnight ([validators SPEC §5](../validators/SPEC.md#5-midnight-redemption))                                    |
-| anything else, including partial `setConsumed` and unratify | —       | refused                                                                                                                                                         |
+| Payload                                                     | Witness | Reading                                                                                                                                                                                             |
+| ----------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| typed `OfferTree{root}` at `ecrecoverRatifier`              | tree    | root check; offers must have the kernel's maker, the Ecrecover ratifier, allowlisted markets, and positive caps; `creates` one `broadcast` commitment per group                                     |
+| `publish(items)` to the mempool                             | tree    | root check; with signatures, `exposes` the tree's groups and `carries` the signatures; without (Setter), nothing                                                                                    |
+| release to `midnight-api` (`mempoolValidate`)               | tree    | the same as a signed publish                                                                                                                                                                        |
+| `setIsRootRatified(maker = account, root, true)`            | tree    | root check; offers must have the Setter ratifier; `creates` one `inclusion` commitment per group                                                                                                    |
+| `setConsumed(group, type(uint128).max, account)`            | —       | `retires [midnight:group]`                                                                                                                                                                          |
+| `withdraw(market, units > 0, maker, receiver)`, not batched | —       | nothing; `receiver` is the maker, or the signing account while inflows go to it, and the market is allowlisted on this Midnight ([validators SPEC §5](../validators/SPEC.md#5-midnight-redemption)) |
+| anything else, including partial `setConsumed` and unratify | —       | refused                                                                                                                                                                                             |
 
 Per group: `cap = max(maxAssets)` over its offers, because the bucket is shared and the largest cap
 bounds what can be taken. `expiry = max(expiry)`. Resources are `loan:<loanToken> = max buy maxAssets`
@@ -1056,7 +1062,7 @@ it, and it never needs market configuration. `confirm` checks the `SetIsRootRati
 group", "a success without its expected log never proves the commitment absent").
 
 Out of the reference model, and required in production: `maxUnits` caps, `start`, `reduceOnly`,
-`continuousFeeCap`, callbacks (the reading must refuse any non-zero callback it cannot bound), maturity
+`continuousFeeCap`, callbacks (below), maturity
 versus expiry, and batch neutralization (`multicall` of `setConsumed`, `cancelRoot`, unratify). A batch
 is valid only if its reading retires exactly the ids it claims (review).
 
@@ -1069,6 +1075,21 @@ and reserves a buy's `loan:<token>` at that cap either way: every tick prices a 
 asset, so a unit cap bounds the assets any fill can pay (review). Since Midnight tracks consumption
 per maker and group, not per market, a buy group may span allowlisted markets with one loan token,
 cap and side, and reserves `loan:<token>` once; a sell group stays in one market (review).
+
+The reading refuses any callback it cannot bound. Without a configured callback, it refuses every
+offer that names a callback or carries callback data. With one, `callback: { address, market }`
+naming a `BlueBuyCallback` the maker owns and a Blue Market, every buy offer names exactly that
+address, with `callbackData` byte for byte the market's ABI-encoded params, for a market lending the
+offer's loan token, and no sell offer names a callback. Every buy in a group then carries the same
+callback and data, so a group is uniform. The factory fixes the code at that address, and the code
+withdraws exactly a fill's assets from the callback's own position, so a group's cap still bounds
+what any fill pays and a buy keeps reserving `loan:<token>` at its cap. The rule reads only offers.
+A cancellation, a neutralizer and `confirm` read none, so a restart under another callback, market
+or payee refuses only an earlier entry's origin, and the kernel withdraws that entry (§10,
+"Adoption at start") rather than stranding it
+([validators SPEC §6](../validators/SPEC.md#6-midnight-offers-blue-callback-and-inflows-to-the-signer)).
+A bot's own startup must wait for that withdrawal to settle before it publishes, as the quoter's
+does (review).
 
 ### 9.3 No persistent commitments
 

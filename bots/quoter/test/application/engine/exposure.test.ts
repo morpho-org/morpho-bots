@@ -9,7 +9,8 @@ import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer
 
 import {
   exposureSnapshot,
-  snapshotLadderCapacities
+  snapshotLadderCapacities,
+  spendableCash
 } from '../../../src/application/engine/exposure'
 import { MAX_LOSS_FACTOR } from '../../../src/domain/loss-factor'
 import { LadderAdapterError } from '../../../src/errors'
@@ -437,6 +438,73 @@ describe('snapshotLadderCapacities', () => {
       reservedAssets: 50n,
       marketReservedAssets: 50n
     })
+  })
+})
+
+describe("lend sizing from a Blue callback's parked position", () => {
+  const parked = { assets: 300n, liquidityAssets: 50n }
+  const funded = (parameters: Parameters<typeof world>[0] = {}) =>
+    snapshot({ cash: { ok: true, value: { cashBalance: 10_000n, parked } }, ...parameters })
+  const capacities = (result: ReturnType<typeof snapshot>) =>
+    snapshotLadderCapacities(result, {
+      marketId,
+      adapterError: LadderAdapterError,
+      excludedGroupIds: new Set(),
+      targetMarketExposureAssets: 10_000n,
+      maximumTotalExposureAssets: 10_000n
+    })
+
+  test("spends the parked position, never the maker's unparked cash or its approval", () => {
+    expect(spendableCash({ cashBalance: 10_000n, parked })).toBe(300n)
+    expect(spendableCash({ cashBalance: 0n, parked })).toBe(300n)
+    expect(spendableCash({ cashBalance: 500n, allowance: 400n })).toBe(400n)
+  })
+
+  test('sizes buys from the parked position less every live reservation, never from its market liquidity', () => {
+    expect(
+      capacities(
+        funded({
+          groups: [buyGroup(groupA, { maxUnits: 50n }), buyGroup(groupB, { maxUnits: 20n })]
+        })
+      )
+    ).toMatchObject({
+      higherRateCapacityAssets: 230n,
+      reservedAssets: 70n,
+      cashBalanceAssets: 10_000n,
+      parkedAssets: 300n,
+      parkedLiquidityAssets: 50n
+    })
+  })
+
+  test('sizes nothing once live reservations exceed the parked position', () => {
+    const result = snapshot({
+      cash: {
+        ok: true,
+        value: { cashBalance: 10_000n, parked: { assets: 60n, liquidityAssets: 60n } }
+      },
+      groups: [buyGroup(groupA, { maxUnits: 70n })]
+    })
+    expect(capacities(result).higherRateCapacityAssets).toBe(0n)
+  })
+
+  test('keeps a held buy group the kernel withdraws at a changeover reserving against the parked position until it ends', () => {
+    const held = (consumed: bigint) => {
+      const base = world({
+        cash: { ok: true, value: { cashBalance: 10_000n, parked } },
+        ownership: {
+          heldBuyGroups: [
+            { groupId: groupC, marketIds: [marketId], cap: { kind: 'units', maximum: 100n } }
+          ]
+        }
+      })
+      return exposureSnapshot(
+        { ...base, consumed: { ok: true, value: { [groupC]: consumed } } },
+        accounting,
+        LadderAdapterError
+      )
+    }
+    expect(capacities(held(40n)).higherRateCapacityAssets).toBe(240n)
+    expect(capacities(held(MAX_OFFER_CAP)).higherRateCapacityAssets).toBe(300n)
   })
 })
 

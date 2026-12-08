@@ -92,8 +92,29 @@ const distinct = <T extends { id: Hex }>(groups: readonly T[]) => [
 ]
 
 /**
+ * Refuses a bootstrap market's read while a callback funds buys and one of its live groups is a
+ * configured V0 group: that group predates the callback and pulls from the wallet, and the kernel
+ * cannot cancel it. The poll and the preparation each check the groups they read.
+ * @param parameters - Whether a callback funds buys, the market's live group ids, and the configured
+ * V0 group ids.
+ * @throws `BootstrapAdapterError` (`unowned-group`) when a callback funds buys and a live group is a
+ * configured V0 group.
+ */
+export const refuseV0GroupUnderCallback = (parameters: {
+  callback: boolean
+  groupIds: Iterable<Hex>
+  v0OfferGroupIds: readonly Hex[]
+}) => {
+  if (!parameters.callback) return
+  const v0Groups = new Set(parameters.v0OfferGroupIds.map(id => id.toLowerCase()))
+  for (const id of parameters.groupIds)
+    if (v0Groups.has(id.toLowerCase())) throw new BootstrapAdapterError('unowned-group')
+}
+
+/**
  * One market's position, cash after every other reservation, exposures, active offer, and whether
- * duplicate or stale groups require reconciliation, at the world's block.
+ * duplicate or stale groups require reconciliation, at the world's block; under a callback, a live
+ * configured V0 group fails it ({@link refuseV0GroupUnderCallback}).
  */
 const bootstrapPosition = (input: {
   world: WorldReading
@@ -120,6 +141,11 @@ const bootstrapPosition = (input: {
   if (!position) throw new BootstrapAdapterError('position-unavailable')
   const uniqueGroups = distinct(activeGroups)
   const marketGroups = distinct(activeGroups.filter(group => group.marketId === marketId))
+  refuseV0GroupUnderCallback({
+    callback: 'parked' in snapshot,
+    groupIds: marketGroups.map(group => group.id),
+    v0OfferGroupIds: input.accounting.v0OfferGroupIds
+  })
   const activeGroup = marketGroups[0]
   const remainingBootstrapGroups = activeGroup
     ? uniqueGroups.filter(group => group.id !== activeGroup.id)
@@ -188,5 +214,14 @@ export const bootstrapReading = (input: {
   marketId: input.config.marketId,
   block: input.world.block,
   position: derive(() => bootstrapPosition(input)),
+  ...(input.exposure.ok && 'parked' in input.exposure.value
+    ? {
+        parked: {
+          cashBalanceAssets: input.exposure.value.cashBalance,
+          parkedAssets: input.exposure.value.parked.assets,
+          parkedLiquidityAssets: input.exposure.value.parked.liquidityAssets
+        }
+      }
+    : {}),
   initialTargetCompleted: input.initialTargetCompleted
 })

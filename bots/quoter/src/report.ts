@@ -1,6 +1,8 @@
+import type { FundingReport } from './application/engine/funding'
 import type { MarketReport } from './application/engine/market-report'
 import type { SetupReading } from './application/engine/readings'
 import type { MonitoringEvent } from './application/monitoring/monitoring-event'
+import type { FundingEvent } from './infrastructure/engine/funding-acts'
 import type { QuoterReport } from './infrastructure/engine/quoter-polls'
 
 import { SUPERSEDED } from './application/engine/market-report'
@@ -39,6 +41,24 @@ const writeFailureFields = (event: MonitoringEvent) => {
     ...(typeof record.marketId === 'string' ? { marketId: record.marketId } : {})
   }
 }
+
+/** A funding read's monitoring record, the hold it names as its `reason`. */
+const fundingObserved = ({ hold, ...report }: FundingReport): MonitoringEvent => ({
+  event: 'funding.observed',
+  ...report,
+  status: report.status === 'unavailable' ? 'unavailable' : 'observed',
+  ...(hold !== undefined && { reason: hold })
+})
+
+/** An ended funding act's monitoring record. */
+const fundingAct = (intentId: string, report: FundingReport): MonitoringEvent => ({
+  event: 'funding.act',
+  ...report,
+  status: report.status === 'applied' || report.status === 'logged' ? report.status : 'failed',
+  operation: report.operation!,
+  amountAssets: report.amountAssets!,
+  intentId
+})
 
 /** The record an operator sees when a monitoring record could not be written. */
 export type WriteFailure = ReturnType<typeof writeFailureFields>
@@ -126,6 +146,11 @@ export const createQuoterReporter = (parameters: {
       for (const value of report.counted)
         counted.set(value.deskId ?? marketKey(value.workflow, value.marketId), value)
       emit(eventsOf(report.decided))
+    },
+    /** Writes a funding read's record, and each funding act's as it ends. */
+    onFunding: (event: FundingEvent) => {
+      if (event.type === 'decided') emit([fundingObserved(event.report)])
+      if (event.type === 'ended') emit([fundingAct(event.intentId, event.report)])
     },
     /** Records setup readiness and writes the setup monitoring records. */
     onSetup: (reading: SetupReading) => {

@@ -8,7 +8,7 @@ import type { OfferCap } from '../../domain/offer-cap'
 import type { MakerOfferGroup } from '../../infrastructure/provider/offer-groups.utils'
 import type { OperatorAdapterErrorClass } from '../monitoring/operator-error-name.utils'
 import type { Read } from './readings'
-import type { WorldAccounting, WorldOwnership, WorldReading } from './world'
+import type { WorldAccounting, WorldCash, WorldOwnership, WorldReading } from './world'
 
 import { debtCeilingUnits, debtHeadroomUnits } from '../../domain/debt-ceiling'
 import { MAX_LOSS_FACTOR } from '../../domain/loss-factor'
@@ -48,23 +48,24 @@ export type ExposurePosition = {
   loanCollateral?: LoanCollateral
 }
 
-/** Accrued credit, cash, allowance, and every known buy group's reservation at one block. */
+/** Accrued credit, what funds buys, and every known buy group's reservation at one block. */
 export type ExposureSnapshot = {
   blockNumber: bigint
   timestamp: bigint
-  cashBalance: bigint
-  allowance: bigint
   positions: readonly ExposurePosition[]
   groups: readonly ExposureGroup[]
-}
+} & WorldCash
 
 /**
- * Loan-token cash a new buy can draw; both strategies size buys from it.
- * @param snapshot - The maker's loan-token balance and allowance at one block.
- * @returns The lesser of balance and allowance, since a fill pulls through `transferFrom`.
+ * Loan-token cash a new buy can draw; both strategies size buys from it, less what live buy groups
+ * reserve.
+ * @param cash - The maker's cash and what funds its buys at one block.
+ * @returns The parked position while a callback funds buys, since a fill withdraws from it and
+ * never from the maker; otherwise the lesser of balance and allowance, since a fill pulls through
+ * `transferFrom`.
  */
-export const spendableCash = (snapshot: Pick<ExposureSnapshot, 'cashBalance' | 'allowance'>) =>
-  bigintMin(snapshot.cashBalance, snapshot.allowance)
+export const spendableCash = (cash: WorldCash) =>
+  'parked' in cash ? cash.parked.assets : bigintMin(cash.cashBalance, cash.allowance)
 
 type KnownBuyGroup = {
   marketIds: readonly Hex[]
@@ -223,7 +224,7 @@ export const exposureGroups = (
 }
 
 /**
- * Accrued credit, cash, allowance, and every known buy group's remaining reservation at the world's
+ * Accrued credit, what funds buys, and every known buy group's remaining reservation at the world's
  * block.
  * @param world - One world poll's reading.
  * @param accounting - The markets whose positions count toward exposure.
@@ -266,8 +267,7 @@ export const exposureSnapshot = (
   return {
     blockNumber: BigInt(world.block),
     timestamp: world.timestamp,
-    cashBalance: cash.cashBalance,
-    allowance: cash.allowance,
+    ...cash,
     positions,
     groups
   }
@@ -278,9 +278,10 @@ export const exposureSnapshot = (
  * @param snapshot - Exposure at the assessed block.
  * @param parameters - The market, error class, groups not to reserve, exposure limits in loan
  * assets, and the market's maturity.
- * @returns The market's ladder capacities; while {@link borrowingOpen} at the snapshot, sells use
- * debt headroom alone, since fees or slashing can erase credit before a fill. Replaced sells are
- * cancelled before publication.
+ * @returns The market's ladder capacities, with the parked position and its market's liquidity
+ * while a callback funds buys; while {@link borrowingOpen} at the snapshot, sells use debt headroom
+ * alone, since fees or slashing can erase credit before a fill. Replaced sells are cancelled before
+ * publication.
  * @throws `position-unavailable` when the snapshot holds no position for the market.
  */
 export const snapshotLadderCapacities = (
@@ -297,7 +298,7 @@ export const snapshotLadderCapacities = (
 ) => {
   const position = snapshot.positions.find(item => item.marketId === parameters.marketId)
   if (!position) throw new parameters.adapterError('position-unavailable')
-  const capacities = calculateLadderCapacities({
+  const ladder = calculateLadderCapacities({
     marketId: parameters.marketId,
     balance: spendableCash(snapshot),
     walletBalance: snapshot.cashBalance,
@@ -319,6 +320,14 @@ export const snapshotLadderCapacities = (
         cashAssets: group.remainingCashAssets
       }))
   })
+  const capacities =
+    'parked' in snapshot
+      ? {
+          ...ladder,
+          parkedAssets: snapshot.parked.assets,
+          parkedLiquidityAssets: snapshot.parked.liquidityAssets
+        }
+      : ladder
   if (parameters.debt === undefined) return capacities
   const open = borrowingOpen(parameters.debt, {
     maturityTimestamp: parameters.maturity,

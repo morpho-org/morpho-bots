@@ -33,8 +33,8 @@ type RouterOffer = {
  * @returns Router-compatible nested offer DTO.
  * @remarks The explicit continuous-fee-cap field keeps the fixture aligned with production parsing.
  */
-const routerOfferDto = (offer: RouterOffer) => ({
-  market_id: MARKET_ID,
+const routerOfferDto = (marketId: Hex, offer: RouterOffer) => ({
+  market_id: marketId,
   maker: offer.maker,
   buy: offer.buy,
   tick: Number(offer.tick),
@@ -50,30 +50,56 @@ export type RouterApiHandle = {
   activeOffers(): Promise<readonly IndexedOffer[]>
 }
 
+/** The one market a fixture serves, in the Router API's terms. */
+type RouterMarket = Readonly<{
+  id: Hex
+  chainId: number
+  midnight: Address
+  loanToken: Address
+  collaterals: readonly Readonly<{
+    token: Address
+    lltv: string
+    liquidation_cursor: string
+    oracle: Address
+  }>[]
+  maturity: number
+  rcfThreshold: string
+  enterGate: Address
+  liquidatorGate: Address
+}>
+
 /**
  * Starts a Router/Morpho HTTP boundary backed by the real Anvil fork transaction and consumption state.
  * @param rpcUrl - Loopback Anvil JSON-RPC URL.
+ * @param options - The block whose successors' mempool payloads it indexes, and the one market it
+ * serves; they default to the suite's pinned fork block and {@link MARKET}.
  * @returns Running HTTP fixture and an active-offer inspection boundary.
  * @remarks The fixture mocks only Router/API transport. Offer payloads must be published to the real
  * Base Midnight mempool contract and consumption is read from the real forked Midnight contract.
  */
-export const startRouterApi = async (rpcUrl: string): Promise<RouterApiHandle> => {
+export const startRouterApi = async (
+  rpcUrl: string,
+  {
+    indexedAfter = BASE_FORK_BLOCK,
+    market = { id: MARKET_ID, ...MARKET }
+  }: Readonly<{ indexedAfter?: bigint; market?: RouterMarket }> = {}
+): Promise<RouterApiHandle> => {
   const client = createPublicClient({ chain: base, transport: http(rpcUrl) })
   const mempool = getAddress(getChainAddress(base.id, 'midnightMempool'))
   const indexed = new Map<string, IndexedOffer & { blockNumber: bigint }>()
-  let scannedThrough = BASE_FORK_BLOCK
+  let scannedThrough = indexedAfter
   let scannedHash: Hex | undefined
 
   const scan = async () => {
     const latest = await client.getBlockNumber({ cacheTime: 0 })
     let reset = latest < scannedThrough
-    if (!reset && scannedHash && scannedThrough > BASE_FORK_BLOCK) {
+    if (!reset && scannedHash && scannedThrough > indexedAfter) {
       const canonical = await client.getBlock({ blockNumber: scannedThrough })
       reset = canonical.hash !== scannedHash
     }
     if (reset) {
       indexed.clear()
-      scannedThrough = BASE_FORK_BLOCK
+      scannedThrough = indexedAfter
       scannedHash = undefined
     }
     for (let blockNumber = scannedThrough + 1n; blockNumber <= latest; blockNumber += 1n) {
@@ -93,7 +119,7 @@ export const startRouterApi = async (rpcUrl: string): Promise<RouterApiHandle> =
     }
     scannedThrough = latest
     scannedHash =
-      latest > BASE_FORK_BLOCK ? (await client.getBlock({ blockNumber: latest })).hash : undefined
+      latest > indexedAfter ? (await client.getBlock({ blockNumber: latest })).hash : undefined
   }
 
   const activeOffers = async () => {
@@ -149,10 +175,10 @@ export const startRouterApi = async (rpcUrl: string): Promise<RouterApiHandle> =
       const [, requestedMarketId, side] = takeableMatch
       const data = (await activeOffers()).flatMap(item => {
         const offer = OfferUtils.toStruct({ offer: item.offer })
-        if (requestedMarketId !== MARKET_ID || offer.buy !== (side === 'bids')) return []
+        if (requestedMarketId !== market.id || offer.buy !== (side === 'bids')) return []
         return [
           {
-            market_id: MARKET_ID,
+            market_id: market.id,
             units: String(offer.maxUnits || offer.maxAssets),
             offer: {
               group: offer.group,
@@ -172,16 +198,16 @@ export const startRouterApi = async (rpcUrl: string): Promise<RouterApiHandle> =
         cursor: null,
         data: [
           {
-            market_id: MARKET_ID,
-            id: MARKET_ID,
-            chain_id: MARKET.chainId,
-            midnight: MARKET.midnight,
-            loan_token: MARKET.loanToken,
-            collaterals: MARKET.collaterals,
-            maturity: MARKET.maturity,
-            rcf_threshold: MARKET.rcfThreshold,
-            enter_gate: MARKET.enterGate,
-            liquidator_gate: MARKET.liquidatorGate,
+            market_id: market.id,
+            id: market.id,
+            chain_id: market.chainId,
+            midnight: market.midnight,
+            loan_token: market.loanToken,
+            collaterals: market.collaterals,
+            maturity: market.maturity,
+            rcf_threshold: market.rcfThreshold,
+            enter_gate: market.enterGate,
+            liquidator_gate: market.liquidatorGate,
             asks: [],
             bids: []
           }
@@ -194,11 +220,11 @@ export const startRouterApi = async (rpcUrl: string): Promise<RouterApiHandle> =
         cursor: null,
         data: [
           {
-            chain_id: MARKET.chainId,
-            market_id: MARKET_ID,
+            chain_id: market.chainId,
+            market_id: market.id,
             listed: true,
-            loan_token: MARKET.loanToken,
-            maturity: MARKET.maturity
+            loan_token: market.loanToken,
+            maturity: market.maturity
           }
         ]
       })
@@ -239,7 +265,9 @@ export const startRouterApi = async (rpcUrl: string): Promise<RouterApiHandle> =
                 0n
               )
             ),
-            offers: items.map(item => routerOfferDto(OfferUtils.toStruct({ offer: item.offer })))
+            offers: items.map(item =>
+              routerOfferDto(market.id, OfferUtils.toStruct({ offer: item.offer }))
+            )
           }
         })
       )
@@ -251,7 +279,7 @@ export const startRouterApi = async (rpcUrl: string): Promise<RouterApiHandle> =
         cursor: null,
         data: [
           {
-            chain_id: MARKET.chainId,
+            chain_id: market.chainId,
             address: ECRECOVER_RATIFIER,
             name: 'ecrecoverRatifier'
           }

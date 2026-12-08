@@ -40,6 +40,46 @@ export type WorldPosition = Readonly<{
 }>
 
 /**
+ * The configured callback's supply in its Blue Market, the parked position every buy is sized from
+ * and drawn on: Blue's stored supply shares converted to assets as it rounds them, down, before any
+ * interest it has yet to accrue, so it understates what `onBuy` can withdraw later unless the market
+ * takes a loss or the maker withdraws.
+ */
+export type ParkedPosition = Readonly<{
+  assets: bigint
+  /** What any supplier may withdraw from the market now, its supply less its borrow. */
+  liquidityAssets: bigint
+}>
+
+/**
+ * The maker's loan-token balance and what funds its buys, at one block: its approval of Midnight,
+ * which a fill pulls through, or, with a callback, the parked position, which unparked cash never
+ * joins.
+ */
+export type WorldCash = Readonly<
+  { cashBalance: bigint } & ({ allowance: bigint } | { parked: ParkedPosition })
+>
+
+/**
+ * The signer's loan-token balance at one block and, while the top-up is on, its approval of Blue
+ * and the callback market's supply totals accrued to that block, which price a supply's shares as
+ * Blue does.
+ */
+export type SignerCash = Readonly<{
+  cashBalance: bigint
+  blue?: Readonly<{ allowance: bigint; totalSupplyAssets: bigint; totalSupplyShares: bigint }>
+}>
+
+/**
+ * What the funding key decides from, read at the world's block: the signer's cash, and whether an
+ * entry an earlier run left is still unretired, so its startup cancellation is not yet final.
+ */
+export type FundingValue = Readonly<{
+  cash: Read<SignerCash>
+  startupPending: boolean
+}>
+
+/**
  * A buy group the kernel holds unretired, revoking and adopted ones included, with the cap its
  * offers were signed with: every such group reserves cash, whether or not a publication names it.
  */
@@ -80,7 +120,7 @@ export type WorldValue = Readonly<{
   groups: Read<readonly MakerOfferGroup[]>
   /** Every accounting (`setup.marketIds`) market's position, by market ID. */
   positions: Readonly<Record<Hex, Read<WorldPosition>>>
-  cash: Read<Readonly<{ cashBalance: bigint; allowance: bigint }>>
+  cash: Read<WorldCash>
   /** Protocol consumption of every group the poll knows of, by exact group ID. */
   consumed: Read<Readonly<Record<string, bigint>>>
   /** A ladder market's takeable book; `null` when the response could not be used as an observation. */

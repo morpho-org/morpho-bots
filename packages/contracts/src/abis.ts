@@ -4,6 +4,10 @@
 
 import { sol, solFile } from 'soltag'
 
+export const BlueBuyCallbackFactoryAbi = sol('IBlueBuyCallbackFactory')`
+  ${solFile('../solidity/interfaces/IBlueBuyCallbackFactory.sol', { raw: true })}
+`.abi
+
 export const BlueFallbackRollingAbi = sol('IBlueFallbackRolling')`
   ${solFile('../solidity/interfaces/IBlueFallbackRolling.sol', { raw: true })}
 `.abi

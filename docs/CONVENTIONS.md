@@ -88,11 +88,9 @@ instead.
   its log field is still the subject's one field name. Never re-derive the key at a call site.
 - **Log shapes are not a contract.** No test pins a log line's event name, fields or shape: no
   snapshots of log output, no exact field sets. A BetterStack dashboard or query that parses a field
-  never blocks a rename or a simplification. Change the log, and update the bot's
-  `deploy/<bot>/betterstack/staging.ts`, where it has one, in the same PR; the matching `prod.ts`
-  change goes in the bot's pin PR (ADR-2026-11-23). Source label rules are still set by hand: name
-  any the change breaks in the PR. The one exception is the `live.*` lines, a protocol versioned by
-  their `v` field between `@repo/kit`'s live log and the live view; still, no bot test pins one.
+  never blocks a rename or a simplification: change the log, and update the dashboards and alerts
+  that parse it. The one exception is the `live.*` lines, a protocol versioned by their `v` field
+  between `@repo/kit`'s live log and the live view; still, no bot test pins one.
 - **`tx.included` is not final.** Kernel bots log a successful receipt as `tx.included`
   (`@repo/kit`'s tx reporter); a reorg can still undo the inclusion.
 - **Promises**: Use `tryCatch` from `@repo/utils` to handle promise throws.
@@ -157,6 +155,7 @@ distinct port.
 | 8553 | Quoter market lens fork           |
 | 8554 | Roller rehearsal fork             |
 | 8555 | Contracts deploy scripts (local)  |
+| 8556 | Quoter callback lend fork         |
 
 ### Test quality
 

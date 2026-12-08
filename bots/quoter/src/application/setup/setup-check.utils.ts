@@ -5,7 +5,9 @@ import { isAddress, isAddressEqual } from 'viem'
 import type { LadderDebtConfig } from '../../domain/debt-ceiling'
 import type { SafeProviderFailure } from '../../errors'
 import type {
+  BlueCallbackConfig,
   BookSetup,
+  CallbackSetup,
   LoanCollateralSetup,
   SetupCheck,
   SetupCheckConfig,
@@ -317,6 +319,7 @@ const isTransientFailedCheck = (check: SetupCheck) => {
   // fail closed instead of retrying based only on their provider error.
   if (
     check.name === 'ratifier' ||
+    check.name === 'callback' ||
     check.name === 'reference' ||
     check.name === 'offers' ||
     check.name === 'books'
@@ -444,6 +447,142 @@ export const booksCheck = (
     return problem.reasons.length === 0 ? [] : [problem]
   })
   return setupResult('books', invalidBooks.length === 0, { observed: invalidBooks, required })
+}
+
+type CallbackFinding =
+  | 'not-registered'
+  | 'not-pinned-build'
+  | 'owner'
+  | 'midnight'
+  | 'blue'
+  | 'loan-asset'
+  | 'empty-market'
+
+const CALLBACK_IDENTITY_FINDINGS: ReadonlySet<CallbackFinding> = new Set([
+  'not-registered',
+  'not-pinned-build',
+  'owner',
+  'midnight',
+  'blue'
+])
+
+const callbackFindings = (
+  setup: CallbackSetup,
+  { callback, loanAsset }: Pick<SetupCheckConfig, 'loanAsset'> & { callback: BlueCallbackConfig }
+): CallbackFinding[] => [
+  ...(setup.registered ? [] : ['not-registered' as const]),
+  ...(setup.pinnedBuild ? [] : ['not-pinned-build' as const]),
+  ...(setup.pinnedBuild && !setup.ownerMatches ? ['owner' as const] : []),
+  ...(setup.pinnedBuild && !setup.midnightMatches ? ['midnight' as const] : []),
+  ...(setup.pinnedBuild && !setup.blueMatches ? ['blue' as const] : []),
+  ...(sameAddress(callback.marketParams.loanToken, loanAsset) ? [] : ['loan-asset' as const]),
+  ...(setup.totalSupplyAssets > 0n && setup.totalSupplyShares > 0n ? [] : ['empty-market' as const])
+]
+
+/**
+ * Grades the configured Blue callback and its market.
+ * @param config - The callback, its market params and the loan asset.
+ * @param read - The callback's registration, runtime and market-supply facts; `undefined` without a
+ * callback.
+ * @param startup - Whether this is the one-time startup check rather than a monitoring cycle.
+ * @returns `not-required` without a callback; `failed` unless the registry's factory created it, it
+ * runs the pinned build owned by the maker for the configured Midnight and this chain's Blue, and
+ * its market lends the loan asset; an empty market fails at startup and warns afterwards.
+ * @remarks Monitoring only warns about an empty market: it empties once its last supplier leaves,
+ * and the callback then has nothing to lend, while halting would cancel every offer, sells included.
+ */
+export const callbackCheck = (
+  config: Pick<SetupCheckConfig, 'callback' | 'loanAsset'>,
+  read: Captured<CallbackSetup> | undefined,
+  startup: boolean
+): SetupCheck => {
+  const { callback } = config
+  if (callback === undefined || read === undefined) {
+    return {
+      name: 'callback',
+      status: 'not-required',
+      observed: { reason: 'no callback is configured' },
+      required: 'only with a configured callback'
+    }
+  }
+  const required =
+    "a callback the chain's BlueBuyCallbackFactory created for the maker, on a Blue Market that lends the loan asset and holds supply"
+  if (!read.ok) return providerFailure('callback', read.error, required)
+  const findings = callbackFindings(read.value, { callback, loanAsset: config.loanAsset })
+  const observed = {
+    findings,
+    totalSupplyAssets: read.value.totalSupplyAssets,
+    totalSupplyShares: read.value.totalSupplyShares
+  }
+  const failed =
+    findings.some(finding => finding !== 'empty-market') ||
+    (startup && findings.includes('empty-market'))
+  if (findings.length === 0) return { name: 'callback', status: 'passed', observed, required }
+  return {
+    name: 'callback',
+    status: failed ? 'failed' : 'warning',
+    observed,
+    required,
+    remediation: findings.some(finding => CALLBACK_IDENTITY_FINDINGS.has(finding))
+      ? "create the callback for the maker with the chain's BlueBuyCallbackFactory and configure its address"
+      : findings.includes('loan-asset')
+        ? 'configure a Blue Market whose loan token is the loan asset'
+        : 'configure a Blue Market that already holds supply'
+  }
+}
+
+/**
+ * Reports what the signer does with the inflows sells and redemptions pay it. It reads nothing:
+ * the funding policy reads the signer's balance at every world read.
+ * @param config - The funding mode and how the bot signs.
+ * @returns `not-required` when neither mode is on, in read-only mode, which has no signer and logs
+ * each funding act as the maker's, and in return mode with a local signer, which is the maker and
+ * so already receives every inflow; otherwise `passed`, naming the mode, who receives inflows and
+ * the mode's minimum.
+ */
+export const topUpCheck = (
+  config: Pick<SetupCheckConfig, 'funding' | 'signerMode'>
+): SetupCheck => {
+  const { funding, signerMode } = config
+  const required = 'only with callback.minimumSupplyAssets or returnInflows'
+  const local = signerMode !== 'aws'
+  if (funding === undefined || signerMode === 'read-only' || (funding.mode === 'return' && local))
+    return {
+      name: 'top-up',
+      status: 'not-required',
+      observed: {
+        ...(funding && { mode: funding.mode }),
+        reason:
+          funding === undefined
+            ? 'sells and redemptions pay the maker'
+            : signerMode === 'read-only'
+              ? 'read-only: no signer, so funding acts are logged as the maker would make them'
+              : 'a local signer is the maker, which already receives every inflow'
+      },
+      required
+    }
+  return {
+    name: 'top-up',
+    status: 'passed',
+    observed:
+      funding.mode === 'return'
+        ? {
+            mode: 'return',
+            receiver: 'maker',
+            returns: "the signer's whole loan-asset balance",
+            minimumReturnAssets: funding.minimumReturnAssets
+          }
+        : {
+            mode: 'supply',
+            receiver: local ? 'maker' : 'signer',
+            minimumSupplyAssets: funding.minimumSupplyAssets,
+            ...(local && {
+              reason:
+                "a local signer is the maker: its own balance is supplied once an earlier run's offers are cancelled for good"
+            })
+          },
+    required
+  }
 }
 
 /**

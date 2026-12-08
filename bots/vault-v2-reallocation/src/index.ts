@@ -71,8 +71,6 @@ async function main() {
     context: { bot: 'vault-v2-reallocation', chainId: config.chainId }
   })
 
-  // Every read goes through the deployless lens (one eth_call per pass), so the HTTP transport has
-  // nothing to batch.
   const client = createDeploylessClient({
     chain: config.chain,
     rpcUrl: config.rpcUrl,

@@ -1,4 +1,5 @@
-import type { Address, Hex } from 'viem'
+import type { blueMarketParamsAbi } from '@morpho-org/morpho-sdk/abis'
+import type { AbiParameterToPrimitiveType, Address, Hex } from 'viem'
 
 import { withActiveSpan } from '@repo/telemetry'
 
@@ -9,6 +10,7 @@ import { SetupCheckAbortedError, SetupFailedError } from '../../errors'
 import { operatorErrorName } from '../monitoring/operator-error-name.utils'
 import {
   booksCheck,
+  callbackCheck,
   capture,
   captureSigner,
   chainCheck,
@@ -19,6 +21,7 @@ import {
   readOnlySignerCheck,
   sameAddress,
   setupResult,
+  topUpCheck,
   unsafeOffersStatus
 } from './setup-check.utils'
 
@@ -47,6 +50,8 @@ export type SetupCheck = {
     | 'signer-authorization'
     | 'loan-allowance'
     | 'ratifier'
+    | 'callback'
+    | 'top-up'
     | 'books'
     | 'reference'
     | 'offers'
@@ -68,6 +73,25 @@ export type SetupCheckReport = {
   /** Every check, in stable operator-facing order. */
   checks: SetupCheck[]
 }
+
+/** A configured `BlueBuyCallback` and the Morpho Blue Market it withdraws a fill from. */
+export type BlueCallbackConfig = {
+  /** Callback address; readiness requires the registry's factory to have created it for the maker. */
+  address: Address
+  /** Morpho Blue Market id, equal to the id `marketParams` hash to. */
+  blueMarketId: Hex
+  /** The market's params as Blue stores them, read once when configuration loads. */
+  marketParams: AbiParameterToPrimitiveType<typeof blueMarketParamsAbi>
+}
+
+/**
+ * What the signer does with the inflows sells and redemptions pay it: `supply` parks them in the
+ * callback's Blue Market, and `return` hands them back to the maker, each once they reach its
+ * minimum.
+ */
+export type FundingConfig =
+  | Readonly<{ mode: 'supply'; minimumSupplyAssets: bigint }>
+  | Readonly<{ mode: 'return'; minimumReturnAssets: bigint }>
 
 /** Validated configuration required to evaluate quoter readiness on a supported chain. */
 export type SetupCheckConfig = {
@@ -104,6 +128,10 @@ export type SetupCheckConfig = {
   debt?: ReadonlyMap<Hex, LadderDebtConfig>
   /** Ladder markets' `sellOnlyFrom`, keyed by market; each must come 300 s before maturity. */
   sellOnlyFrom?: ReadonlyMap<Hex, bigint>
+  /** The configured Blue callback and its market; omitted when none is configured. */
+  callback?: BlueCallbackConfig
+  /** What the signer does with its inflows; omitted when neither the top-up nor return mode is on. */
+  funding?: FundingConfig
 }
 
 /** API and onchain facts used to validate one configured Midnight Market. */
@@ -134,6 +162,24 @@ export type LoanCollateralSetup = {
   enterGateOpen: boolean
   /** Whether the market has reached maturity, after which its debt waits on the operator. */
   matured: boolean
+}
+
+/** Facts about a configured Blue callback and its market, as setup reads them. */
+export type CallbackSetup = {
+  /** Whether the registry's callback factory reports it created the callback. */
+  registered: boolean
+  /** Whether the callback's runtime is the pinned `BlueBuyCallback` build. */
+  pinnedBuild: boolean
+  /** Whether the pinned build's `OWNER` is the maker; `false` when the build differs. */
+  ownerMatches: boolean
+  /** Whether its `MIDNIGHT` is the configured Midnight; `false` when the build differs. */
+  midnightMatches: boolean
+  /** Whether its `BLUE` is this chain's Morpho Blue; `false` when the build differs. */
+  blueMatches: boolean
+  /** The Blue Market's total supply in assets. */
+  totalSupplyAssets: bigint
+  /** The Blue Market's total supply shares. */
+  totalSupplyShares: bigint
 }
 
 /**
@@ -190,6 +236,15 @@ export interface SetupStateService {
    * @returns Whether the delegate is authorized for the maker.
    */
   getAuthorization(maker: Address, delegate: Address): Promise<boolean>
+  /**
+   * Reads a Blue callback's factory registration and runtime identity, and its market's supply.
+   * Independent contract reads should run concurrently with `Promise.all`.
+   * @param maker - Maker the callback must belong to.
+   * @param callback - Configured callback address.
+   * @param blueMarketId - Morpho Blue Market the callback withdraws from.
+   * @returns Sanitized registration, runtime and market-supply facts.
+   */
+  getCallback(maker: Address, callback: Address, blueMarketId: Hex): Promise<CallbackSetup>
   /** Cross-checks one Midnight Market. @param id - Midnight Market identifier. @returns Cross-checked API and onchain market facts. */
   getBook(id: Hex): Promise<BookSetup>
   /** Checks historical reference-market readability. @returns Archive-readability and exact reference-market identity facts. */
@@ -327,6 +382,13 @@ export class SetupCheckService {
     const referenceChainIdRead = this.referenceRequired
       ? capture(() => this.state.getReferenceChainId(), 'archive-rpc')
       : Promise.resolve(undefined)
+    const callback = this.config.callback
+    const callbackRead =
+      callback === undefined
+        ? Promise.resolve(undefined)
+        : capture(() =>
+            this.state.getCallback(this.config.maker, callback.address, callback.blueMarketId)
+          )
     const reads = await Promise.all([
       capture(() => this.state.getChainId()),
       referenceChainIdRead,
@@ -335,8 +397,11 @@ export class SetupCheckService {
       makerSigns
         ? capture(() => this.state.getNativeBalance(this.config.maker))
         : Promise.resolve(undefined),
-      capture(() => this.state.getLoanAllowance(this.config.maker, this.config.loanAsset)),
+      this.config.callback === undefined
+        ? capture(() => this.state.getLoanAllowance(this.config.maker, this.config.loanAsset))
+        : Promise.resolve(undefined),
       capture(() => this.state.getRatifier(this.config.maker, this.config.ratifier)),
+      callbackRead,
       Promise.all(bookReads.map(async book => ({ ...book, response: await book.response }))),
       referenceRead,
       capture(() => this.state.inspectOffers(this.config.maker), 'morpho-api'),
@@ -358,6 +423,7 @@ export class SetupCheckService {
       nativeBalance,
       allowance,
       ratifier,
+      callbackSetup,
       books,
       reference,
       offers,
@@ -474,9 +540,17 @@ export class SetupCheckService {
                 required: this.config.nativeReserve,
                 remediation: `fund the configured maker with native token to at least ${this.config.nativeReserve}`
               })
-    const allowanceCheck = !allowance.ok
-      ? providerFailure('loan-allowance', allowance.error, { spender: this.config.midnight })
-      : loanAllowanceCheck(allowance.value, this.config, startup)
+    const allowanceCheck =
+      allowance === undefined
+        ? {
+            name: 'loan-allowance' as const,
+            status: 'not-required' as const,
+            observed: { reason: 'the Blue callback funds every buy' },
+            required: 'only without a callback'
+          }
+        : !allowance.ok
+          ? providerFailure('loan-allowance', allowance.error, { spender: this.config.midnight })
+          : loanAllowanceCheck(allowance.value, this.config, startup)
     const ratifierRequired = {
       listed: true,
       deployed: true,
@@ -546,6 +620,8 @@ export class SetupCheckService {
       signerAuthorizationCheck,
       allowanceCheck,
       ratifierCheck,
+      callbackCheck(this.config, callbackSetup, startup),
+      topUpCheck(this.config),
       booksCheck(this.config, books),
       referenceCheck,
       offersCheck,

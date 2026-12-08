@@ -34,10 +34,12 @@ const prepare = (
   offer = desiredOffer,
   {
     config = { minimumRateBps: 700n, maximumRateBps: 2_000n },
-    v0OfferGroupIds = []
+    v0OfferGroupIds = [],
+    callback
   }: {
     config?: { minimumRateBps: bigint; maximumRateBps: bigint }
     v0OfferGroupIds?: readonly Hex[]
+    callback?: Parameters<typeof prepareBootstrap>[0]['callback']
   } = {}
 ) =>
   prepareBootstrap({
@@ -46,7 +48,8 @@ const prepare = (
     config,
     maker,
     ratifier,
-    v0OfferGroupIds
+    v0OfferGroupIds,
+    callback
   })
 
 /** What a publication would carry: the offer, its exact tick and cap, and the kept reserve. */
@@ -112,6 +115,26 @@ describe('prepareBootstrap', () => {
         v0OfferGroupIds: [bootGroup]
       })
     ).toEqual({
+      offer: desiredOffer,
+      retainedGroupId: bootGroup
+    })
+  })
+
+  test('never keeps a configured V0 group once a callback funds buys, since it pulls from the wallet', () => {
+    const callback = {
+      address: '0x9999999999999999999999999999999999999999',
+      marketParams: {
+        loanToken: '0x3333333333333333333333333333333333333333',
+        collateralToken: '0x5555555555555555555555555555555555555555',
+        oracle: '0x6666666666666666666666666666666666666666',
+        irm: '0x8888888888888888888888888888888888888888',
+        lltv: 860_000_000_000_000_000n
+      }
+    } as const
+    expect(() =>
+      prepare(reading(owned(100n)), desiredOffer, { v0OfferGroupIds: [bootGroup], callback })
+    ).toThrow(expect.objectContaining({ operation: 'unowned-group' }))
+    expect(prepare(reading(owned(100n)), desiredOffer, { callback })).toEqual({
       offer: desiredOffer,
       retainedGroupId: bootGroup
     })

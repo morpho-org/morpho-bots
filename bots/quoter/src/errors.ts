@@ -2,6 +2,7 @@ import type { MarketReport } from './application/engine/market-report'
 import type { Read } from './application/engine/readings'
 import type { OperatorAdapterOperation } from './application/monitoring/operator-error-name.utils'
 import type { SetupCheckReport } from './application/setup/setup-check.service'
+import type { InflowReturnFailureReport } from './infrastructure/invalidation/inflow-return'
 import type { OfferInvalidationFailureReport } from './infrastructure/invalidation/offer-invalidation'
 
 /** Carries a failed read through a derivation, so the derivation fails with that same read. */
@@ -37,6 +38,32 @@ export class OfferInvalidationFailedError extends Error {
   constructor(readonly report: OfferInvalidationFailureReport) {
     super('Offer invalidation failed')
     this.name = 'OfferInvalidationFailedError'
+  }
+}
+
+/** Signals that `return-inflows` refused or stopped short; its report says why and what it saw. */
+export class InflowReturnFailedError extends Error {
+  /**
+   * Creates the failure with what the run last saw, and for a refusal the step that clears it.
+   * @param report - The reason, what the run saw, and the failure's name, with no provider
+   * messages, URLs, or credentials.
+   */
+  constructor(readonly report: InflowReturnFailureReport) {
+    super(InflowReturnFailedError.messageFor(report))
+    this.name = 'InflowReturnFailedError'
+  }
+
+  /** A refusal names the step that clears it; a failed read only asks for another run. */
+  private static messageFor({ reason, errorName }: InflowReturnFailureReport) {
+    if (reason === 'revocation-unproven' && errorName !== undefined)
+      return "Could not read the signer's Midnight authorization or the revocation transaction: run return-inflows again"
+    if (reason === 'revocation-unproven')
+      return "No final revocation of the signer by the maker is proven: check that --revocation is this chain's revocation transaction and MAKER_ADDRESS is this chain's maker; otherwise revoke the signer on Midnight, wait until the revocation is final, and run return-inflows again with --revocation set to its transaction hash"
+    if (reason === 'loan-asset-mismatch')
+      return "LOAN_ASSET_ADDRESS isn't proven to be the loan token of the configured Markets and the callback's Blue Market: check it and MARKET_IDS, then run return-inflows again"
+    if (reason === 'ledger-open')
+      return "The signer's ledger holds offers an earlier run left open, which a revoked signer can't cancel: see the README"
+    return 'Inflow return failed'
   }
 }
 
@@ -427,6 +454,10 @@ export type ProviderOperation =
   | 'ratifier-midnight'
   | 'ratifier-root'
   | 'ratifier-authorization'
+  | 'callback-registry'
+  | 'callback-code'
+  | 'callback-market'
+  | 'callback-market-params'
   | 'market-listing'
   | 'market-collaterals'
   | 'book-market'

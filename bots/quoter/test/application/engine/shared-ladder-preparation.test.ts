@@ -2,6 +2,8 @@ import type { IMarket } from '@morpho-org/midnight-sdk'
 import type { Hex } from 'viem'
 
 import { MarketUtils } from '@morpho-org/midnight-sdk'
+import { blueBuyCallbackData } from '@repo/validators'
+import { zeroAddress } from 'viem'
 import { describe, expect, test } from 'vitest'
 
 import type { SharedPreparationReading } from '../../../src/application/engine/shared-ladder-preparation'
@@ -100,6 +102,7 @@ const prepare = (
     reading?: SharedPreparationReading
     cancellationFits?: (groups: readonly Hex[]) => boolean
     configs?: Parameters<typeof prepareSharedLadder>[0]['configs']
+    callback?: Parameters<typeof prepareSharedLadder>[0]['callback']
   } = {}
 ) =>
   prepareSharedLadder({
@@ -109,7 +112,8 @@ const prepare = (
     maker,
     ratifier,
     v0OfferGroupIds: [],
-    cancellationFits: parameters.cancellationFits ?? (() => true)
+    cancellationFits: parameters.cancellationFits ?? (() => true),
+    callback: parameters.callback
   })
 
 describe('prepareSharedLadder', () => {
@@ -130,6 +134,38 @@ describe('prepareSharedLadder', () => {
         [true, 20n]
       ])
     }
+  })
+
+  test('names the callback on every member’s buys with one market’s params, and on no sell', () => {
+    const callback = {
+      address: '0x9999999999999999999999999999999999999999' as Hex,
+      marketParams: {
+        loanToken: marketA.params.loanToken,
+        collateralToken: '0x5555555555555555555555555555555555555555' as Hex,
+        oracle: '0x6666666666666666666666666666666666666666' as Hex,
+        irm: '0x8888888888888888888888888888888888888888' as Hex,
+        lltv: 860_000_000_000_000_000n
+      }
+    }
+    const prepared = prepare(
+      {
+        buys: [quote(a, 'higher', buys), quote(b, 'higher', buys)],
+        [`sells:${a}`]: [quote(a, 'lower', [{ index: 0, rateBps: 400n, assets: 5n }])]
+      },
+      { callback }
+    )
+    const offers = prepared.publication!.tree.offers
+    expect(
+      new Set(
+        offers.filter(offer => offer.buy).map(offer => `${offer.callback}:${offer.callbackData}`)
+      )
+    ).toEqual(new Set([`${callback.address}:${blueBuyCallbackData(callback.marketParams)}`]))
+    expect(
+      offers.filter(offer => offer.buy).map(offer => MarketUtils.toId(offer.market).toLowerCase())
+    ).toEqual(expect.arrayContaining([a, b]))
+    expect(
+      offers.filter(offer => !offer.buy).map(offer => [offer.callback, offer.callbackData])
+    ).toEqual([[zeroAddress, '0x']])
   })
 
   test('signs a member’s buys to expire the second before its sell-only date', () => {

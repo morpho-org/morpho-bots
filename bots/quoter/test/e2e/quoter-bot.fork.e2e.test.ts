@@ -11,16 +11,10 @@ import {
   Tree
 } from '@morpho-org/midnight-sdk'
 import { morphoViemExtension } from '@morpho-org/morpho-sdk'
-
-const discardingJournal = {
-  sink: { append: async () => {}, finalize: async () => {} },
-  capacityBytes: 100_000_000
-}
 import { getChainAddress } from '@morpho-org/morpho-ts'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { createWalletClient, erc20Abi, http, publicActions, toFunctionSelector } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { base } from 'viem/chains'
@@ -60,12 +54,18 @@ import {
   repayTakerDebt,
   takeMakerLend
 } from './fork-actions'
+import {
+  discardingJournal,
+  finalizeHead,
+  followHead,
+  until,
+  WALL_CLOCK_LEAD_SECONDS,
+  whileMining
+} from './kernel-harness'
 import { startRouterApi, stopRouterApi } from './router-api'
 import { setupMaker } from './setup-maker'
 
 const PINNED_FORK_TIMESTAMP = 1_784_589_348n
-/** How far the pinned wall clock runs ahead of the fork's head, as a node's clock runs past its blocks. */
-const WALL_CLOCK_LEAD_SECONDS = 150n
 const PINNED_WALL_TIMESTAMP = PINNED_FORK_TIMESTAMP + WALL_CLOCK_LEAD_SECONDS
 const DELEGATED_SIGNER = privateKeyToAccount(
   '0x5de4111afa1c4b3ebab8959708c3fe2503b7e5146ff7e53ecf0c8d132d13e5de'
@@ -189,67 +189,6 @@ const jsonBigint = (_: string, value: unknown) =>
 
 /** Engines a test started; each is abandoned before the fork is reverted or the ledger reset. */
 const writers: QuoterEngine[] = []
-
-/**
- * Pins the wall clock {@link WALL_CLOCK_LEAD_SECONDS} past the head again. Anvil adds a second per
- * mined block, so a clock that stayed pinned would fall behind the head as the suite mines.
- */
-const followHead = async (handle: AnvilHandle) => {
-  const { timestamp } = await handle.client.getBlock({ blockTag: 'latest' })
-  vi.setSystemTime(new Date(Number(timestamp + WALL_CLOCK_LEAD_SECONDS) * 1_000))
-}
-
-/** How far Anvil's `safe` block trails its head; automine adds no block without a transaction. */
-const ANVIL_SAFE_LAG_BLOCKS = 32
-
-/**
- * Makes every transaction so far safe, as a fresh enrollment needs before the kernel takes a
- * nonce, without mining while a one-shot command then reads the world.
- */
-const finalizeHead = async (handle: AnvilHandle) => {
-  await handle.client.mine({ blocks: ANVIL_SAFE_LAG_BLOCKS })
-  await followHead(handle)
-}
-
-/**
- * Mines while `work` runs, failing after `ms`. The kernel's start waits for the signer's nonce to
- * be safe ({@link ANVIL_SAFE_LAG_BLOCKS}), and a clean stop for its cancellations to be final.
- */
-const whileMining = async <T>(
-  handle: AnvilHandle,
-  work: Promise<T>,
-  { what, ms = 120_000 }: { what: string; ms?: number }
-) => {
-  const miner = setInterval(
-    () =>
-      void handle.client
-        .mine({ blocks: 1 })
-        .then(() => followHead(handle))
-        .catch(() => {}),
-    250
-  )
-  let deadline: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), ms)
-      })
-    ])
-  } finally {
-    clearTimeout(deadline)
-    clearInterval(miner)
-  }
-}
-
-/** Deadlines run on the monotonic clock, since the suite pins `Date`. */
-const until = async (done: () => boolean, what: string, ms = 120_000) => {
-  const deadline = performance.now() + ms
-  while (!done()) {
-    if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await sleep(25)
-  }
-}
 
 type Strategy = 'ladder' | 'bootstrap'
 type Completed = Extract<MonitoringEvent, { event: 'cycle.completed' }>

@@ -4,6 +4,7 @@ import { ecrecoverRatifierAbi, midnightAbi, setterRatifierAbi } from '@morpho-or
 import { blueAbi } from '@morpho-org/morpho-sdk/abis'
 import { restructure } from '@morpho-org/morpho-sdk/utils'
 import { getChainAddress } from '@morpho-org/morpho-ts'
+import { BlueBuyCallbackFactoryAbi } from '@repo/contracts'
 import { blockTimeMs } from '@repo/kit'
 import {
   erc20Abi,
@@ -17,13 +18,18 @@ import {
 
 import type {
   BookSetup,
+  CallbackSetup,
   LoanCollateralSetup,
   SetupStateService
 } from '../../application/setup/setup-check.service'
 import type { SupportedChainId } from '../../config/supported-chains.utils'
 import type { JsonRequest } from '../provider/http-json.utils'
 
-import { ratifierRuntimeHash, ratifierType } from '../../config/supported-chains.utils'
+import {
+  blueBuyCallbackBuild,
+  ratifierRuntimeHash,
+  ratifierType
+} from '../../config/supported-chains.utils'
 import { ProviderResponseError, OfferGroupsReadError } from '../../errors'
 import { findBlockAtOrBefore } from '../provider/historical-block.utils'
 import { readMakerOfferGroups } from '../provider/offer-groups.utils'
@@ -31,6 +37,7 @@ import { executeProviderRead } from '../provider/provider-read.utils'
 import {
   addressValue,
   apiMarkets,
+  blueBuyCallbackImmutables,
   borrowTermsFromContract,
   DEFAULT_REQUEST_TIMEOUT_MS,
   invertedMarketIds,
@@ -321,6 +328,71 @@ export class ViemSetupStateService implements SetupStateService {
       midnightMatches: isAddressEqual(ratifierMidnight, this.options.midnight),
       surfaceMatches,
       authorized
+    }
+  }
+
+  /**
+   * Reads a Blue callback's registration with the chain's registry factory, the immutables its
+   * runtime embeds when it is the pinned build, and its Blue Market's supply.
+   * @param maker - Maker the callback must belong to.
+   * @param callback - Configured callback address.
+   * @param blueMarketId - Morpho Blue Market the callback withdraws from.
+   * @returns Whether the factory registered it, whether its runtime is the pinned build, whether
+   * that build's owner, Midnight and Blue are the maker, the configured Midnight and this chain's
+   * Blue, and the market's total supply in assets and shares.
+   * @throws `ProviderReadError` on a sanitized RPC rejection, or `ProviderResponseError` for a
+   * malformed registration or market response.
+   * @remarks Read-only. Registration, runtime-code and market reads run concurrently through
+   * `Promise.all`. The factory and Blue come from the pinned address registry.
+   */
+  async getCallback(maker: Address, callback: Address, blueMarketId: Hex): Promise<CallbackSetup> {
+    const chainId = this.options.chainId
+    const blue = getChainAddress(chainId, 'morpho')
+    const [registered, code, marketResponse] = await Promise.all([
+      executeProviderRead('rpc', 'callback-registry', () =>
+        this.chain.readContract({
+          address: getChainAddress(chainId, 'midnightBlueBuyCallbackFactory'),
+          abi: BlueBuyCallbackFactoryAbi,
+          functionName: 'isBlueBuyCallback',
+          args: [callback]
+        })
+      ),
+      executeProviderRead('rpc', 'callback-code', () => this.chain.getCode({ address: callback })),
+      executeProviderRead('rpc', 'callback-market', () =>
+        this.chain.readContract({
+          address: blue,
+          abi: blueAbi,
+          functionName: 'market',
+          args: [blueMarketId]
+        })
+      )
+    ])
+    if (typeof registered !== 'boolean') {
+      throw new ProviderResponseError(
+        'rpc',
+        'callback-registry',
+        'BlueBuyCallbackFactory isBlueBuyCallback response must be boolean'
+      )
+    }
+    const market = objectValue(
+      Array.isArray(marketResponse)
+        ? restructure(marketResponse, { abi: blueAbi, name: 'market', args: [blueMarketId] })
+        : marketResponse,
+      'Morpho Blue callback market state'
+    )
+    const immutables =
+      code === undefined
+        ? undefined
+        : blueBuyCallbackImmutables(code, blueBuyCallbackBuild(chainId))
+    return {
+      registered,
+      pinnedBuild: immutables !== undefined,
+      ownerMatches: immutables !== undefined && isAddressEqual(immutables.owner, maker),
+      midnightMatches:
+        immutables !== undefined && isAddressEqual(immutables.midnight, this.options.midnight),
+      blueMatches: immutables !== undefined && isAddressEqual(immutables.blue, blue),
+      totalSupplyAssets: uint128Value(market.totalSupplyAssets, 'callback-market'),
+      totalSupplyShares: uint128Value(market.totalSupplyShares, 'callback-market')
     }
   }
 

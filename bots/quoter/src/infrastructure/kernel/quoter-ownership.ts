@@ -4,7 +4,7 @@ import type { Address, Hex } from 'viem'
 import { type Offer, Tree } from '@morpho-org/midnight-sdk'
 import { parseIntentId } from '@repo/controller'
 import { decodeLedger, validateLedger } from '@repo/kernel'
-import { kernelLedgerAccount } from '@repo/kit'
+import { kernelLedgerAccount, kernelLedgerName } from '@repo/kit'
 import { midnightCommitmentGroup, midnightCommitmentId } from '@repo/validators'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -85,6 +85,18 @@ export const kernelGroups = (
     return [{ groupId, state: entry.state, offers, ...(workflow ? { workflow } : {}) }]
   })
 
+/** A ledger file's text, decoded and validated as the kernel's start validates it. */
+const validLedger = (text: string, chainId: number, account: Address) => {
+  let ledger: ReturnType<typeof validateLedger>
+  try {
+    ledger = validateLedger(decodeLedger(text), { chainId, account })
+  } catch {
+    throw new StrategyStateVersionError()
+  }
+  if (typeof ledger === 'string') throw new LedgerRefusedError(ledger)
+  return ledger
+}
+
 /**
  * Reads one maker's open kernel entries from every ledger for a chain, for runs with no kernel.
  * @param chainId - Configured chain.
@@ -109,19 +121,16 @@ export const readLedgerEntries = async (
   }
   const stored: DurableEntry[] = []
   for (const name of names) {
-    let ledger: ReturnType<typeof validateLedger>
+    let account: Address | undefined
+    let text: string
     try {
-      const account = kernelLedgerAccount(chainId, name)
+      account = kernelLedgerAccount(chainId, name)
       if (account === undefined) continue
-      ledger = validateLedger(decodeLedger(await readFile(join(root, name), 'utf8')), {
-        chainId,
-        account
-      })
+      text = await readFile(join(root, name), 'utf8')
     } catch {
       throw new StrategyStateVersionError()
     }
-    if (typeof ledger === 'string') throw new LedgerRefusedError(ledger)
-    stored.push(...Object.values(ledger.entries))
+    stored.push(...Object.values(validLedger(text, chainId, account).entries))
   }
   const entries: Record<string, DurableEntry> = {}
   for (const entry of stored) {
@@ -150,3 +159,31 @@ export const readLedgerGroups = async (
   directory?: string
 ): Promise<KernelGroup[]> =>
   kernelGroups(Object.values(await readLedgerEntries(chainId, maker, directory)))
+
+/**
+ * Reads every entry in one signer's kernel ledger for a chain, whichever maker it names, as that
+ * signer's next kernel start loads them.
+ * @param chainId - Configured chain.
+ * @param signer - The signer whose ledger is read.
+ * @param directory - State directory override used by tests.
+ * @returns The ledger's entries by id; none when the signer has no ledger.
+ * @throws `StrategyStateVersionError` when the ledger cannot be read or decoded, and
+ * `LedgerRefusedError` when the kernel's validation refuses it.
+ */
+export const readSignerLedgerEntries = async (
+  chainId: number,
+  signer: Address,
+  directory?: string
+) => {
+  let text: string
+  try {
+    text = await readFile(
+      join(strategyStateDirectory(directory), kernelLedgerName(chainId, signer)),
+      'utf8'
+    )
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw new StrategyStateVersionError()
+  }
+  return validLedger(text, chainId, signer).entries
+}

@@ -75,23 +75,18 @@ Accrual moves every amount between reads without changing it, so only a read in 
 wants something different refuses an act still in flight. A reallocation creates no commitment, so
 the kernel's exposure model treats it as neutral; only its gas is reserved.
 
-**All three cap levels are enforced in sizing** — per-market cap ids plus the adapter-level
-(`"this"`) and per-collateral cap ids. Headroom is measured from the ACCRUED position (each leg
-trues `allocation(id)` up to it before the contract's cap check; the aggregate pools add every
-market's accrual drift on top of the stored allocation), a relative cap of exactly WAD is honored
-as the contract's no-constraint sentinel, and capacity freed by the plan's own deallocations
-(executed first) is credited back. A 99.99% buffer absorbs accrual between read and mined
-execution. A binding aggregate cap shrinks the plan instead of producing a sim-revert loop.
+Sizing enforces all three cap levels: each market's cap, the adapter-level (`"this"`) cap and the
+per-collateral cap. A deposit stops at 99.99% of each cap (`CAP_BUFFER_WAD`), measured from the
+accrued position, and capacity the plan's own deallocations free is credited back. A binding
+aggregate cap shrinks the plan instead of reverting in simulation. No leg aims a market above 99.9%
+utilization (`MAX_TARGET_UTILIZATION`), and a move that ceiling leaves empty is not sent that pass.
+The TSDoc of those constants and of `getCapHeadroom` in [src/math.ts](./src/math.ts), and of
+`createReconciler` in [src/strategies/reconcile.ts](./src/strategies/reconcile.ts), gives the
+reasons and the trimming rules.
 
-Every strategy target is additionally clamped to a **99.9% utilization ceiling**
-(`MAX_TARGET_UTILIZATION`): a target at/above 100% (a degenerate AdaptiveCurveIRM inversion on a
-decayed market, or a bad-debt aggregate) would size a deallocation to the market's entire free
-liquidity — exact to the snapshot and unrealizable one accrual later. The clamp changes a leg's
-size, never its side: a move the clamp leaves empty or backwards is dropped, and the min-delta
-gates measure the utilization each TRIMMED leg actually realizes — a clearing move cut to a
-fragment by the budget or the cap pools cannot arm a plan. One corollary: a withdrawal out of a
-zero-borrow market realizes no utilization change, so an empty-market exit only ships alongside a
-leg that clears the threshold on its own merits.
+The min-delta thresholds judge the move each leg realizes after the budget and the cap pools trim
+it, not its full-size target. A withdrawal from a market with no borrows moves no rate, so such a
+leg needs a counterpart that clears the threshold on its own.
 
 Signing is default-deny in depth. The signer policy admits only value-0 `multicall(bytes[])` calls to
 whitelisted vaults. The kernel's `vaultV2ReallocationValidator` then decodes every inner call exactly:
@@ -137,7 +132,6 @@ docker-compose):
 | `CHAIN_ID`                                                | yes      | —                       | 1 or 8453                                                                                                                                         |
 | `RPC_URL`                                                 | yes      | —                       | reads, simulation, sends                                                                                                                          |
 | `RPC_URL_FALLBACK`                                        | no       | —                       | failover endpoint                                                                                                                                 |
-| `MAX_DEPLOYLESS_BATCH_SIZE`                               | no       | —                       | Caps one chunk's `eth_call` data in bytes                                                                                                         |
 | `REALLOCATOR_PRIVATE_KEY`                                 | yes      | —                       | allocator EOA                                                                                                                                     |
 | `VAULT_WHITELIST`                                         | yes      | —                       | comma-separated VaultV2 addresses; must be non-empty                                                                                              |
 | `STRATEGY`                                                | no       | `equalize-utilizations` | or `apy-range`                                                                                                                                    |
@@ -146,16 +140,17 @@ docker-compose):
 | `MIN_UTILIZATION_DELTA_BIPS`                              | no       | `250`                   | strategy-config overrides win                                                                                                                     |
 | `ALLOW_IDLE_REALLOCATION`                                 | no       | `true`                  | `apy-range` only                                                                                                                                  |
 | `DRY_RUN`                                                 | no       | `false`                 | plan + simulate + log, never submit                                                                                                               |
-| `MAX_FEE_GWEI`                                            | yes      | —                       | signer policy and kernel fee ceiling                                                                                                              |
-| `KERNEL_STATE_DIR`                                        | yes      | —                       | kernel ledger directory; must survive a restart                                                                                                   |
-| `JOURNAL_RUN_CAP_BYTES`                                   | yes      | —                       | bytes, at least 64 MiB: a run's journal file at this size stops the bot cleanly                                                                   |
-| `KERNEL_ENROLLMENT`                                       | yes      | —                       | `enrolling` on first start, then `enrolled`                                                                                                       |
-| `FINALITY_<CHAIN_ID>`                                     | yes      | —                       | `safe`, `finalized`, or a positive block depth: the block the kernel treats as final on that chain, e.g. `FINALITY_8453=safe`                     |
-| `BUILD_REVISION` / `BUILD_IMAGE_TAG`                      | yes      | —                       | the source revision and image the journal names; the Dockerfile bakes them in from build args                                                     |
 | `LOG_LEVEL`                                               | no       | `info`                  | debug/info/warn/error                                                                                                                             |
 | `BETTERSTACK_SOURCE_TOKEN` / `BETTERSTACK_INGESTING_HOST` | no       | —                       | both set = ship logs                                                                                                                              |
 | `BETTERSTACK_HEARTBEAT_URL`                               | no       | —                       | 60s heartbeat                                                                                                                                     |
 | `CPU_PROFILE`                                             | no       | —                       | `on` adds a 10 s CPU profile, logged as `process.profile`, every 15 min and on a 200 ms loop stall; `process.health` logs every minute regardless |
+
+The bot also reads the kernel settings, all required but the last: `MAX_FEE_GWEI`,
+`FINALITY_<CHAIN_ID>`, `KERNEL_ENROLLMENT`, `KERNEL_STATE_DIR`, `JOURNAL_RUN_CAP_BYTES`,
+`BUILD_REVISION`, `BUILD_IMAGE_TAG` and `MAX_DEPLOYLESS_BATCH_SIZE`.
+[Settings](../../framework/kernel/OPERATING.md#settings) describes each. The bot reads no
+`MAX_SPEND_ETH` or `MAX_GAS_LIMIT`, so one transaction's spend bound is `MAX_FEE_GWEI` times
+15,000,000 gas.
 
 Per-vault / per-market APY ranges and min-delta thresholds are **checked-in curator policy** in
 [src/strategy-config.ts](./src/strategy-config.ts) (market > vault > env-default precedence). The
@@ -178,17 +173,12 @@ volume for the kernel's ledger):
 cd bots/vault-v2-reallocation && BUILD_REVISION=$(git rev-parse HEAD) docker compose up --build
 ```
 
-Set `KERNEL_ENROLLMENT_<id>=enrolling` for a chain's first start and `enrolled` for every start
-after it, so a lost ledger refuses to start instead of starting blank. A fresh `enrolling` start
-also waits in `starting`, signing nothing, until the account's nonce at the chain's `safe` block
-matches its latest one. Switch to `enrolled` only once the bot logs `kernel.running` and
-`KERNEL_STATE_DIR` holds `kernel-<id>-<account>.json`: before that the kernel has written no ledger,
-and an `enrolled` restart refuses. Finality must lag the head by less than the kernel's 10-minute
-reorg window, at least 128 blocks (128 on mainnet, 3,000 on Base), so mainnet's `finalized` fits: the
-kernel refuses to start past it, and holds finality with one `kernel.alarm` if it falls behind while
-running. An RPC outage longer than the window ends the run: the bot logs `kernel.stopped` at error
-with `outcome: unsafe` and exits 1, and Compose restarts it into the current window with no
-operator step.
+Compose suffixes each chain's settings, so set `KERNEL_ENROLLMENT_<id>`, not `KERNEL_ENROLLMENT`:
+`enrolling` for a chain's first start and `enrolled` for every start after it, as
+[Enrollment](../../framework/kernel/OPERATING.md#enrollment) says. Mainnet's `finalized` block fits
+inside its 128-block reorg window. A new head more than the window past the last one, as after a
+long RPC outage, ends the run, and Compose restarts it into the current window with no operator step
+([Finality and the reorg window](../../framework/kernel/OPERATING.md#finality-and-the-reorg-window)).
 
 ### Ramp-up (recommended)
 
@@ -206,7 +196,7 @@ direction/collateral/lltv/assets), `reallocation.sim_revert`, `reallocation.dry_
 per-read `tick.end` counters (`blockNumber`, `vaults`, `skipped_inflight`, `missing_role`,
 `adapter_changed`, `reallocations_found`, `sim_reverts`, `dry_runs`, `broadcast`, `errors`, and the
 kernel's `oldestPendingMs`, `pendingAtCeiling` and `waitingMaxFeePerGasWei`, described in
-[controller SPEC §3](../../framework/controller/SPEC.md)), the framework's
+[At the ceiling](../../framework/kernel/OPERATING.md#at-the-ceiling)), the framework's
 `act.submitted` / `act.dropped` / `backoff.*` / `kernel.*` events,
 and the `tx.*` / `signer.balance` events. Preparations and sends finish after the read that started
 them, so `sim_reverts`, `dry_runs` and `broadcast` count what finished since the previous

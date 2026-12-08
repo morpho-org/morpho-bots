@@ -18,8 +18,11 @@ import {
   midnightRedemption,
   midnightTreeWitness
 } from '@repo/validators'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { decodeFunctionData, size, zeroAddress } from 'viem'
+import { decodeFunctionData, erc20Abi, size, zeroAddress } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -345,10 +348,15 @@ const heldHosting = (
   chain: HeldChain,
   {
     store,
-    simulate = () => true
-  }: { store: MemoryStore; simulate?: (payload: TxPayload) => boolean | Promise<boolean> }
+    simulate = () => true,
+    signer = maker
+  }: {
+    store: MemoryStore
+    simulate?: (payload: TxPayload) => boolean | Promise<boolean>
+    signer?: Address
+  }
 ): NonNullable<Parameters<typeof startQuoterEngine>[0]['kernel']> => ({
-  config: quoterKernelConfig(config, maker),
+  config: quoterKernelConfig(config, signer),
   store,
   chain,
   effects: {
@@ -416,6 +424,37 @@ const setterPreparation =
   }
 
 /** The quoter on a held chain, with a reference the trace moves and a tree per preparation. */
+/** What a scenario run quotes: the ladder, or nothing in a run that only returns inflows. */
+const runMode = (returnInflows?: true) =>
+  returnInflows
+    ? { strategies: { ladder: false, bootstrap: false }, returnInflows }
+    : { strategies: { ladder: true, bootstrap: false } }
+
+const scenarioConfig = async (
+  scenario: Record<string, string>,
+  { callback, returnInflows }: Readonly<{ callback?: true; returnInflows?: true }>
+) =>
+  callback
+    ? ConfigService.load(
+        {
+          ...scenario,
+          CALLBACK_ADDRESS: '0x5555555555555555555555555555555555555555',
+          CALLBACK_BLUE_MARKET_ID: `0x${'ab'.repeat(32)}`
+        },
+        {
+          cwd: await mkdtemp(join(tmpdir(), 'quoter-stages-')),
+          readBlueMarketParams: async () => ({
+            loanToken: loanAsset,
+            collateralToken: zeroAddress,
+            oracle: zeroAddress,
+            irm: zeroAddress,
+            lltv: 0n
+          }),
+          returnInflows
+        }
+      )
+    : ConfigService.from(scenario, { returnInflows })
+
 const quoter = async (
   overrides: Readonly<{
     store?: MemoryStore
@@ -436,8 +475,11 @@ const quoter = async (
       maturity?: bigint
       bookFails?: Hex
     }
-    /** Environment beside the scenario's own. */
-    environment?: Readonly<Record<string, string>>
+    /** Environment beside the scenario's own; `undefined` removes a key. */
+    environment?: Readonly<Record<string, string | undefined>>
+    /** The kernel's account, when not the maker. */
+    signer?: Address
+    signerCash?: Parameters<typeof startQuoterEngine>[0]['signerCash']
     /** Whether a transaction simulates successfully; every one does by default. */
     simulate?: (payload: TxPayload) => boolean | Promise<boolean>
     borrowing?: boolean
@@ -464,8 +506,13 @@ const quoter = async (
     ladderFields?: Readonly<Record<string, string>>
     /** The continuous fee cap each market's buy accepts; none by default. */
     continuousFeeCap?: (marketId: Hex) => bigint
+    /** A Blue callback every buy names, with the top-up off unless the environment sets it. */
+    callback?: true
+    /** Quotes nothing and only returns the signer's inflows, as `return-inflows` runs. */
+    returnInflows?: true
   }> = {}
 ) => {
+  const others = overrides.others ?? []
   const ladder = environment.LADDER_MARKETS.replace(
     '"loopIntervalSeconds":"1"',
     `"loopIntervalSeconds":"${overrides.pollSeconds ?? 1}"`
@@ -475,7 +522,7 @@ const quoter = async (
   )
   const markets = [
     JSON.parse(ladder)[0],
-    ...(overrides.others ?? []).map(id => ({
+    ...others.map(id => ({
       ...JSON.parse(ladder)[0],
       marketId: id
     }))
@@ -487,14 +534,10 @@ const quoter = async (
         : item
     )
   const { marketId: _, ...sharedFields } = markets[0]
-  const config = ConfigService.from({
+  const scenario = {
     ...environment,
     ...overrides.environment,
-    MARKET_IDS: [
-      marketId,
-      ...(overrides.shared ? [memberId] : []),
-      ...(overrides.others ?? [])
-    ].join(','),
+    MARKET_IDS: [marketId, ...(overrides.shared ? [memberId] : []), ...others].join(','),
     LADDER_MARKETS: JSON.stringify(
       overrides.shared
         ? {
@@ -503,12 +546,13 @@ const quoter = async (
             markets: [
               { marketId },
               { marketId: memberId },
-              ...(overrides.others ?? []).map(id => ({ marketId: id, sharedLendBudget: false }))
+              ...others.map(id => ({ marketId: id, sharedLendBudget: false }))
             ]
           }
         : markets
     )
-  })
+  }
+  const config = await scenarioConfig(scenario, overrides)
   const chain = overrides.chain ?? new HeldChain()
   const store = overrides.store ?? new MemoryStore()
   const clock = overrides.clock ?? { at: Date.now() }
@@ -590,12 +634,14 @@ const quoter = async (
     }
   })
   const validated = vi.fn(async () => {})
+  const run = runMode(overrides.returnInflows)
   const notices: { intentId: string; notice: string; reason?: string }[] = []
   const advances: { intentId: string; stage: number; block: number }[] = []
   const stops: MonitoringEvent[] = []
   const setups: MonitoringEvent[] = []
   const cycles: MonitoringEvent[] = []
   const redemptions: MonitoringEvent[] = []
+  const funding: MonitoringEvent[] = []
   const engine: QuoterEngine = await startQuoterEngine({
     config,
     clients: createReadClients(config),
@@ -608,8 +654,13 @@ const quoter = async (
       },
       capacityBytes: 100_000_000
     },
-    strategies: { ladder: true, bootstrap: false },
-    kernel: heldHosting(config, chain, { store, simulate: overrides.simulate }),
+    ...run,
+    kernel: heldHosting(config, chain, {
+      store,
+      simulate: overrides.simulate,
+      ...(overrides.signer && { signer: overrides.signer })
+    }),
+    ...(overrides.signerCash && { signerCash: overrides.signerCash }),
     world: reads(overrides.held),
     references,
     adapters: {
@@ -632,6 +683,7 @@ const quoter = async (
       if (event.event === 'cycle.completed') cycles.push(event)
       if (event.event === 'position.redeemed') redemptions.push(event)
       if (event.event.startsWith('setup.')) setups.push(event)
+      if (event.event.startsWith('funding.')) funding.push(event)
     },
     now: () => clock.at
   })
@@ -650,6 +702,7 @@ const quoter = async (
     setups,
     cycles,
     redemptions,
+    funding,
     setRate: (next: bigint) => {
       rate = next
     }
@@ -2521,6 +2574,64 @@ describe('borrowing books across cancellation and publication', () => {
     expect(adopted.every(e => e.state === 'retired' || e.state === 'revoking')).toBe(true)
     expect(restarted.engine.kernelState()!.lifecycle.kind).toBe('running')
   })
+
+  test('a one-shot restart with debt mode removed and nothing to quote settles only once the kernel withdrew the prior borrowing tree', async () => {
+    const run = await ratifying({ borrowing: true })
+    run.chain.mine()
+    await published(run)
+    run.chain.finalize()
+    await until(
+      () => Object.values(run.kernel().nonces).every(n => n.resolution !== undefined),
+      'publication finality'
+    )
+    await run.engine.abandon()
+    running = []
+    const midnight = getChainAddress(CHAIN_ID, 'midnight')
+    const before = {
+      withdrawals: run.chain.sentTo(midnight).length,
+      ratifications: run.chain.sentTo(setter).length
+    }
+    let simulating = false
+    const release = Promise.withResolvers<void>()
+    let started = false
+    const restart = quoter({
+      store: run.store,
+      chain: run.chain,
+      clock: run.clock,
+      until: 'settled',
+      held: { maturity: NOW },
+      simulate: async payload => {
+        if (payload.to.toLowerCase() === midnight.toLowerCase()) {
+          simulating = true
+          await release.promise
+        }
+        return true
+      }
+    })
+    void restart.then(() => (started = true))
+
+    await until(() => simulating, "the kernel's withdrawal simulating")
+    await sleep(300)
+    expect(started).toBe(false)
+    expect(run.chain.sentTo(midnight)).toHaveLength(before.withdrawals)
+    release.resolve()
+    await until(
+      () => run.chain.sentTo(midnight).length > before.withdrawals,
+      "the kernel's withdrawal"
+    )
+    run.chain.mine()
+    const restarted = await restart
+    running.push(restarted.engine)
+    await restarted.engine.settled
+
+    const adopted = Object.values(restarted.engine.kernelState()!.entries).filter(e => e.adopted)
+    expect(adopted.some(e => Object.keys(e.spec.resources).some(r => r.startsWith('debt:')))).toBe(
+      true
+    )
+    expect(adopted.every(e => e.state === 'retired' || e.neutralizedAt !== undefined)).toBe(true)
+    expect(restarted.notices.filter(n => n.intentId.startsWith('startup#'))).toEqual([])
+    expect(run.chain.sentTo(setter)).toHaveLength(before.ratifications)
+  })
 })
 
 type LiveLine = Readonly<{ event: string; fields: Record<string, unknown> }>
@@ -3457,5 +3568,160 @@ describe('a desk that wants to replace while another desk writes the book', () =
       []
     )
     expect(run.engine.kernelState()?.lifecycle.kind).toBe('running')
+  })
+})
+
+describe('the signer returning its inflows to the maker', () => {
+  /** A kernel account apart from the maker, as a delegate signs; its key is never used here. */
+  const signer: Address = '0x2222222222222222222222222222222222222222'
+  const RETURNING = { RETURN_INFLOWS: 'true', RETURN_INFLOWS_MINIMUM_ASSETS: '1' }
+  const transferred = (chain: HeldChain, hash: string) => {
+    const { functionName, args } = decodeFunctionData({
+      abi: erc20Abi,
+      data: chain.payloads.get(hash)!.data as Hex
+    })
+    expect(functionName).toBe('transfer')
+    return args as readonly [Address, bigint]
+  }
+  /** The signer's balance: `inflows` less every transfer the chain mined. */
+  const balance = (chain: HeldChain, inflows: { at: bigint }) => async () => ({
+    cashBalance:
+      inflows.at -
+      chain
+        .sentTo(loanAsset)
+        .filter(hash => chain.mined.has(hash))
+        .reduce((sum, hash) => sum + transferred(chain, hash)[1], 0n)
+  })
+  const returning = async (
+    inflows: { at: bigint },
+    overrides: Readonly<{ simulate?: (payload: TxPayload) => boolean }> = {}
+  ) => {
+    const chain = new HeldChain()
+    const run = await scheduled(
+      quoter({
+        ...overrides,
+        chain,
+        environment: RETURNING,
+        signer,
+        signerCash: balance(chain, inflows)
+      })
+    )
+    running.push(run.engine)
+    return run
+  }
+
+  test('refuses a one-shot run whose sells would pay the signer while the top-up is on', async () => {
+    await expect(
+      quoter({
+        callback: true,
+        environment: { CALLBACK_MINIMUM_SUPPLY_ASSETS: '1' },
+        signer,
+        until: 'settled'
+      })
+    ).rejects.toMatchObject({
+      field: 'CALLBACK_MINIMUM_SUPPLY_ASSETS',
+      reason: 'conflict'
+    })
+  })
+
+  test('returns the whole balance in one transfer at a time, while the book is published', async () => {
+    const inflows = { at: 30n }
+    const run = await returning(inflows)
+    await until(() => run.chain.sentTo(loanAsset).length === 1, 'the return')
+    expect(transferred(run.chain, run.chain.sentTo(loanAsset)[0]!)).toEqual([maker, 30n])
+    await until(() => run.chain.sentTo(setter).length === 1, 'the ratification beside it')
+    const polled = run.cycles.length
+    await until(() => run.cycles.length >= polled + 3, 'three more polls')
+    expect(run.chain.sentTo(loanAsset)).toHaveLength(1)
+
+    run.chain.mine()
+    await until(
+      () => run.funding.some(event => event.event === 'funding.act'),
+      'the return to settle'
+    )
+    await until(
+      () =>
+        run.funding.some(
+          event => event.event === 'funding.observed' && event.reason === 'nothing-to-return'
+        ),
+      'the empty balance'
+    )
+
+    inflows.at += 5n
+    await until(() => run.chain.sentTo(loanAsset).length === 2, 'the next return')
+    expect(transferred(run.chain, run.chain.sentTo(loanAsset)[1]!)).toEqual([maker, 5n])
+    expect(run.engine.kernelState()!.lifecycle.kind).toBe('running')
+  })
+
+  test('builds no market and sends only the transfer to the maker in a run that only returns, though the top-up is set', async () => {
+    const chain = new HeldChain()
+    const run = await scheduled(
+      quoter({
+        chain,
+        callback: true,
+        environment: { CALLBACK_MINIMUM_SUPPLY_ASSETS: '1', RETURN_INFLOWS_MINIMUM_ASSETS: '1' },
+        signer,
+        signerCash: balance(chain, { at: 30n }),
+        returnInflows: true
+      })
+    )
+    running.push(run.engine)
+    await until(() => run.chain.sentTo(loanAsset).length === 1, 'the return')
+    run.chain.mine()
+    await until(
+      () =>
+        run.funding.some(
+          event => event.event === 'funding.observed' && event.reason === 'nothing-to-return'
+        ),
+      'the empty balance'
+    )
+
+    expect(transferred(run.chain, run.chain.sentTo(loanAsset)[0]!)).toEqual([maker, 30n])
+    expect([...run.chain.payloads.values()].map(payload => payload.to)).toEqual([loanAsset])
+    expect(
+      new Set(
+        run.funding.flatMap(event =>
+          event.event === 'funding.observed' || event.event === 'funding.act' ? [event.mode] : []
+        )
+      )
+    ).toEqual(new Set(['return']))
+    expect(run.prepare).not.toHaveBeenCalled()
+    expect(run.sharedPrepare).not.toHaveBeenCalled()
+    expect(run.cycles).toEqual([])
+  })
+
+  test('refuses a run that only returns beside a strategy', async () => {
+    const config = ConfigService.from({ ...environment, ...RETURNING })
+    await expect(
+      startQuoterEngine({
+        config,
+        clients: createReadClients(config),
+        journal: { sink: { append: async () => {}, finalize: async () => {} }, capacityBytes: 1 },
+        strategies: { ladder: true, bootstrap: false },
+        returnInflows: true
+      })
+    ).rejects.toMatchObject({ name: 'QuoterTransactionError', operation: 'configuration' })
+  })
+
+  test('reports a transfer that fails, halts nothing, and decides again from the next read', async () => {
+    const transfers = { allowed: false }
+    const run = await returning(
+      { at: 30n },
+      {
+        simulate: payload =>
+          payload.to.toLowerCase() === loanAsset.toLowerCase() ? transfers.allowed : true
+      }
+    )
+    await until(
+      () => run.funding.some(event => event.event === 'funding.act' && event.status === 'failed'),
+      'the failed return'
+    )
+    await until(() => run.chain.sentTo(setter).length === 1, 'the ratification beside it')
+    expect(run.chain.sentTo(loanAsset)).toHaveLength(0)
+
+    transfers.allowed = true
+    run.chain.mine()
+    await until(() => run.chain.sentTo(loanAsset).length === 1, 'the return on a later read')
+    expect(run.engine.kernelState()!.lifecycle.kind).toBe('running')
   })
 })

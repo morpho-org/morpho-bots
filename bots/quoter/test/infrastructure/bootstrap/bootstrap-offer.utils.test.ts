@@ -2,6 +2,8 @@ import type { Address, Hex } from 'viem'
 
 import { InvalidOfferParameterError, TickLib, type IMarketParams } from '@morpho-org/midnight-sdk'
 import { MathLib } from '@morpho-org/morpho-ts'
+import { marketParamsAbi } from '@morpho-org/morpho-ts/abis/marketParams'
+import { encodeAbiParameters, zeroAddress } from 'viem'
 import { describe, expect, test } from 'vitest'
 
 import {
@@ -116,6 +118,36 @@ describe('face acquired by a fully taken bootstrap offer', () => {
       expect(taken.cash).toBeLessThanOrEqual(cash)
     }
   )
+})
+
+describe('a bootstrap offer funded by a Blue callback', () => {
+  const blueMarket = {
+    loanToken: '0x3333333333333333333333333333333333333333' as Address,
+    collateralToken: '0x5555555555555555555555555555555555555555' as Address,
+    oracle: '0x6666666666666666666666666666666666666666' as Address,
+    irm: '0x8888888888888888888888888888888888888888' as Address,
+    lltv: 860_000_000_000_000_000n
+  }
+  const create = (callback?: { address: Address; marketParams: typeof blueMarket }) =>
+    createBootstrapOffer({
+      offer: { marketId, assets: faceLimit, rateBps: 500n, referenceObservationId: 'static:500' },
+      market: { params: marketParams(now + 365n * DAY), tickSpacing: 4, continuousFee: 0 },
+      maker,
+      ratifier,
+      now,
+      ...(callback && { callback })
+    })
+
+  test('names the callback with the Blue Market params onBuy decodes, and none without one', () => {
+    const address: Address = '0x9999999999999999999999999999999999999999'
+    const funded = create({ address, marketParams: blueMarket })
+    expect([funded.buy, funded.callback, funded.callbackData]).toEqual([
+      true,
+      address,
+      encodeAbiParameters([marketParamsAbi], [blueMarket])
+    ])
+    expect([create().callback, create().callbackData]).toEqual([zeroAddress, '0x'])
+  })
 })
 
 describe('bootstrap offer rate range', () => {

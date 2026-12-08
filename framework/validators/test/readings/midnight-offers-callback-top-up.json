@@ -1,0 +1,134 @@
+{
+  "midnight-offers@5": {
+    "a callback-funded ladder paying the signer": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [
+          {
+            "id": "midnight:0x81c9235bf1cfb76791f0d11ff744f46bd2c79402b9ec4f2209826145fceb2f71",
+            "exposure": "broadcast",
+            "resources": {
+              "loan:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "1000000n"
+            },
+            "cap": "1000000n",
+            "expiry": "1798815600n",
+            "neutralizer": {
+              "kind": "tx",
+              "to": "0xAdedD8ab6dE832766Fedf0FaC4992E5C4D3EA18A",
+              "data": "0xf01fc06c81c9235bf1cfb76791f0d11ff744f46bd2c79402b9ec4f2209826145fceb2f7100000000000000000000000000000000ffffffffffffffffffffffffffffffff00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "value": "0n"
+            }
+          },
+          {
+            "id": "midnight:0xd481ffe1ecccc1f72f4e57b95a793701484e7e8480504ff506bd18d9a76d168b",
+            "exposure": "broadcast",
+            "resources": {},
+            "cap": "1000000n",
+            "expiry": "1798815600n",
+            "neutralizer": {
+              "kind": "tx",
+              "to": "0xAdedD8ab6dE832766Fedf0FaC4992E5C4D3EA18A",
+              "data": "0xf01fc06cd481ffe1ecccc1f72f4e57b95a793701484e7e8480504ff506bd18d9a76d168b00000000000000000000000000000000ffffffffffffffffffffffffffffffff00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "value": "0n"
+            }
+          }
+        ],
+        "exposes": [],
+        "carries": [],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a publish of a callback-funded ladder": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [],
+        "exposes": [
+          "midnight:0x81c9235bf1cfb76791f0d11ff744f46bd2c79402b9ec4f2209826145fceb2f71",
+          "midnight:0xd481ffe1ecccc1f72f4e57b95a793701484e7e8480504ff506bd18d9a76d168b"
+        ],
+        "carries": [
+          "0x45a2b8f953c71ef5b572a7cf662b0da4b955f3f2a5e15095f15cec34f0ed6246022dfbcaf4fa58d781a502145cd9018ace361f5c1a107e3b53757e32edb3da571b"
+        ],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a release of a callback-funded ladder": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [],
+        "exposes": [
+          "midnight:0x81c9235bf1cfb76791f0d11ff744f46bd2c79402b9ec4f2209826145fceb2f71",
+          "midnight:0xd481ffe1ecccc1f72f4e57b95a793701484e7e8480504ff506bd18d9a76d168b"
+        ],
+        "carries": [
+          "0x45a2b8f953c71ef5b572a7cf662b0da4b955f3f2a5e15095f15cec34f0ed6246022dfbcaf4fa58d781a502145cd9018ace361f5c1a107e3b53757e32edb3da571b"
+        ],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a release of a ladder whose buy offers name no callback": {
+      "claims": true,
+      "reading": {
+        "ok": false,
+        "reason": "buy offer does not name the configured callback"
+      }
+    },
+    "a setter ratification of a callback-funded ladder": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [
+          {
+            "id": "midnight:0x1c7b5f4b8930da05d2ca7c86f2bbe42a50852bc620dcd8a7668c53ea9f67452c",
+            "exposure": "inclusion",
+            "resources": {
+              "loan:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "1000000n"
+            },
+            "cap": "1000000n",
+            "expiry": "1798815600n",
+            "neutralizer": {
+              "kind": "tx",
+              "to": "0xAdedD8ab6dE832766Fedf0FaC4992E5C4D3EA18A",
+              "data": "0xf01fc06c1c7b5f4b8930da05d2ca7c86f2bbe42a50852bc620dcd8a7668c53ea9f67452c00000000000000000000000000000000ffffffffffffffffffffffffffffffff00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "value": "0n"
+            }
+          },
+          {
+            "id": "midnight:0x4c4eb171d36651225452036b38ef42a8baa208f03a74a8e3989eac80d449c002",
+            "exposure": "inclusion",
+            "resources": {},
+            "cap": "1000000n",
+            "expiry": "1798815600n",
+            "neutralizer": {
+              "kind": "tx",
+              "to": "0xAdedD8ab6dE832766Fedf0FaC4992E5C4D3EA18A",
+              "data": "0xf01fc06c4c4eb171d36651225452036b38ef42a8baa208f03a74a8e3989eac80d449c00200000000000000000000000000000000ffffffffffffffffffffffffffffffff00000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "value": "0n"
+            }
+          }
+        ],
+        "exposes": [],
+        "carries": [],
+        "retires": [],
+        "consumes": {}
+      }
+    },
+    "a setter-ratified publish of a callback-funded ladder": {
+      "claims": true,
+      "reading": {
+        "ok": true,
+        "creates": [],
+        "exposes": [],
+        "carries": [],
+        "retires": [],
+        "consumes": {}
+      }
+    }
+  }
+}

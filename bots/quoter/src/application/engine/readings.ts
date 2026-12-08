@@ -41,11 +41,19 @@ export type LadderReading = Readonly<{
   market?: Read<LadderMarketState>
 }>
 
+/** With a callback, the maker's wallet balance and the parked position its buys are sized from. */
+export type ParkedReport = Readonly<{
+  cashBalanceAssets: bigint
+  parkedAssets: bigint
+  parkedLiquidityAssets: bigint
+}>
+
 /** One bootstrap market's position at one block. */
 export type BootstrapReading = Readonly<{
   strategy: 'bootstrap'
   marketId: Hex
   block: number
+  parked?: ParkedReport
   position: Read<
     BootstrapPosition & {
       debt: bigint

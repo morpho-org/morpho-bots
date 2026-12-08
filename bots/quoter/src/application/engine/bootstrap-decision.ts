@@ -188,12 +188,13 @@ const decide = (input: BootstrapInput, derived: { planned?: Planned }): Decision
   const at = (decision: DecisionWithDetail): DecisionWithDetail => decision
 
   if (!reading.position.ok) {
-    const guard = reading.position.adapterOperation === 'loss-factor-read'
+    const { errorName, adapterOperation } = reading.position
     const report: Classification = {
       status: 'failed',
-      stage: guard ? 'guard-read' : 'position-read',
+      stage: adapterOperation === 'loss-factor-read' ? 'guard-read' : 'position-read',
       invalidated: ids.length > 0,
-      errorName: reading.position.errorName
+      errorName,
+      ...(adapterOperation && { adapterOperation })
     }
     return ids.length > 0
       ? at({
@@ -230,6 +231,7 @@ const bootstrapFacts = (input: BootstrapInput, planned: Planned | undefined): Bo
     bounds: { minimumRateBps: config.minimumRateBps, maximumRateBps: config.maximumRateBps },
     creditTargetAssets: config.creditTarget,
     ...(reading.position.ok ? { creditAssets: reading.position.value.credit } : {}),
+    ...(reading.parked ? { parked: reading.parked } : {}),
     ...(rate ? { referenceRateBps: rate.rateBps, ...targetOf(config, rate) } : {}),
     ...(diagnostics ? { diagnostics } : {})
   }
@@ -297,7 +299,10 @@ const decided = (
   }
 }
 
-/** Whether wallet cash or the remaining allowance, the `cash-balance` cap, shrank the offer. */
+/**
+ * Whether the cash buys can draw, the `cash-balance` cap, shrank the offer: wallet cash or the
+ * remaining allowance, or the parked position while a callback funds buys.
+ */
 const boundBySpendableCash = (diagnostics: BootstrapDecisionDiagnostics | undefined) =>
   diagnostics?.cap === 'cash-balance' && diagnostics.cappedAssets < diagnostics.requestedAssets
 

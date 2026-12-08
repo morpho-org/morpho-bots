@@ -2,16 +2,21 @@ import type { Command } from '@repo/kernel'
 import type { Address, Hex } from 'viem'
 
 import { EcrecoverRatifierUtils, Offer, Payload, Tree } from '@morpho-org/midnight-sdk'
+import { blueAbi } from '@morpho-org/morpho-sdk/abis'
 import { getChainAddress } from '@morpho-org/morpho-ts'
 import { midnightPublicationPlan, midnightRedemption } from '@repo/validators'
-import { zeroAddress } from 'viem'
+import { decodeFunctionData, erc20Abi, maxUint256, zeroAddress } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, test, vi } from 'vitest'
 
 import type { Act } from '../../../src/application/engine/decision'
 
 import { UnplannedPublicationError } from '../../../src/errors'
-import { quoterMaterializer, quoterSteps } from '../../../src/infrastructure/engine/quoter-plans'
+import {
+  fundingSteps,
+  quoterMaterializer,
+  quoterSteps
+} from '../../../src/infrastructure/engine/quoter-plans'
 import { DRY_SIGNATURE } from '../../../src/infrastructure/kernel/dry-world'
 
 const CHAIN = 8453
@@ -262,5 +267,66 @@ describe('quoterSteps', () => {
     expect(quoterSteps(signing, redemption)).toStrictEqual([
       { kind: 'tx', payload: midnightRedemption(CHAIN, maker.address, { market, units: 40n }) }
     ])
+    const signer: Address = '0x8888888888888888888888888888888888888888'
+    expect(quoterSteps({ ...signing, signer, receiver: signer }, redemption)).toStrictEqual([
+      {
+        kind: 'tx',
+        payload: midnightRedemption(CHAIN, maker.address, { market, units: 40n, receiver: signer })
+      }
+    ])
+  })
+})
+
+describe('fundingSteps', () => {
+  const blue = getChainAddress(CHAIN, 'morpho')
+  const callback: Address = '0x9999999999999999999999999999999999999999'
+  const blueMarket = {
+    loanToken: market.loanToken,
+    collateralToken: market.collateralParams[0]!.token,
+    oracle: market.collateralParams[0]!.oracle,
+    irm: '0x8888888888888888888888888888888888888888' as Address,
+    lltv: 860_000_000_000_000_000n
+  }
+  const supplying = { mode: 'supply', chainId: CHAIN, callback, market: blueMarket } as const
+  const call = (step: ReturnType<typeof fundingSteps>[number]) => {
+    const { to, data, value } = step.payload as { to: Address; data: Hex; value: bigint }
+    return { to, value, ...decodeFunctionData({ abi: [...erc20Abi, ...blueAbi], data }) }
+  }
+
+  test('approves Blue for the maximum on the market loan token', () => {
+    const [step] = fundingSteps(supplying, {
+      operation: 'approve',
+      assets: maxUint256,
+      identity: 'a'
+    })
+    expect(call(step!)).toMatchObject({
+      to: market.loanToken,
+      value: 0n,
+      functionName: 'approve',
+      args: [blue, maxUint256]
+    })
+  })
+
+  test('supplies by assets for the callback, with no callback data', () => {
+    const [step] = fundingSteps(supplying, { operation: 'supply', assets: 150n, identity: 's' })
+    expect(call(step!)).toMatchObject({
+      to: blue,
+      value: 0n,
+      functionName: 'supply',
+      args: [blueMarket, 150n, 0n, callback, '0x']
+    })
+  })
+
+  test('transfers to the maker in return mode', () => {
+    const [step] = fundingSteps(
+      { mode: 'return', chainId: CHAIN, maker: maker.address, loanToken: market.loanToken },
+      { operation: 'return', assets: 7n, identity: 'r' }
+    )
+    expect(call(step!)).toMatchObject({
+      to: market.loanToken,
+      value: 0n,
+      functionName: 'transfer',
+      args: [maker.address, 7n]
+    })
   })
 })

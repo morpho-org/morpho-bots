@@ -6,13 +6,14 @@ import { TickLib } from '@morpho-org/midnight-sdk'
 import type { BootstrapOffer, ValidBootstrapConfig } from '../../domain/position-bootstrap'
 import type { BootstrapCrossBookOffer } from '../../infrastructure/bootstrap/bootstrap-cross-book.utils'
 import type { BootstrapAdapters } from '../../infrastructure/bootstrap/production-bootstrap'
+import type { BlueCallbackConfig } from '../setup/setup-check.service'
 import type { PreparationReading } from './world'
 
 import { BootstrapAdapterError } from '../../errors'
 import { resolveBootstrapProspectiveOffer } from '../../infrastructure/bootstrap/bootstrap-cross-book.utils'
 import { createBootstrapOffer } from '../../infrastructure/bootstrap/bootstrap-offer.utils'
 import { bootstrapMarketGroupIds } from '../../infrastructure/bootstrap/bootstrap-spread.utils'
-import { bootstrapActiveGroups } from './bootstrap-state'
+import { bootstrapActiveGroups, refuseV0GroupUnderCallback } from './bootstrap-state'
 import { completeBook } from './complete-book'
 import { exposureGroups } from './exposure'
 
@@ -28,14 +29,16 @@ type PreparedBootstrap =
 /**
  * Resolves the exact offer a bootstrap replacement publishes, from one {@link PreparationReading}
  * of the complete book, as if the market's groups were already cancelled; a live group whose
- * remaining assets, tick, and fee cap already match it is kept instead.
+ * remaining assets, tick, and fee cap already match it is kept instead, but never a configured V0
+ * group while a callback funds buys ({@link refuseV0GroupUnderCallback}).
  * @param parameters - The preparation reading, the prepare request, rate bounds, maker, ratifier,
- * and configured V0 group ids.
+ * configured V0 group ids, and the configured Blue callback the offer names, if any.
  * @returns Nothing to publish, the live group to keep, or the offer to publish with its reserve.
  * @throws `BootstrapAdapterError` when the inventory or book fails closed
  * (`missing-owned-group-intent`, `cash-capped-buy-group`, `group-ownership-state`,
  * `group-consumption-read`, `shared-group-reconciliation`), a configured V0 group the replacement
- * would leave takeable beside it (`unowned-group`), the rate range holds no tick
+ * would leave takeable beside it, which includes any live one while a callback funds buys
+ * (`unowned-group`), the rate range holds no tick
  * (`rate-window-empty`, `rate-out-of-range`), or a repriced offer still crosses (`negative-spread`).
  */
 export const prepareBootstrap = (parameters: {
@@ -45,6 +48,7 @@ export const prepareBootstrap = (parameters: {
   maker: Address
   ratifier: Address
   v0OfferGroupIds: readonly Hex[]
+  callback: Pick<BlueCallbackConfig, 'address' | 'marketParams'> | undefined
 }): PreparedBootstrap => {
   const { reading, request, config, maker } = parameters
   const { marketId, desiredOffer } = request
@@ -58,6 +62,11 @@ export const prepareBootstrap = (parameters: {
     timestamp: now
   })
   const marketGroupIds = bootstrapMarketGroupIds(activeGroups, marketId)
+  refuseV0GroupUnderCallback({
+    callback: parameters.callback !== undefined,
+    groupIds: marketGroupIds,
+    v0OfferGroupIds: parameters.v0OfferGroupIds
+  })
   const book = completeBook({
     marketId,
     maker,
@@ -74,6 +83,7 @@ export const prepareBootstrap = (parameters: {
       market,
       maker,
       ratifier: parameters.ratifier,
+      callback: parameters.callback,
       now,
       exactTick,
       minimumRateBps: config.minimumRateBps,

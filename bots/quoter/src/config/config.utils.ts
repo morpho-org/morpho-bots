@@ -10,6 +10,8 @@ import {
 } from '@repo/kit'
 import { getAddress, isAddress, isHex, parseGwei, size } from 'viem'
 
+import type { FundingConfig } from '../application/setup/setup-check.service'
+
 import { MAX_LOSS_FACTOR } from '../domain/loss-factor'
 import { ConfigValidationError } from '../errors'
 import { parseBytes32 } from './market-collections'
@@ -287,6 +289,85 @@ export const referenceLookbackSecondsValue = (environment: Environment) => {
 export const optionalBytes32Value = (environment: Environment, name: string) => {
   const value = environment[name]?.trim()
   return value ? parseBytes32(value, name) : undefined
+}
+
+/**
+ * Reads the configured Blue callback and the Morpho Blue Market it withdraws from.
+ * @param environment - Environment map containing `CALLBACK_ADDRESS` and `CALLBACK_BLUE_MARKET_ID`.
+ * @returns The checksummed callback address and normalized market id, or `undefined` when both are
+ * unset or blank.
+ * @throws `ConfigValidationError` when only one is set, or either is malformed.
+ */
+export const callbackTargetValue = (environment: Environment) => {
+  const address = environment.CALLBACK_ADDRESS?.trim()
+  const blueMarketId = environment.CALLBACK_BLUE_MARKET_ID?.trim()
+  if (!address && !blueMarketId) return undefined
+  if (!address || !blueMarketId) {
+    throw new ConfigValidationError(
+      address ? 'CALLBACK_BLUE_MARKET_ID' : 'CALLBACK_ADDRESS',
+      'missing',
+      'CALLBACK_ADDRESS and CALLBACK_BLUE_MARKET_ID (callback.address and callback.blueMarketId) must be set together'
+    )
+  }
+  return {
+    address: parseAddress(address, 'CALLBACK_ADDRESS'),
+    blueMarketId: parseBytes32(blueMarketId, 'CALLBACK_BLUE_MARKET_ID')
+  }
+}
+
+/**
+ * Reads what the signer does with the inflows sells and redemptions pay it: supply them to the
+ * callback once they reach `CALLBACK_MINIMUM_SUPPLY_ASSETS`, or return them to the maker once they
+ * reach `RETURN_INFLOWS_MINIMUM_ASSETS` while `RETURN_INFLOWS` is `true` or the run is
+ * `return-inflows`.
+ * @param environment - Environment map to inspect.
+ * @param returnInflows - Whether the run is `return-inflows`, in return mode whatever is set.
+ * @returns `{ mode: 'supply', minimumSupplyAssets }`, `{ mode: 'return', minimumReturnAssets }`,
+ * or `undefined` when neither mode is set or blank, or `RETURN_INFLOWS` is `false`.
+ * @throws `ConfigValidationError` when a minimum is not a positive integer, the supply minimum
+ * names no callback, `RETURN_INFLOWS` is not `true` or `false`, both modes are set, return mode
+ * has no return minimum, or a return minimum is set outside return mode.
+ */
+export const fundingValue = (
+  environment: Environment,
+  returnInflows = false
+): FundingConfig | undefined => {
+  const minimum = environment.CALLBACK_MINIMUM_SUPPLY_ASSETS?.trim()
+  const returning = environment.RETURN_INFLOWS?.trim()
+  if (returning && returning !== 'true' && returning !== 'false')
+    throw new ConfigValidationError(
+      'RETURN_INFLOWS',
+      'invalid-boolean',
+      'RETURN_INFLOWS must be true or false'
+    )
+  if (minimum && returning === 'true')
+    throw new ConfigValidationError(
+      'RETURN_INFLOWS',
+      'conflict',
+      'RETURN_INFLOWS (returnInflows) cannot be combined with CALLBACK_MINIMUM_SUPPLY_ASSETS (callback.minimumSupplyAssets)'
+    )
+  if (returnInflows || returning === 'true')
+    return {
+      mode: 'return',
+      minimumReturnAssets: positiveBigIntValue(environment, 'RETURN_INFLOWS_MINIMUM_ASSETS')
+    }
+  if (environment.RETURN_INFLOWS_MINIMUM_ASSETS?.trim())
+    throw new ConfigValidationError(
+      'RETURN_INFLOWS_MINIMUM_ASSETS',
+      'conflict',
+      'RETURN_INFLOWS_MINIMUM_ASSETS (returnInflowsMinimumAssets) applies only in return mode: set RETURN_INFLOWS (returnInflows) to true, or remove it'
+    )
+  if (!minimum) return undefined
+  if (callbackTargetValue(environment) === undefined)
+    throw new ConfigValidationError(
+      'CALLBACK_MINIMUM_SUPPLY_ASSETS',
+      'missing',
+      'CALLBACK_MINIMUM_SUPPLY_ASSETS (callback.minimumSupplyAssets) requires callback.address and callback.blueMarketId'
+    )
+  return {
+    mode: 'supply',
+    minimumSupplyAssets: positiveBigIntValue(environment, 'CALLBACK_MINIMUM_SUPPLY_ASSETS')
+  }
 }
 
 /**

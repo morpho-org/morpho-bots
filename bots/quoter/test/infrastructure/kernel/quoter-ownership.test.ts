@@ -15,7 +15,8 @@ import { describe, expect, test } from 'vitest'
 import { LedgerRefusedError, StrategyStateVersionError } from '../../../src/errors'
 import {
   readLedgerEntries,
-  readLedgerGroups
+  readLedgerGroups,
+  readSignerLedgerEntries
 } from '../../../src/infrastructure/kernel/quoter-ownership'
 import { ledgerText } from '../../fixtures/kernel-ledger'
 
@@ -176,6 +177,24 @@ describe('readLedgerEntries', () => {
         await expect(readLedgerEntries(CHAIN, makerA, directory)).rejects.toBeInstanceOf(
           StrategyStateVersionError
         )
+      }
+    )
+  })
+})
+
+describe('readSignerLedgerEntries', () => {
+  test("reads every entry in the signer's ledger, whichever maker it names, and none without one", async () => {
+    const ledger = decodeLedger(ledgerOf(makerB, signerA).text)
+    await withLedgers(
+      {
+        [`kernel-${CHAIN}-${signerA.toLowerCase()}.json`]: ledgerOf(makerB, signerA).text,
+        [`kernel-${CHAIN}-${signerB}.json`]: ledgerOf(makerA, signerB).text
+      },
+      async directory => {
+        expect(await readSignerLedgerEntries(CHAIN, signerA, directory)).toStrictEqual(
+          ledger.entries
+        )
+        expect(await readSignerLedgerEntries(1, signerA, directory)).toStrictEqual({})
       }
     )
   })

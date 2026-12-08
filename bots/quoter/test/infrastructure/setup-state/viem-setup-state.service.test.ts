@@ -3,12 +3,16 @@ import type { Address, Hex } from 'viem'
 
 import { setterRatifierAbi } from '@morpho-org/midnight-sdk'
 import { blueAbi } from '@morpho-org/morpho-sdk/abis'
+import { getChainAddress } from '@morpho-org/morpho-ts'
+import { BlueBuyCallbackFactoryAbi } from '@repo/contracts'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { bytesToHex, hexToBytes, keccak256, zeroHash } from 'viem'
-import { base } from 'viem/chains'
+import { base, mainnet } from 'viem/chains'
 import { describe, expect, test, vi } from 'vitest'
+
+import type { SupportedChainId } from '../../../src/config/supported-chains.utils'
 
 import {
   SafeProviderError,
@@ -100,6 +104,21 @@ const authoritativeRatifierRuntimeHash =
 const authoritativeSetterRatifierRuntime = (
   await readFile(new URL('../../fixtures/setter-ratifier-base.hex', import.meta.url), 'utf8')
 ).trim() as Hex
+const callbackFixture = async (name: string) =>
+  (await readFile(new URL(`../../fixtures/${name}`, import.meta.url), 'utf8')).trim() as Hex
+/** Created by each chain's registry factory on a fork, for owner `maker`. */
+const baseCallbackRuntime = await callbackFixture('blue-buy-callback-base.hex')
+const ethereumCallbackRuntime = await callbackFixture('blue-buy-callback-ethereum.hex')
+const delegateAddress: Address = '0x9999999999999999999999999999999999999999'
+const flipByte = (code: Hex, offset: number) => {
+  const bytes = hexToBytes(code)
+  bytes[offset] = (bytes[offset] ?? 0) ^ 0xff
+  return bytesToHex(bytes)
+}
+const replaceLast = (code: Hex, word: string, replacement: string) => {
+  const index = code.lastIndexOf(word)
+  return `${code.slice(0, index)}${replacement}${code.slice(index + word.length)}` as Hex
+}
 
 /** Base's 200ms blocks: five share each second's timestamp. */
 const REFERENCE_BLOCKS_PER_SECOND = 5n
@@ -133,16 +152,22 @@ const createState = (
     collateral?: unknown
     oracleCode?: Hex
     canIncreaseDebt?: unknown
+    chainId?: SupportedChainId
+    midnight?: Address
+    callbackRegistered?: unknown
+    callbackMarket?: unknown
   } = {}
 ) => {
   const calls: string[] = []
   const chainReadCalls: Record<string, unknown>[] = []
   const requestBudgets: (number | undefined)[] = []
   const referenceAbis: unknown[] = []
-  const borrowReads: Record<string, unknown> = {
+  const fixedReads: Record<string, unknown> = {
     debt: overrides.debt ?? 0n,
     collateral: overrides.collateral ?? 0n,
-    canIncreaseDebt: overrides.canIncreaseDebt ?? true
+    canIncreaseDebt: overrides.canIncreaseDebt ?? true,
+    isBlueBuyCallback: overrides.callbackRegistered ?? true,
+    market: overrides.callbackMarket ?? [5_000_000n, 4_000_000_000_000n, 1_000_000n, 0n, 900n, 0n]
   }
   const chain = {
     getChainId: async () => 8453,
@@ -184,8 +209,8 @@ const createState = (
       }
       if (functionName === 'tickSpacing') return 4
       if (functionName === 'lossFactor') return overrides.lossFactor ?? 0n
-      const borrowRead = borrowReads[String(functionName)]
-      if (borrowRead !== undefined) return borrowRead
+      const fixedRead = fixedReads[String(functionName)]
+      if (fixedRead !== undefined) return fixedRead
       throw new Error(`unexpected ${String(functionName)}`)
     }
   }
@@ -262,11 +287,11 @@ const createState = (
     state: new ViemSetupStateService(chain, reference, {
       request,
       options: {
-        chainId: base.id,
+        chainId: overrides.chainId ?? base.id,
         ...(overrides.readOnly
           ? { readOnly: true as const }
           : { readOnly: false as const, deriveSignerAddress: async () => maker }),
-        midnight,
+        midnight: overrides.midnight ?? midnight,
         loanAsset,
         morphoApiBaseUrl: 'https://api.example',
         marketIds: overrides.marketIds ?? [marketId],
@@ -613,6 +638,36 @@ describe('ViemSetupStateService', () => {
       expect(serialized).not.toContain(String(server.port))
       expect(serialized).not.toContain('/slow')
     } finally {
+      await server.stop()
+    }
+  })
+
+  test('classifies a 1 ms budget the clock floors to zero as a sanitized timeout', async () => {
+    const server = await startFixtureServer(async () => {
+      await sleep(100)
+      return Response.json({ ok: true })
+    })
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.5))
+
+    try {
+      const error = await requestJson(
+        `http://localhost:${server.port}/slow`,
+        'morpho-api',
+        1
+      ).catch(value => value)
+
+      expect(error).toBeInstanceOf(SafeProviderError)
+      expect(error).toMatchObject({
+        failure: {
+          kind: 'provider-error',
+          provider: 'morpho-api',
+          name: 'TimeoutError',
+          code: 'REQUEST_TIMEOUT'
+        }
+      })
+    } finally {
+      clock.mockRestore()
       await server.stop()
     }
   })
@@ -1256,6 +1311,116 @@ describe('ViemSetupStateService', () => {
 
     test('is undefined for a market that lists no loan-asset collateral', async () => {
       expect(await createState({}).state.getLoanCollateral(marketId, maker)).toBeUndefined()
+    })
+  })
+
+  describe('getCallback', () => {
+    const callback: Address = '0x7da7cE715569B032e47c2a395757f226c2C53055'
+    const blueMarketId: Hex = `0x${'99'.repeat(32)}`
+    const baseMidnight = getChainAddress(base.id, 'midnight')
+    const makerWord = `${'00'.repeat(12)}${maker.slice(2)}`
+    const ready = {
+      registered: true,
+      pinnedBuild: true,
+      ownerMatches: true,
+      midnightMatches: true,
+      blueMatches: true,
+      totalSupplyAssets: 5_000_000n,
+      totalSupplyShares: 4_000_000_000_000n
+    }
+    const notPinned = {
+      pinnedBuild: false,
+      ownerMatches: false,
+      midnightMatches: false,
+      blueMatches: false
+    }
+    const readCallback = (code: Hex | undefined, chainId: SupportedChainId = base.id) =>
+      createState(
+        {},
+        { chainId, code, midnight: getChainAddress(chainId, 'midnight') }
+      ).state.getCallback(maker, callback, blueMarketId)
+
+    test('reads the registration and market from the registry and the immutables from the code', async () => {
+      const { state, chainReadCalls } = createState(
+        {},
+        { code: baseCallbackRuntime, midnight: baseMidnight }
+      )
+
+      expect(await state.getCallback(maker, callback, blueMarketId)).toEqual(ready)
+      expect(chainReadCalls).toEqual([
+        {
+          address: getChainAddress(base.id, 'midnightBlueBuyCallbackFactory'),
+          abi: BlueBuyCallbackFactoryAbi,
+          functionName: 'isBlueBuyCallback',
+          args: [callback]
+        },
+        {
+          address: getChainAddress(base.id, 'morpho'),
+          abi: blueAbi,
+          functionName: 'market',
+          args: [blueMarketId]
+        }
+      ])
+    })
+
+    test("accepts the build Ethereum's factory deploys", async () => {
+      expect(await readCallback(ethereumCallbackRuntime, mainnet.id)).toEqual(ready)
+    })
+
+    test("tells another owner's callback, and another Midnight's, from the pinned build", async () => {
+      const { state } = createState({}, { code: baseCallbackRuntime, midnight: baseMidnight })
+      expect(await state.getCallback(delegateAddress, callback, blueMarketId)).toEqual({
+        ...ready,
+        ownerMatches: false
+      })
+      expect(await readCallback(baseCallbackRuntime, mainnet.id)).toEqual({
+        ...ready,
+        midnightMatches: false
+      })
+    })
+
+    test('reports the factory not registering the callback', async () => {
+      const { state } = createState(
+        {},
+        { code: baseCallbackRuntime, midnight: baseMidnight, callbackRegistered: false }
+      )
+
+      expect(await state.getCallback(maker, callback, blueMarketId)).toEqual({
+        ...ready,
+        registered: false
+      })
+    })
+
+    test.each<[string, Hex | undefined]>([
+      ['no code', undefined],
+      ['a byte changed outside the immutables', flipByte(baseCallbackRuntime, 1_000)],
+      ['a byte appended', `${baseCallbackRuntime}00`],
+      [
+        'one owner word changed',
+        replaceLast(baseCallbackRuntime, makerWord, `${'00'.repeat(12)}${'22'.repeat(20)}`)
+      ],
+      [
+        'owner words holding no address',
+        baseCallbackRuntime.replaceAll(makerWord, `01${makerWord.slice(2)}`) as Hex
+      ]
+    ])('refuses %s as the pinned build', async (_case, code) => {
+      expect(await readCallback(code)).toEqual({ ...ready, ...notPinned })
+    })
+
+    test('fails closed on a malformed registration or market response', async () => {
+      const read = (overrides: Parameters<typeof createState>[1]) =>
+        createState({}, { code: baseCallbackRuntime, midnight: baseMidnight, ...overrides })
+          .state.getCallback(maker, callback, blueMarketId)
+          .catch(value => value)
+
+      expect(await read({ callbackRegistered: 'true' })).toMatchObject({
+        name: 'ProviderResponseError',
+        operation: 'callback-registry'
+      })
+      expect(await read({ callbackMarket: [-1n, 0n, 0n, 0n, 0n, 0n] })).toMatchObject({
+        name: 'ProviderResponseError',
+        operation: 'callback-market'
+      })
     })
   })
 })

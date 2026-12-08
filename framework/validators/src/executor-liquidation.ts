@@ -1,18 +1,10 @@
 import type { ValidatorReading, Validator } from '@repo/kernel'
-import type {
-  Abi,
-  Address,
-  DecodeFunctionDataReturnType,
-  EncodeFunctionDataParameters,
-  Hex
-} from 'viem'
+import type { Address, Hex } from 'viem'
 
 import { Executor, MidnightAbi, MorphoAbi } from '@repo/contracts'
 import {
   decodeAbiParameters,
-  decodeFunctionData,
   encodeAbiParameters,
-  encodeFunctionData,
   erc20Abi,
   getAddress,
   isAddress,
@@ -26,6 +18,7 @@ import {
   zeroHash
 } from 'viem'
 
+import { decodeExact } from './decode-exact'
 import { UnreadableCallError as Unreadable } from './errors'
 
 /** The protocol a liquidation calls, at its address on this chain. */
@@ -67,22 +60,6 @@ const VAULT_EXIT_ABI = parseAbi([
   'function withdraw(uint256 assets, address receiver, address owner)'
 ])
 const VAULT_EXITS = new Set<string>(VAULT_EXIT_ABI.map(item => toFunctionSelector(item)))
-
-/** Decodes `data` with `abi` and requires it to re-encode byte for byte, so no bytes ride along. */
-const decodeExact = <const abi extends Abi>(
-  abi: abi,
-  data: Hex
-): DecodeFunctionDataReturnType<abi> => {
-  const decoded = decodeFunctionData({ abi, data })
-  const encoded = encodeFunctionData({
-    abi,
-    functionName: decoded.functionName,
-    args: decoded.args
-  } as unknown as EncodeFunctionDataParameters)
-  if (encoded.toLowerCase() !== data.toLowerCase())
-    throw new Unreadable('calldata is not canonical')
-  return decoded
-}
 
 /** The Executor's callback context: the address allowed to call back, and where its data sits. */
 const contextOf = (sender: Address, dataIndex: bigint): Hex =>

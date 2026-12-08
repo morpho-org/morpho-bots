@@ -5,8 +5,10 @@ import { open } from 'node:fs/promises'
 import { extname, isAbsolute, join, resolve } from 'node:path'
 import { isAlias, isMap, isScalar, isSeq, parseDocument, visit } from 'yaml'
 
+import type { BlueCallbackConfig } from '../application/setup/setup-check.service'
 import type { Environment } from './config.utils'
 import type { MarketCollaterals } from './market-collections'
+import type { SupportedChainId } from './supported-chains.utils'
 
 import { ConfigFileError, ConfigValidationError } from '../errors'
 
@@ -30,6 +32,10 @@ export type ConfigurationLoadOptions = {
   readPassword?: () => Promise<string>
   /** Reads the collateral of every ladder market a `collateralSpreadBps` prices. */
   readMarketCollaterals?: MarketCollateralReader
+  /** Reads the params of the Blue Market a `callback` names. */
+  readBlueMarketParams?: BlueMarketParamsReader
+  /** Loads for `return-inflows`, which runs in return mode whatever the configuration sets. */
+  returnInflows?: boolean
 }
 
 /**
@@ -43,6 +49,17 @@ export type MarketCollateralReader = (request: {
   requestTimeoutMs: number
   marketIds: readonly Hex[]
 }) => Promise<MarketCollaterals>
+
+/**
+ * Reads one Morpho Blue Market's params from the configured chain.
+ * @remarks A market's params are fixed by its id, so one read at load is exact for the process.
+ */
+export type BlueMarketParamsReader = (request: {
+  chainId: SupportedChainId
+  rpcUrl: string
+  requestTimeoutMs: number
+  marketId: Hex
+}) => Promise<BlueCallbackConfig['marketParams']>
 
 type ConfigurationFileMetadata = {
   size: number
@@ -107,7 +124,10 @@ const environmentKeys = [
   'ROUTER_API_BASE_URL',
   'V0_OFFER_GROUP_IDS',
   'REQUEST_TIMEOUT_MS',
-  'TRANSACTION_RECEIPT_TIMEOUT_MS'
+  'TRANSACTION_RECEIPT_TIMEOUT_MS',
+  'CALLBACK_ADDRESS',
+  'CALLBACK_BLUE_MARKET_ID',
+  'CALLBACK_MINIMUM_SUPPLY_ASSETS'
 ] as const
 
 const yamlKeys = {
@@ -119,6 +139,9 @@ const yamlKeys = {
     'markets',
     'setup',
     'redeemWithdrawable',
+    'returnInflows',
+    'returnInflowsMinimumAssets',
+    'callback',
     'bootstrap',
     'ladder'
   ],
@@ -159,6 +182,7 @@ const yamlKeys = {
     'requestTimeoutMs',
     'transactionReceiptTimeoutMs'
   ],
+  callback: ['address', 'blueMarketId', 'minimumSupplyAssets'],
   bootstrap: [
     'marketId',
     'targetRate',
@@ -255,8 +279,16 @@ const yamlIntegerEnvironmentKeys = new Set([
   'MAX_RATIFICATION_GAS',
   'MAX_CONTINUOUS_FEE_CAP',
   'REQUEST_TIMEOUT_MS',
-  'TRANSACTION_RECEIPT_TIMEOUT_MS'
+  'TRANSACTION_RECEIPT_TIMEOUT_MS',
+  'CALLBACK_MINIMUM_SUPPLY_ASSETS'
 ])
+
+/** The root-level YAML scalars, by the environment variable that overrides each. */
+const ROOT_SCALARS: Readonly<Record<string, string>> = {
+  REDEEM_WITHDRAWABLE: 'redeemWithdrawable',
+  RETURN_INFLOWS: 'returnInflows',
+  RETURN_INFLOWS_MINIMUM_ASSETS: 'returnInflowsMinimumAssets'
+}
 
 /** Fee bounds are decimal gwei; see `positiveGweiWeiValue` in `config.utils.ts`. */
 const yamlDecimalEnvironmentKeys = new Set(['MAX_FEE_GWEI'])
@@ -289,7 +321,10 @@ const yamlSource = (input: unknown, readOnly: boolean): ConfigurationSource => {
   let acceptedLossFactor: Record<string, unknown> | undefined
 
   const mapGroup = (
-    groupName: keyof Pick<typeof yamlKeys, 'chain' | 'identity' | 'contracts' | 'apis' | 'setup'>,
+    groupName: keyof Pick<
+      typeof yamlKeys,
+      'chain' | 'identity' | 'contracts' | 'apis' | 'setup' | 'callback'
+    >,
     mapping: Record<string, string>
   ) => {
     if (root[groupName] === undefined) return
@@ -298,6 +333,13 @@ const yamlSource = (input: unknown, readOnly: boolean): ConfigurationSource => {
     for (const [yamlName, environmentName] of Object.entries(mapping)) {
       if (group[yamlName] === undefined) continue
       const value = scalar(group[yamlName], yamlName)
+      if (value.trim() === '' && environmentName === 'CALLBACK_MINIMUM_SUPPLY_ASSETS') {
+        throw new ConfigValidationError(
+          yamlName,
+          'empty',
+          `${yamlName} must not be empty; remove it to leave the top-up off`
+        )
+      }
       if (value === '') continue
       if (yamlDecimalEnvironmentKeys.has(environmentName) && !/^\d+(\.\d{1,9})?$/.test(value)) {
         throw new ConfigValidationError(
@@ -363,9 +405,23 @@ const yamlSource = (input: unknown, readOnly: boolean): ConfigurationSource => {
     requestTimeoutMs: 'REQUEST_TIMEOUT_MS',
     transactionReceiptTimeoutMs: 'TRANSACTION_RECEIPT_TIMEOUT_MS'
   })
+  mapGroup('callback', {
+    address: 'CALLBACK_ADDRESS',
+    blueMarketId: 'CALLBACK_BLUE_MARKET_ID',
+    minimumSupplyAssets: 'CALLBACK_MINIMUM_SUPPLY_ASSETS'
+  })
 
-  if (root.redeemWithdrawable !== undefined)
-    values.REDEEM_WITHDRAWABLE = scalar(root.redeemWithdrawable, 'redeemWithdrawable')
+  for (const [name, field] of Object.entries(ROOT_SCALARS)) {
+    if (root[field] === undefined) continue
+    const value = scalar(root[field], field)
+    if (value.trim() === '' && name === 'RETURN_INFLOWS_MINIMUM_ASSETS')
+      throw new ConfigValidationError(
+        field,
+        'empty',
+        `${field} must not be empty; remove it outside return mode`
+      )
+    values[name] = value
+  }
 
   if (root.markets !== undefined) {
     const markets = record(root.markets, 'markets')
@@ -505,7 +561,10 @@ const yamlEnvironmentPaths: Partial<
   ROUTER_API_BASE_URL: ['apis', 'routerBaseUrl'],
   V0_OFFER_GROUP_IDS: ['markets', 'v0OfferGroupIds'],
   REQUEST_TIMEOUT_MS: ['setup', 'requestTimeoutMs'],
-  TRANSACTION_RECEIPT_TIMEOUT_MS: ['setup', 'transactionReceiptTimeoutMs']
+  TRANSACTION_RECEIPT_TIMEOUT_MS: ['setup', 'transactionReceiptTimeoutMs'],
+  CALLBACK_ADDRESS: ['callback', 'address'],
+  CALLBACK_BLUE_MARKET_ID: ['callback', 'blueMarketId'],
+  CALLBACK_MINIMUM_SUPPLY_ASSETS: ['callback', 'minimumSupplyAssets']
 }
 
 type SignerEnvironmentKey =
@@ -573,7 +632,7 @@ const removeOverriddenYamlValues = (input: unknown, environment: Environment) =>
     }
   }
   for (const key of environmentKeys) {
-    if (environment[key] === undefined) continue
+    if (!overridesYaml(environment, key)) continue
     if (
       signerEnvironmentKeys.has(key as SignerEnvironmentKey) &&
       !hasSignerEnvironmentOverride(environment, key as SignerEnvironmentKey)
@@ -586,7 +645,8 @@ const removeOverriddenYamlValues = (input: unknown, environment: Environment) =>
       delete (group as Record<string, unknown>)[path[1]]
     }
   }
-  if (redeemWithdrawableOverride(environment) !== undefined) delete root.redeemWithdrawable
+  for (const [name, field] of Object.entries(ROOT_SCALARS))
+    if (rootOverride(environment, name) !== undefined) delete root[field]
   if (environment.BOOTSTRAP_MARKETS !== undefined) delete root.bootstrap
   if (environment.LADDER_MARKETS !== undefined) delete root.ladder
   const markets = root.markets
@@ -607,9 +667,21 @@ const removeOverriddenYamlValues = (input: unknown, environment: Environment) =>
 const acceptedLossFactorOverride = (environment: Environment) =>
   environment.ACCEPTED_LOSS_FACTOR?.trim() ? environment.ACCEPTED_LOSS_FACTOR : undefined
 
-/** Like `acceptedLossFactorOverride`: a blank value keeps YAML `redeemWithdrawable`. */
-const redeemWithdrawableOverride = (environment: Environment) =>
-  environment.REDEEM_WITHDRAWABLE?.trim() ? environment.REDEEM_WITHDRAWABLE : undefined
+/** Like `acceptedLossFactorOverride`: a blank value keeps the YAML scalar. */
+const rootOverride = (environment: Environment, name: string) =>
+  environment[name]?.trim() ? environment[name] : undefined
+
+const CALLBACK_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set([
+  'CALLBACK_ADDRESS',
+  'CALLBACK_BLUE_MARKET_ID',
+  'CALLBACK_MINIMUM_SUPPLY_ASSETS'
+])
+
+/** Like `rootOverride`: a blank callback value keeps the YAML `callback`. */
+const overridesYaml = (environment: Environment, key: string) => {
+  const value = environment[key]
+  return value !== undefined && !(CALLBACK_ENVIRONMENT_KEYS.has(key) && value.trim() === '')
+}
 
 const parseJsonValue = (
   name: 'BOOTSTRAP_MARKETS' | 'LADDER_MARKETS' | 'ACCEPTED_LOSS_FACTOR',
@@ -754,11 +826,25 @@ export const loadConfigurationSources = async (
     if (readOnly && !readOnlyIdentityKeys.has(key) && yamlEnvironmentPaths[key]?.[0] === 'identity')
       continue
     if (
-      environment[key] !== undefined &&
+      overridesYaml(environment, key) &&
       (!signerEnvironmentKeys.has(key as SignerEnvironmentKey) ||
         hasSignerEnvironmentOverride(environment, key as SignerEnvironmentKey))
     )
       source.values[key] = environment[key]
+  }
+  if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'callback' in raw &&
+    [source.values.CALLBACK_ADDRESS, source.values.CALLBACK_BLUE_MARKET_ID].every(
+      value => typeof value !== 'string' || value.trim() === ''
+    )
+  ) {
+    throw new ConfigValidationError(
+      'callback',
+      'missing',
+      'callback requires both address and blueMarketId'
+    )
   }
   if (environment.BOOTSTRAP_MARKETS !== undefined) {
     source.bootstrap = parseJsonValue('BOOTSTRAP_MARKETS', environment.BOOTSTRAP_MARKETS)
@@ -766,8 +852,10 @@ export const loadConfigurationSources = async (
   if (environment.LADDER_MARKETS !== undefined) {
     source.ladder = parseJsonValue('LADDER_MARKETS', environment.LADDER_MARKETS)
   }
-  const redeemWithdrawable = redeemWithdrawableOverride(environment)
-  if (redeemWithdrawable !== undefined) source.values.REDEEM_WITHDRAWABLE = redeemWithdrawable
+  for (const name of Object.keys(ROOT_SCALARS)) {
+    const value = rootOverride(environment, name)
+    if (value !== undefined) source.values[name] = value
+  }
   const acceptedLossFactor = acceptedLossFactorOverride(environment)
   if (acceptedLossFactor !== undefined) {
     source.acceptedLossFactor = parseJsonValue('ACCEPTED_LOSS_FACTOR', acceptedLossFactor)
@@ -804,8 +892,10 @@ export const configurationFromEnvironment = (
     )
       values[key] = environment[key]
   }
-  const redeemWithdrawable = redeemWithdrawableOverride(environment)
-  if (redeemWithdrawable !== undefined) values.REDEEM_WITHDRAWABLE = redeemWithdrawable
+  for (const name of Object.keys(ROOT_SCALARS)) {
+    const value = rootOverride(environment, name)
+    if (value !== undefined) values[name] = value
+  }
   let bootstrap: unknown = []
   if (environment.BOOTSTRAP_MARKETS !== undefined) {
     bootstrap = parseJsonValue('BOOTSTRAP_MARKETS', environment.BOOTSTRAP_MARKETS)

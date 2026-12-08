@@ -7,6 +7,8 @@ import { describe, expect, test } from 'vitest'
 import { setupMonitoringEvents } from '../../../src/application/monitoring/setup-monitoring.utils'
 import {
   SetupCheckService,
+  type BlueCallbackConfig,
+  type CallbackSetup,
   type LoanCollateralSetup,
   type SetupCheckConfig,
   type SetupCheckReport,
@@ -40,6 +42,28 @@ const config: SetupCheckConfig = {
   marketIds: [marketId],
   referenceMarketId,
   requiredAllowance: 5_000_000_000n
+}
+
+const callback: BlueCallbackConfig = {
+  address: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  blueMarketId: `0x${'88'.repeat(32)}`,
+  marketParams: {
+    loanToken: loanAsset,
+    collateralToken: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    oracle: '0xcccccccccccccccccccccccccccccccccccccccc',
+    irm: '0xdddddddddddddddddddddddddddddddddddddddd',
+    lltv: 860_000_000_000_000_000n
+  }
+}
+
+const readyCallback: CallbackSetup = {
+  registered: true,
+  pinnedBuild: true,
+  ownerMatches: true,
+  midnightMatches: true,
+  blueMatches: true,
+  totalSupplyAssets: 1_000_000n,
+  totalSupplyShares: 1_000_000_000_000n
 }
 
 const readyState = (): SetupStateService => {
@@ -77,7 +101,8 @@ const readyState = (): SetupStateService => {
       invertedMarketIds: []
     }),
     getDebt: async () => 0n,
-    getLoanCollateral: async () => undefined
+    getLoanCollateral: async () => undefined,
+    getCallback: async () => readyCallback
   }
 }
 
@@ -479,6 +504,8 @@ describe('SetupCheckService', () => {
       ['signer-authorization', 'not-required'],
       ['loan-allowance', 'passed'],
       ['ratifier', 'passed'],
+      ['callback', 'not-required'],
+      ['top-up', 'not-required'],
       ['books', 'passed'],
       ['reference', 'passed'],
       ['offers', 'passed'],
@@ -876,6 +903,7 @@ describe('SetupCheckService', () => {
     state.checkReference = unavailable
     state.inspectOffers = unavailable
     state.getDebt = unavailable
+    state.getCallback = unavailable
 
     const error = await new SetupCheckService(state, config).assertReady().catch(value => value)
 
@@ -894,6 +922,8 @@ describe('SetupCheckService', () => {
       ['signer-authorization', 'not-required'],
       ['loan-allowance', 'failed'],
       ['ratifier', 'failed'],
+      ['callback', 'not-required'],
+      ['top-up', 'not-required'],
       ['books', 'failed'],
       ['reference', 'failed'],
       ['offers', 'failed'],
@@ -1253,6 +1283,157 @@ describe('SetupCheckService', () => {
     expect(report.checks.find(check => check.name === 'offers')).toMatchObject({
       status: 'failed',
       observed: { unknownMarketIds: [marketId] }
+    })
+  })
+
+  describe('callback', () => {
+    const callbackConfig: SetupCheckConfig = { ...config, callback }
+    const callbackCheckOf = (report: SetupCheckReport) =>
+      report.checks.find(check => check.name === 'callback')
+    const identityRemediation =
+      "create the callback for the maker with the chain's BlueBuyCallbackFactory and configure its address"
+
+    test("stops reading the maker's approval of Midnight, which funds no buy while a callback does", async () => {
+      const state = readyState()
+      let reads = 0
+      state.getLoanAllowance = async () => {
+        reads += 1
+        return { spender: midnight, amount: 0n }
+      }
+
+      const report = await new SetupCheckService(state, callbackConfig).check()
+
+      expect(report.ready).toBe(true)
+      expect(reads).toBe(0)
+      expect(report.checks.find(check => check.name === 'loan-allowance')?.status).toBe(
+        'not-required'
+      )
+    })
+
+    test("passes a registered pinned callback for the maker's market and reads it by its configuration", async () => {
+      const state = readyState()
+      const reads: unknown[][] = []
+      state.getCallback = async (...args) => {
+        reads.push(args)
+        return readyCallback
+      }
+
+      const report = await new SetupCheckService(state, callbackConfig).check()
+
+      expect(report.ready).toBe(true)
+      expect(reads).toEqual([[maker, callback.address, callback.blueMarketId]])
+      expect(callbackCheckOf(report)?.status).toBe('passed')
+    })
+
+    test.each([
+      [{ registered: false }, ['not-registered']],
+      [
+        { pinnedBuild: false, ownerMatches: false, midnightMatches: false, blueMatches: false },
+        ['not-pinned-build']
+      ],
+      [{ ownerMatches: false }, ['owner']],
+      [{ midnightMatches: false }, ['midnight']],
+      [{ blueMatches: false }, ['blue']]
+    ] as const)('refuses a callback whose identity fails: %o', async (facts, findings) => {
+      const state = readyState()
+      state.getCallback = async () => ({ ...readyCallback, ...facts })
+
+      const error = await new SetupCheckService(state, callbackConfig)
+        .assertReady()
+        .catch(value => value)
+
+      expect(error).toBeInstanceOf(SetupFailedError)
+      expect(
+        error.report.checks.filter((check: { status: string }) => check.status === 'failed')
+      ).toEqual([
+        expect.objectContaining({
+          name: 'callback',
+          observed: expect.objectContaining({ findings }),
+          remediation: identityRemediation
+        })
+      ])
+    })
+
+    test('refuses a Blue Market that lends another token than the loan asset', async () => {
+      const report = await new SetupCheckService(readyState(), {
+        ...config,
+        callback: {
+          ...callback,
+          marketParams: { ...callback.marketParams, loanToken: ratifier }
+        }
+      }).check()
+
+      expect(report.ready).toBe(false)
+      expect(callbackCheckOf(report)).toMatchObject({
+        status: 'failed',
+        observed: { findings: ['loan-asset'] },
+        remediation: 'configure a Blue Market whose loan token is the loan asset'
+      })
+    })
+
+    test.each([
+      { totalSupplyAssets: 0n, totalSupplyShares: 1_000_000n },
+      { totalSupplyAssets: 1n, totalSupplyShares: 0n }
+    ])(
+      'refuses an empty Blue Market at startup and only warns while monitoring: %o',
+      async supply => {
+        const state = readyState()
+        state.getCallback = async () => ({ ...readyCallback, ...supply })
+        const service = new SetupCheckService(state, callbackConfig)
+
+        const startup = await service.check()
+        const cycle = await service.cycle(live())
+
+        expect(startup.ready).toBe(false)
+        expect(callbackCheckOf(startup)).toMatchObject({
+          status: 'failed',
+          observed: { findings: ['empty-market'] },
+          remediation: 'configure a Blue Market that already holds supply'
+        })
+        expect(cycle.ready).toBe(true)
+        expect(callbackCheckOf(cycle)?.status).toBe('warning')
+        expect(readinessVerdict(0, cycle).halting).toBe(false)
+      }
+    )
+
+    test('keeps failing an identity finding while monitoring', async () => {
+      const state = readyState()
+      state.getCallback = async () => ({
+        ...readyCallback,
+        ownerMatches: false,
+        totalSupplyAssets: 0n
+      })
+
+      const cycle = await new SetupCheckService(state, callbackConfig).cycle(live())
+
+      expect(callbackCheckOf(cycle)).toMatchObject({
+        status: 'failed',
+        observed: { findings: ['owner', 'empty-market'] },
+        remediation: identityRemediation
+      })
+      expect(readinessVerdict(0, cycle).halting).toBe(true)
+    })
+
+    test('fails closed without retrying a transient callback read', async () => {
+      const state = readyState()
+      let reads = 0
+      state.getCallback = async () => {
+        reads += 1
+        throw new ProviderReadError('rpc', 'callback-code', { name: 'TimeoutError' })
+      }
+
+      const error = await new SetupCheckService(state, callbackConfig)
+        .assertReady(live())
+        .catch(value => value)
+
+      expect(reads).toBe(1)
+      expect(error).toBeInstanceOf(SetupFailedError)
+      expect(
+        error.report.checks.find((check: { name: string }) => check.name === 'callback')
+      ).toMatchObject({
+        status: 'failed',
+        observed: { error: { kind: 'provider-error', name: 'TimeoutError' } }
+      })
     })
   })
 

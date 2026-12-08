@@ -15,6 +15,7 @@ import {
   type Offer,
   setterRatifierAbi
 } from '@morpho-org/midnight-sdk'
+import { blueAbi } from '@morpho-org/morpho-sdk/abis'
 import { getChainAddress, MathLib } from '@morpho-org/morpho-ts'
 import { createLedgerStore, LEDGER_FORMAT } from '@repo/kernel'
 import {
@@ -37,6 +38,7 @@ import {
   SignerAccountError
 } from '@repo/kit'
 import {
+  blueFundingValidator,
   midnightCancellation,
   midnightCommitmentGroup,
   midnightCommitmentRead,
@@ -46,6 +48,7 @@ import { join } from 'node:path'
 import {
   decodeFunctionData,
   encodeAbiParameters,
+  erc20Abi,
   encodeEventTopics,
   getAbiItem,
   isAddressEqual,
@@ -57,9 +60,11 @@ import {
 import { privateKeyToAccount } from 'viem/accounts'
 import { getBalance } from 'viem/actions'
 
+import type { FundingPolicy } from './application/engine/funding'
 import type { MonitoringEvent } from './application/monitoring/monitoring-event'
 import type { ConfigService } from './config/config.service'
 import type { QuoterHosting } from './graph'
+import type { FundingTargets } from './infrastructure/engine/quoter-plans'
 import type { ReadClient } from './infrastructure/provider/read-clients'
 
 import { operatorErrorName } from './application/monitoring/operator-error-name.utils'
@@ -115,12 +120,87 @@ const MAX_REDEMPTION_DATA_BYTES = 4 + 32 * (4 + 8 + 1) + 32 * 4 * 128
  * at 128 collaterals, its first fee-accrual write, and its full calldata ceiling.
  */
 const MAX_REDEMPTION_GAS = 600_000n
+/**
+ * Gas ceilings on the signer's funding calls, each at least twice what a Base fork measures: an
+ * approval and a transfer of the loan token from a cold slot, and a supply to Blue that accrues
+ * interest through its IRM and pulls the loan token.
+ */
+const MAX_APPROVE_GAS = 120_000n
+const MAX_TRANSFER_GAS = 150_000n
+const MAX_SUPPLY_GAS = 400_000n
+/** An approval or a transfer is its selector and two words; a supply adds a market and empty data. */
+const TOKEN_CALL_DATA_BYTES = 4 + 32 * 2
+const SUPPLY_DATA_BYTES = 4 + 32 * 10
 /** Missed cycles a workflow may skip before the kernel withdraws the groups it stopped affirming. */
 const AFFIRMATION_CYCLES = 3
 
 /** The ledger file for one chain and signer, beside the strategy state. */
 const kernelLedgerPath = (chainId: number, signer: Address, directory?: string) =>
   join(strategyStateDirectory(directory), kernelLedgerName(chainId, signer))
+
+/**
+ * How the signer funds the callback under `config`, or nothing: off unless configured, and in
+ * return mode off for a signer that is the maker, whose inflows already reach the maker. Sells and
+ * redemptions pay the signer, which `receiver` names, only in supply mode with a signer that is not
+ * the maker.
+ * @param config - Validated runtime config.
+ * @param signer - The address the kernel signs as: the maker in a dry run.
+ * @returns The funding policy, the accounts its calls name, and any receiver of inflows.
+ * @throws `QuoterTransactionError` (`configuration`) in supply mode without a callback.
+ */
+export const signerFunding = (
+  config: ConfigService,
+  signer: Address
+): Readonly<{ policy: FundingPolicy; targets: FundingTargets; receiver?: Address }> | undefined => {
+  const funding = config.funding
+  if (funding === undefined) return undefined
+  const { chainId, setup } = config
+  const signerIsMaker = isAddressEqual(signer, setup.maker)
+  if (funding.mode === 'return')
+    return signerIsMaker
+      ? undefined
+      : {
+          policy: funding,
+          targets: { mode: 'return', chainId, maker: setup.maker, loanToken: setup.loanAsset }
+        }
+  const callback = config.callback
+  if (callback === undefined) throw new QuoterTransactionError('configuration')
+  return {
+    policy: { ...funding, signerIsMaker },
+    targets: { mode: 'supply', chainId, callback: callback.address, market: callback.marketParams },
+    ...(!signerIsMaker && { receiver: signer })
+  }
+}
+
+/** The signing rules of the funding calls `signerFunding` allows `signer`, if any. */
+const fundingRules = (config: ConfigService, signer: Address): PolicyRule[] => {
+  const funding = signerFunding(config, signer)
+  if (funding === undefined) return []
+  const { targets } = funding
+  if (targets.mode === 'return')
+    return [
+      {
+        target: targets.loanToken,
+        selector: toFunctionSelector(getAbiItem({ abi: erc20Abi, name: 'transfer' })),
+        maxGasLimit: MAX_TRANSFER_GAS,
+        maxDataBytes: TOKEN_CALL_DATA_BYTES
+      }
+    ]
+  return [
+    {
+      target: targets.market.loanToken,
+      selector: toFunctionSelector(getAbiItem({ abi: erc20Abi, name: 'approve' })),
+      maxGasLimit: MAX_APPROVE_GAS,
+      maxDataBytes: TOKEN_CALL_DATA_BYTES
+    },
+    {
+      target: getChainAddress(config.chainId, 'morpho'),
+      selector: toFunctionSelector(getAbiItem({ abi: blueAbi, name: 'supply' })),
+      maxGasLimit: MAX_SUPPLY_GAS,
+      maxDataBytes: SUPPLY_DATA_BYTES
+    }
+  ]
+}
 
 const operationRules = (config: ConfigService): PolicyRule[] => {
   const policy = config.writePolicy!
@@ -240,6 +320,7 @@ const DRY_POLICY = {
 export const quoterKernelConfig = (config: ConfigService, signer: Address): KernelConfig => {
   const policy = config.writePolicy ?? DRY_POLICY
   const chain = supportedChain(config.chainId)
+  const funding = signerFunding(config, signer)
   const slowestCycleMs = Math.max(
     60_000,
     ...config.ladder.map(market => market.loopIntervalSeconds * 1_000)
@@ -256,14 +337,24 @@ export const quoterKernelConfig = (config: ConfigService, signer: Address): Kern
         maxContinuousFeeCap: policy.maxContinuousFeeCap,
         debtMarkets: config.ladder
           .filter(market => market.debt !== undefined)
-          .map(market => market.marketId)
-      })
+          .map(market => market.marketId),
+        ...(config.callback && {
+          callback: { address: config.callback.address, market: config.callback.marketParams }
+        }),
+        ...(funding?.receiver && { inflowsToSigner: true })
+      }),
+      ...(funding ? [blueFundingValidator({ ...funding.targets, signer })] : [])
     ],
     policy: {
       targets: [
         getChainAddress(config.chainId, 'midnightMempool'),
         getChainAddress(config.chainId, 'midnight'),
-        getChainAddress(config.chainId, 'setterRatifier')
+        getChainAddress(config.chainId, 'setterRatifier'),
+        ...(funding?.targets.mode === 'supply'
+          ? [getChainAddress(config.chainId, 'morpho'), funding.targets.market.loanToken]
+          : funding
+            ? [funding.targets.loanToken]
+            : [])
       ],
       recoveryTargets: [getChainAddress(config.chainId, 'midnight')]
     },
@@ -605,7 +696,7 @@ export const quoterKernelSpec = (parameters: {
   if ((identity.method === 'aws') === isAddressEqual(account.address, config.setup.maker))
     throw new QuoterTransactionError('signer-identity-mismatch')
   const chain = supportedChain(config.chainId)
-  const rules = operationRules(config)
+  const rules = [...operationRules(config), ...fundingRules(config, account.address)]
   const policy = signingPolicy(config, rules)
   const signer = createAccountSigner({
     account,

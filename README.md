@@ -81,7 +81,8 @@ bun run test        # vitest projects
 The fork and e2e suites under `bots/*/test/fork/` and `bots/quoter/test/e2e/` fork Base at a
 pinned block and need `anvil` on `PATH` and `RPC_URL_8453` set to an archive endpoint; see each
 bot's README. Without them, run the rest as this repository's CI does:
-`bunx vitest run --exclude '**/test/fork/**' --exclude '**/test/e2e/**'`.
+`bunx vitest run --exclude '**/test/fork/**' --exclude '**/test/e2e/**'`. Without `anvil`, that
+command also skips the `*.anvil.test.ts` suites, which start a local chain.
 
 ## Releases
 

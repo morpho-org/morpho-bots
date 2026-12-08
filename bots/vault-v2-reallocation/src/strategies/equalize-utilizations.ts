@@ -12,7 +12,10 @@ import { createReconciler } from './reconcile'
 type EqualizeUtilizationsConfig = {
   /** WAD-scaled cap scale factor (e.g. 99.99% as 0.9999e18). */
   capBufferWad: bigint
-  /** Firing threshold: at least one market's utilization must deviate from target by this (bips). */
+  /**
+   * Firing threshold (bips): at least one emitted leg must move its market's utilization by more
+   * than this.
+   */
   minUtilizationDeltaBips: (vault: Address) => number
 }
 
@@ -26,8 +29,8 @@ const isRealCollateral = (marketData: VaultV2MarketData): boolean =>
  * (`sum(totalBorrowAssets) / (sum(totalSupplyAssets) + idleAssets)` — idle counts
  * as deployable supply): deallocates from markets below it, allocates into markets above it, with
  * the imbalance netted through the vault's idle balance (excess deallocations always park there).
- * Fires only when at least one contributing market's deviation exceeds the vault's min-delta
- * threshold. Utilization-only, so markets on any IRM participate.
+ * Fires only when at least one emitted leg moves its market's utilization by more than the vault's
+ * min-delta threshold. Utilization-only, so markets on any IRM participate.
  */
 export const createEqualizeUtilizationsStrategy = (config: EqualizeUtilizationsConfig): Strategy =>
   createReconciler({

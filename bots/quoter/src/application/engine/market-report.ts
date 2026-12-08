@@ -13,6 +13,7 @@ import type { BootstrapDecisionDiagnostics } from '../../domain/position-bootstr
 import type { LadderBookSideCrossingReport, LadderGroupConsumption } from '../ladder/ladder-verbose'
 import type { OperatorAdapterOperation } from '../monitoring/operator-error-name.utils'
 import type { Outcome } from './decision'
+import type { ParkedReport } from './readings'
 import type { RedemptionActPayload } from './redemption'
 
 /**
@@ -66,6 +67,7 @@ export type BootstrapFacts = Readonly<{
   bounds: RateBounds
   creditTargetAssets: bigint
   creditAssets?: bigint
+  parked?: ParkedReport
   referenceRateBps?: bigint
   targetRateBps?: bigint
   diagnostics?: BootstrapDecisionDiagnostics

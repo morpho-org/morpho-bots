@@ -100,7 +100,8 @@ export const createProductionBootstrapAdapters = (
       config: bounds,
       maker,
       ratifier: config.setup.ratifier,
-      v0OfferGroupIds: config.v0OfferGroupIds
+      v0OfferGroupIds: config.v0OfferGroupIds,
+      callback: config.callback
     })
     if (!('created' in prepared)) return prepared
     const { offer, created } = prepared

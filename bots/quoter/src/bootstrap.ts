@@ -1,8 +1,8 @@
-import type { Logger } from '@repo/kit'
+import type { KmsSigner, Logger } from '@repo/kit'
 
 import type { MonitoringEvent } from './application/monitoring/monitoring-event'
 import type { SetupStateService } from './application/setup/setup-check.service'
-import type { MarketCollateralReader } from './config/config-source.utils'
+import type { BlueMarketParamsReader, MarketCollateralReader } from './config/config-source.utils'
 import type { ConfigService } from './config/config.service'
 import type { TargetRateStrategyConfig } from './domain/target-rate'
 import type { QuoterHosting } from './graph'
@@ -32,10 +32,15 @@ import { Cli } from './infrastructure/cli/cli'
 import { readPasswordInteractively } from './infrastructure/cli/password-prompt.utils'
 import { BOOTSTRAP_MONITOR_INTERVAL_MS } from './infrastructure/engine/quoter-cadence'
 import { quoterRuns } from './infrastructure/engine/quoter-runs'
+import { createInflowReturn } from './infrastructure/invalidation/inflow-return'
 import { createOfferInvalidation } from './infrastructure/invalidation/offer-invalidation'
 import { createQuoterOwnership } from './infrastructure/kernel/quoter-holdings'
-import { readLedgerEntries } from './infrastructure/kernel/quoter-ownership'
+import {
+  readLedgerEntries,
+  readSignerLedgerEntries
+} from './infrastructure/kernel/quoter-ownership'
 import { durableLadderGroups } from './infrastructure/ladder/ladder-group-ownership.utils'
+import { readBlueMarketParams } from './infrastructure/provider/blue-market-params'
 import { requestJson } from './infrastructure/provider/http-json.utils'
 import { readMarketCollaterals } from './infrastructure/provider/market-collaterals'
 import { createReadClients } from './infrastructure/provider/read-clients'
@@ -89,6 +94,8 @@ type Dependencies = {
   createInvalidation?: (config: ConfigService) => Pick<OfferInvalidation, 'run'>
   /** Replaces the kernel a writer command runs for its signer. */
   kernel?: (config: ConfigService) => QuoterHosting
+  /** Replaces AWS KMS with a local key wherever a command loads its signer, for tests. */
+  kms?: KmsSigner
   /** Overrides the process working directory used for default configuration discovery. */
   cwd?: string
   /** Overrides hidden terminal password input in tests. */
@@ -97,15 +104,28 @@ type Dependencies = {
   liveLogger?: Logger
   /** Replaces the chain read of ladder market collateral, for tests. */
   readMarketCollaterals?: MarketCollateralReader
+  /** Replaces the chain read of the callback's Blue Market params, for tests. */
+  readBlueMarketParams?: BlueMarketParamsReader
 }
 
-const defaultState = (config: ConfigService, ownership: QuoterOwnership, clients: ReadClients) => {
+const defaultState = (
+  config: ConfigService,
+  {
+    ownership,
+    clients,
+    loadSigner
+  }: {
+    ownership: QuoterOwnership
+    clients: ReadClients
+    loadSigner: typeof loadQuoterSigner
+  }
+) => {
   const identity = config.identity
   const identityOptions = identity.readOnly
     ? { readOnly: true as const }
     : {
         readOnly: false as const,
-        deriveSignerAddress: async () => (await loadQuoterSigner(identity)).address
+        deriveSignerAddress: async () => (await loadSigner(identity)).address
       }
 
   return new ViemSetupStateService(
@@ -138,7 +158,8 @@ const defaultState = (config: ConfigService, ownership: QuoterOwnership, clients
 }
 
 /**
- * Composes setup-check, position-bootstrap, ladder, combined monitoring, and invalidation.
+ * Composes setup-check, position-bootstrap, ladder, combined monitoring, invalidation, and the
+ * inflow return.
  * @param environment - Environment map used for lazy validated configuration.
  * @param dependencies - Optional state, reader, and kernel factories used by isolated tests.
  * @returns An application exposing a single asynchronous CLI `run` boundary.
@@ -172,11 +193,14 @@ export const createApplication = (
     )
   }
 
+  const loadSigner = (identity: Parameters<typeof loadQuoterSigner>[0]) =>
+    loadQuoterSigner(identity, dependencies.kms ? { kms: dependencies.kms } : {})
   const loadConfig = async (options: {
     configPath?: string
     readOnly: boolean
     signerEnvironment?: Record<string, string>
     signal: AbortSignal
+    returnInflows?: boolean
   }) => {
     await assertNoLegacyStrategyState()
     const effectiveEnvironment = { ...environment }
@@ -207,9 +231,11 @@ export const createApplication = (
       configPath: options.configPath,
       cwd: dependencies.cwd,
       readOnly: options.readOnly,
+      returnInflows: options.returnInflows,
       readPassword:
         dependencies.readPassword ?? (() => readPasswordInteractively({ signal: options.signal })),
-      readMarketCollaterals: dependencies.readMarketCollaterals ?? readMarketCollaterals
+      readMarketCollaterals: dependencies.readMarketCollaterals ?? readMarketCollaterals,
+      readBlueMarketParams: dependencies.readBlueMarketParams ?? readBlueMarketParams
     })
   }
 
@@ -228,7 +254,7 @@ export const createApplication = (
     const identity = config.identity
     const clients = createReadClients(config)
     const journal = journalSettings(environment)
-    const signer = identity.readOnly ? undefined : await loadQuoterSigner(identity)
+    const signer = identity.readOnly ? undefined : await loadSigner(identity)
     const dryEntries = identity.readOnly
       ? await readLedgerEntries(config.chainId, config.setup.maker)
       : undefined
@@ -248,7 +274,8 @@ export const createApplication = (
         setup: {
           create: ownership =>
             new SetupCheckService(
-              dependencies.createState?.(config) ?? defaultState(config, ownership, clients),
+              dependencies.createState?.(config) ??
+                defaultState(config, { ownership, clients, loadSigner }),
               config.setup,
               {
                 readOnly: config.readOnly,
@@ -286,7 +313,11 @@ export const createApplication = (
       assertReferenceConfigured(config, [...config.bootstrap, ...config.ladder])
       const state =
         dependencies.createState?.(config) ??
-        defaultState(config, await ledgerOwnership(config), createReadClients(config))
+        defaultState(config, {
+          ownership: await ledgerOwnership(config),
+          clients: createReadClients(config),
+          loadSigner
+        })
       return new SetupCheckService(state, config.setup, {
         readOnly: config.readOnly,
         referenceRequired: requiresVariableRateReference([...config.bootstrap, ...config.ladder])
@@ -327,7 +358,7 @@ export const createApplication = (
         const clients = createReadClients(config)
         if (identity.readOnly) return createOfferInvalidation(config, { client: clients.chain })
         const journal = journalSettings(environment)
-        const signer = await loadQuoterSigner(identity)
+        const signer = await loadSigner(identity)
         const writeEvent = options.writeEvent as MonitoringEventWriter | undefined
         return createOfferInvalidation(config, {
           client: clients.chain,
@@ -347,6 +378,36 @@ export const createApplication = (
                 ...(run.cancel ? { cancel: run.cancel } : {}),
                 ...(run.onStartup ? { onStartup: run.onStartup } : {}),
                 ...(run.onStartupSent ? { onStartupSent: run.onStartupSent } : {})
+              })
+          }
+        })
+      },
+      inflowReturn: async options => {
+        const config = await loadConfig({ ...options, returnInflows: true })
+        const identity = config.identity
+        const clients = createReadClients(config)
+        if (identity.readOnly) return createInflowReturn(config, { client: clients.chain })
+        const journal = journalSettings(environment)
+        const signer = await loadSigner(identity)
+        const writeEvent = options.writeEvent as MonitoringEventWriter | undefined
+        return createInflowReturn(config, {
+          client: clients.chain,
+          writer: {
+            signer: signer.address,
+            ledger: () => readSignerLedgerEntries(config.chainId, signer.address),
+            start: run =>
+              startQuoterEngine({
+                config,
+                clients,
+                strategies: { ladder: false, bootstrap: false },
+                returnInflows: true,
+                journal,
+                signer,
+                ...(writeEvent ? { writeEvent } : {}),
+                ...(dependencies.kernel ? { kernel: dependencies.kernel(config) } : {}),
+                ...(dependencies.liveLogger ? { liveLogger: dependencies.liveLogger } : {}),
+                onFunding: run.onFunding,
+                ...(run.signal ? { signal: run.signal } : {})
               })
           }
         })

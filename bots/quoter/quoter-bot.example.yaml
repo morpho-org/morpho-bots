@@ -76,6 +76,27 @@ setup:
 # withdrawable credit redeems all of min(credit, withdrawable) at par before it quotes again.
 redeemWithdrawable: true
 
+# Optional, false by default. While true, sells and redemptions pay the maker and an AWS signer
+# transfers its whole loan-asset balance to the maker once it holds at least
+# returnInflowsMinimumAssets. Turns the top-up off; can't be combined with
+# callback.minimumSupplyAssets.
+returnInflows: false
+
+# Required while returnInflows is true and for return-inflows, and refused otherwise: raw loan-asset
+# units at which an AWS signer returns its balance to the maker. Less stays with the signer.
+# returnInflowsMinimumAssets: '1000000'
+
+# Optional: a BlueBuyCallback the chain's BlueBuyCallbackFactory created for makerAddress, and the
+# Morpho Blue Market it withdraws from. Set both or neither. Setup refuses to start unless the
+# factory registered the callback for the maker, and its market lends the loan asset and holds supply.
+# callback:
+#   address: '0x9999999999999999999999999999999999999999'
+#   blueMarketId: '0x9999999999999999999999999999999999999999999999999999999999999999'
+#   # Optional: reduce-only sells and redemptions pay an AWS signer, which supplies its whole
+#   # loan-asset balance to the market on the callback's behalf once it holds at least this many raw
+#   # units.
+#   minimumSupplyAssets: '1000000000'
+
 # Integer values use decimal notation only: no floats, exponents, plus signs, or internal whitespace.
 # Asset/credit/exposure amounts are exact raw loan-asset units. Rates are integer BPS.
 bootstrap:

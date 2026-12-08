@@ -1,7 +1,9 @@
 import type { Address } from 'viem'
 
 import { Offer, type IMarketParams } from '@morpho-org/midnight-sdk'
+import { blueBuyCallbackData } from '@repo/validators'
 
+import type { BlueCallbackConfig } from '../../application/setup/setup-check.service'
 import type { BootstrapOffer } from '../../domain/position-bootstrap'
 
 import {
@@ -72,8 +74,10 @@ const bootstrapOfferTick = (
 /**
  * Recreates the exact protocol offer for a persisted or prospective bootstrap intent.
  * @param parameters - Offer intent, fresh market state, maker policy, current block time, optional
- * inclusive hard rate bounds, and an optional exact tick that bypasses derivation entirely.
- * @returns A Midnight buy offer with the exact requested tick or live maturity-adjusted tick and fee cap.
+ * inclusive hard rate bounds, an optional exact tick that bypasses derivation entirely, and the
+ * configured Blue callback, if any.
+ * @returns A Midnight buy offer with the exact requested tick or live maturity-adjusted tick and fee
+ * cap, naming the callback with its market's params as data when one is configured.
  * @throws `BootstrapAdapterError` when the hard rate range contains no aligned tick
  * (`rate-window-empty`), or a derived rate is outside it (`rate-out-of-range`); SDK validation
  * failures propagate.
@@ -91,6 +95,7 @@ export const createBootstrapOffer = (parameters: {
   exactTick?: bigint
   minimumRateBps?: bigint
   maximumRateBps?: bigint
+  callback?: Pick<BlueCallbackConfig, 'address' | 'marketParams'>
 }) => {
   return Offer.create({
     market: parameters.market.params,
@@ -112,6 +117,10 @@ export const createBootstrapOffer = (parameters: {
     expiry: parameters.market.params.maturity,
     ratifier: parameters.ratifier,
     maxUnits: parameters.offer.assets,
-    continuousFeeCap: BigInt(parameters.market.continuousFee)
+    continuousFeeCap: BigInt(parameters.market.continuousFee),
+    ...(parameters.callback && {
+      callback: parameters.callback.address,
+      callbackData: blueBuyCallbackData(parameters.callback.marketParams)
+    })
   })
 }

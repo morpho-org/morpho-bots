@@ -40,7 +40,7 @@ const attemptJson = async (url: string, provider: ProviderId, timeoutMs: number)
  * Fetches and decodes JSON under a per-attempt timeout while redacting unsafe failure details.
  * @param url - Provider endpoint; it is used for the request but never copied into thrown metadata.
  * @param provider - Fixed provider identifier safe for reports.
- * @param timeoutMs - Abort timeout applied to each attempt, defaulting to 10 seconds.
+ * @param timeoutMs - Aggregate budget for all attempts and backoff waits, defaulting to 10 seconds.
  * @returns Parsed JSON response value.
  * @throws `SafeProviderError` with allowlisted provider/status/context metadata on HTTP,
  * timeout, network, or JSON failures; raw URLs and response bodies are not exposed.

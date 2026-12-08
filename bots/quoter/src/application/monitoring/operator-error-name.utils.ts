@@ -23,6 +23,7 @@ const KNOWN_NAMES = [
   'QuoterReadingUnavailableError',
   'OfferInvalidationAdapterError',
   'OfferInvalidationFailedError',
+  'InflowReturnFailedError',
   'ReferenceAdapterError',
   'ConfigFileError',
   'ConfigValidationError',

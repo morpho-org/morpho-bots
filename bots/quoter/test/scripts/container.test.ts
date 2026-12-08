@@ -26,6 +26,12 @@ describe('container runtime', () => {
     expect(compose).toContain('ACCEPTED_LOSS_FACTOR: ${ACCEPTED_LOSS_FACTOR:-}')
   })
 
+  test('forwards both callback funding switches and the return minimum, blank when unset', () => {
+    expect(compose).toContain('CALLBACK_MINIMUM_SUPPLY_ASSETS: ${CALLBACK_MINIMUM_SUPPLY_ASSETS:-}')
+    expect(compose).toContain('RETURN_INFLOWS: ${RETURN_INFLOWS:-}')
+    expect(compose).toContain('RETURN_INFLOWS_MINIMUM_ASSETS: ${RETURN_INFLOWS_MINIMUM_ASSETS:-}')
+  })
+
   test('exposes optional configuration for each supported signer backend', () => {
     expect(compose).toContain('KEY_STORAGE_METHOD: ${KEY_STORAGE_METHOD:-}')
     expect(compose).toContain('MAKER_PRIVATE_KEY: ${MAKER_PRIVATE_KEY:-}')

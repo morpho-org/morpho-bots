@@ -35,7 +35,8 @@ const providerBackoffDelayMs = (failures: number) => {
  * @param attempt - Deferred read-only request receiving the remaining aggregate timeout when one is
  * configured; it is invoked at most three times and must be safe to repeat, since no attempt is
  * cancelled or compensated.
- * @param timeoutMs - Optional aggregate deadline shared by attempts and backoff waits.
+ * @param timeoutMs - Optional aggregate deadline shared by attempts and backoff waits; the first
+ * attempt always runs and receives all of it.
  * @returns The first successful attempt's value.
  * @throws The final attempt's error unchanged — a sanitized `SafeProviderError` for provider
  * failures — so a caller sees exactly what one failed attempt would have thrown. Non-transient
@@ -48,24 +49,23 @@ export const retryTransientProviderRead = async <Result>(
   timeoutMs?: number
 ) => {
   const deadline = timeoutMs === undefined ? undefined : performance.now() + timeoutMs
-  let lastError: unknown
+  const remaining = () =>
+    deadline === undefined ? undefined : Math.floor(deadline - performance.now())
+  let remainingMs = timeoutMs
   for (let failures = 1; ; failures += 1) {
-    const remainingMs =
-      deadline === undefined ? undefined : Math.floor(deadline - performance.now())
-    if (remainingMs !== undefined && remainingMs <= 0) throw lastError
     try {
       return await attempt(remainingMs)
     } catch (error) {
-      lastError = error
       if (failures >= PROVIDER_READ_ATTEMPTS || !isTransientFailure(error)) throw error
       const backoffMs = providerBackoffDelayMs(failures)
-      const remainingAfterFailure =
-        deadline === undefined ? undefined : Math.floor(deadline - performance.now())
+      const remainingAfterFailure = remaining()
       if (remainingAfterFailure !== undefined && remainingAfterFailure <= 0) throw error
       const delayMs =
         remainingAfterFailure === undefined ? backoffMs : Math.min(backoffMs, remainingAfterFailure)
       if (delayMs <= 0) throw error
       await delay(delayMs)
+      remainingMs = remaining()
+      if (remainingMs !== undefined && remainingMs <= 0) throw error
     }
   }
 }

@@ -1,3 +1,4 @@
+import type { InputMarketParams } from '@morpho-org/blue-sdk'
 import type {
   Group,
   Market,
@@ -32,9 +33,11 @@ import {
   TreeUtils
 } from '@morpho-org/midnight-sdk'
 import { getChainAddress } from '@morpho-org/morpho-ts'
+import { marketParamsAbi } from '@morpho-org/morpho-ts/abis/marketParams'
 import {
   decodeEventLog,
   decodeFunctionData,
+  encodeAbiParameters,
   encodeFunctionData,
   hashTypedData,
   isAddress,
@@ -46,6 +49,7 @@ import {
   zeroAddress
 } from 'viem'
 
+import { InvalidValidatorConfigError } from './errors'
 import { decodePayload, type PayloadItem } from './midnight-payload'
 
 /** The API channel a signed tree is posted to for mempool validation, revealing its signature. */
@@ -72,7 +76,16 @@ type Options = {
   maxContinuousFeeCap: bigint
   /** Markets whose units-capped sells may borrow against manually supplied loan-token collateral. */
   debtMarkets?: readonly Hex[]
+  /**
+   * The maker's `BlueBuyCallback` and the Blue Market it funds buys from. Every buy offer must name
+   * it, with the callback data its `onBuy` decodes for this market; no sell offer may.
+   */
+  callback?: { address: Address; market: InputMarketParams }
+  /** Whether reduce-only sells and redemptions pay the signing account instead of the maker, while it tops up the callback. */
+  inflowsToSigner?: boolean
 }
+
+type Signing = Readonly<{ ratifier: Address; account: string | undefined }>
 
 const NOTHING = {
   ok: true,
@@ -97,6 +110,34 @@ const paramsOf = (market: MarketParams | Market) => ('params' in market ? market
 
 const same = (a: string, b: string) =>
   isAddress(a, { strict: false }) && isAddress(b, { strict: false }) && isAddressEqual(a, b)
+
+const isNonzeroAddress = (value: unknown): value is Address =>
+  typeof value === 'string' && isAddress(value) && !isAddressEqual(value, zeroAddress)
+
+/**
+ * The `callbackData` a `BlueBuyCallback` offer carries for `market`: its `onBuy` decodes it with
+ * `abi.decode(data, (MarketParams))` as the Blue Market it withdraws the fill from.
+ */
+export const blueBuyCallbackData = (market: InputMarketParams) =>
+  encodeAbiParameters([marketParamsAbi], [market])
+
+/** The configured callback, and the one `callbackData` its `onBuy` takes. */
+const callbackOf = (callback: NonNullable<Options['callback']>) => {
+  if (typeof callback !== 'object' || callback === null)
+    throw new InvalidValidatorConfigError('callback is not an address and a Blue Market')
+  const { address, market } = callback
+  if (!isNonzeroAddress(address))
+    throw new InvalidValidatorConfigError('callback is not a nonzero address')
+  const malformed = new InvalidValidatorConfigError('callback market parameters do not encode')
+  if (typeof market !== 'object' || market === null || typeof market.lltv !== 'bigint')
+    throw malformed
+  try {
+    const data = blueBuyCallbackData(market).toLowerCase()
+    return { address, loanToken: market.loanToken, data }
+  } catch {
+    throw malformed
+  }
+}
 
 /** The proof an item's ratifier data carries, and the signature an ecrecover one reveals. */
 const proofOf = (
@@ -146,10 +187,13 @@ const cancelOnlyOf = (witness: unknown): ReadonlySet<string> | string => {
  * group may span allowlisted markets and reserves its loan token once, up to the group's cap; a sell
  * group stays in one market, where an opted-in borrowing sell reserves face debt up to its units cap
  * and a reduce-only sell reserves nothing. A redemption, a direct `withdraw` of the maker's credit in
- * an allowlisted market paid to the maker, commits nothing.
+ * an allowlisted market paid to the maker, or to the signing account while inflows go to it, commits
+ * nothing. The callback and inflow rules bind only offers and redemptions it reads; a cancellation
+ * reads no offer.
+ * @throws {InvalidValidatorConfigError} When the callback or `inflowsToSigner` is malformed.
  */
 export const midnightOffersValidator = (options: Options): Validator => {
-  const { chainId, maker } = options
+  const { chainId, maker, inflowsToSigner } = options
   if (typeof options.maxContinuousFeeCap !== 'bigint' || options.maxContinuousFeeCap < 0n)
     throw new TypeError('maxContinuousFeeCap must be a non-negative bigint')
   const midnight = addressOf(chainId, 'midnight')
@@ -160,6 +204,9 @@ export const midnightOffersValidator = (options: Options): Validator => {
   const debtMarkets = new Set(options.debtMarkets?.map(id => id.toLowerCase()))
   if ([...debtMarkets].some(id => !markets.has(id)))
     throw new TypeError('debt market must be allowlisted')
+  if (inflowsToSigner !== undefined && typeof inflowsToSigner !== 'boolean')
+    throw new InvalidValidatorConfigError('inflowsToSigner is not a boolean')
+  const callback = options.callback === undefined ? undefined : callbackOf(options.callback)
 
   const cancel = (group: Hex): TxPayload => ({
     kind: 'tx',
@@ -172,7 +219,36 @@ export const midnightOffersValidator = (options: Options): Validator => {
     value: 0n
   })
 
-  const offerRefusal = (offer: Offer, ratifier: Address): string | undefined => {
+  const callbackRefusal = (offer: Offer): string | undefined => {
+    const named = !same(offer.callback, zeroAddress) || offer.callbackData !== '0x'
+    if (!callback) return named ? 'offer has a callback' : undefined
+    if (!offer.buy) return named ? 'sell offer names a callback' : undefined
+    if (!named) return 'buy offer does not name the configured callback'
+    if (!same(offer.callback, callback.address)) return 'offer names another callback'
+    if (offer.callbackData.toLowerCase() !== callback.data)
+      return 'callback data is not the configured Blue Market'
+    return same(paramsOf(offer.market).loanToken, callback.loanToken)
+      ? undefined
+      : 'callback market lends another token'
+  }
+
+  /** A borrowing sell pays the maker, whose debt it opens; a reduce-only sell pays the signing account while inflows go to it. */
+  const sellRefusal = (offer: Offer, account: string | undefined): string | undefined => {
+    if (!offer.reduceOnly) {
+      if (!debtMarkets.has(MarketUtils.toId(offer.market).toLowerCase()))
+        return 'sell offer must be reduce-only'
+      if (offer.maxUnits === 0n) return 'borrowing sell must cap units'
+    }
+    if (offer.reduceOnly && inflowsToSigner)
+      return account !== undefined && same(offer.receiverIfMakerIsSeller, account)
+        ? undefined
+        : 'reduce-only sell must pay the signer'
+    return same(offer.receiverIfMakerIsSeller, maker)
+      ? undefined
+      : 'sell offer must pay the configured maker'
+  }
+
+  const offerRefusal = (offer: Offer, { ratifier, account }: Signing): string | undefined => {
     const market = paramsOf(offer.market)
     if (!same(offer.maker, maker)) return 'offer maker is not the configured maker'
     if (!same(offer.ratifier, ratifier))
@@ -182,8 +258,8 @@ export const midnightOffersValidator = (options: Options): Validator => {
     if (!markets.has(MarketUtils.toId(offer.market).toLowerCase())) return 'market not allowlisted'
     if ((offer.maxUnits === 0n) === (offer.maxAssets === 0n))
       return 'offer must cap exactly one of units or assets'
-    if (!same(offer.callback, zeroAddress) || offer.callbackData !== '0x')
-      return 'offer has a callback'
+    const unbounded = callbackRefusal(offer)
+    if (unbounded) return unbounded
     if (offer.tick > MAX_TICK) return 'offer tick out of range'
     if (offer.continuousFeeCap > options.maxContinuousFeeCap)
       return 'offer accepts a continuous fee above the configured cap'
@@ -198,25 +274,18 @@ export const midnightOffersValidator = (options: Options): Validator => {
         ? 'buy offer must not be reduce-only or name a seller receiver'
         : undefined
     }
-    if (!offer.reduceOnly) {
-      if (!debtMarkets.has(MarketUtils.toId(offer.market).toLowerCase()))
-        return 'sell offer must be reduce-only'
-      if (offer.maxUnits === 0n) return 'borrowing sell must cap units'
-    }
-    return same(offer.receiverIfMakerIsSeller, maker)
-      ? undefined
-      : 'sell offer must pay the configured maker'
+    return sellRefusal(offer, account)
   }
 
   /** One commitment per consumption group, its id recomputed from the offers that share it. */
   const commitments = (
     offers: readonly Offer[],
-    ratifier: Address,
+    signing: Signing,
     exposure: Exposure
   ): CommitmentSpec[] | string => {
     const byGroup = new Map<Hex, Offer[]>()
     for (const offer of offers) {
-      const refusal = offerRefusal(offer, ratifier)
+      const refusal = offerRefusal(offer, signing)
       if (refusal) return refusal
       const group = offer.group.toLowerCase() as Hex
       byGroup.set(group, [...(byGroup.get(group) ?? []), offer])
@@ -264,12 +333,16 @@ export const midnightOffersValidator = (options: Options): Validator => {
     }
   }
 
-  const creating = (tree: Tree, ratifier: Address, exposure: Exposure): ValidatorReading => {
-    const creates = commitments(tree.offers, ratifier, exposure)
+  const creating = (tree: Tree, signing: Signing, exposure: Exposure): ValidatorReading => {
+    const creates = commitments(tree.offers, signing, exposure)
     return typeof creates === 'string' ? refuse(creates) : { ...NOTHING, creates }
   }
 
-  const readTyped = (payload: TypedPayload, witness: unknown): ValidatorReading => {
+  const readTyped = (
+    payload: TypedPayload,
+    witness: unknown,
+    account: string | undefined
+  ): ValidatorReading => {
     const tree = treeOf(witness)
     if (typeof tree === 'string') return refuse(tree)
     let signed: Hex
@@ -280,19 +353,19 @@ export const midnightOffersValidator = (options: Options): Validator => {
     }
     if (signed !== EcrecoverRatifierUtils.digest({ tree, chainId }))
       return refuse("typed data is not this tree's ratification")
-    return creating(tree, ecrecover, 'broadcast')
+    return creating(tree, { ratifier: ecrecover, account }, 'broadcast')
   }
 
   /** Validated before signing, a payload carries no ratifier data and reveals nothing; its offers must still be the tree's. */
   const unsigned = (
     items: readonly PayloadItem[],
     tree: Tree,
-    ratifier: Address
+    signing: Signing
   ): ValidatorReading => {
     const leaves = new Set(tree.offers.map(o => o.hash.toLowerCase()))
     if (items.some(item => !leaves.has(item.offer.hash.toLowerCase())))
       return refuse('payload offer is not a leaf of the tree')
-    const groups = commitments(tree.offers, ratifier, 'broadcast')
+    const groups = commitments(tree.offers, signing, 'broadcast')
     return typeof groups === 'string' ? refuse(groups) : NOTHING
   }
 
@@ -300,14 +373,18 @@ export const midnightOffersValidator = (options: Options): Validator => {
    * A payload is the tree's own leaves, each proven to its root. An ecrecover signature ratifies
    * every leaf of the tree, so carrying it exposes every group of the tree, published or not.
    */
-  const carrying = (items: readonly PayloadItem[], witness: unknown): ValidatorReading => {
+  const carrying = (
+    items: readonly PayloadItem[],
+    witness: unknown,
+    account: string | undefined
+  ): ValidatorReading => {
     const tree = treeOf(witness)
     if (typeof tree === 'string') return refuse(tree)
     const ratifier = items[0]!.offer.ratifier
     const ecrecovered = same(ratifier, ecrecover)
     if (!ecrecovered && !same(ratifier, setter)) return refuse('payload names an unknown ratifier')
     const unratified = items.filter(item => item.ratifierData === '0x').length
-    if (unratified === items.length) return unsigned(items, tree, ratifier)
+    if (unratified === items.length) return unsigned(items, tree, { ratifier, account })
     if (unratified > 0) return refuse('payload mixes ratified and unratified items')
     const signatures = new Set<string>()
     for (const { offer, ratifierData } of items) {
@@ -328,7 +405,11 @@ export const midnightOffersValidator = (options: Options): Validator => {
       )
         return refuse('payload offer is not a leaf of the tree')
     }
-    const groups = commitments(tree.offers, ratifier, ecrecovered ? 'broadcast' : 'inclusion')
+    const groups = commitments(
+      tree.offers,
+      { ratifier, account },
+      ecrecovered ? 'broadcast' : 'inclusion'
+    )
     if (typeof groups === 'string') return refuse(groups)
     if (!ecrecovered) return NOTHING
     if (signatures.size !== 1) return refuse('payload carries more than one signature')
@@ -352,9 +433,13 @@ export const midnightOffersValidator = (options: Options): Validator => {
 
   /**
    * The reading of a Midnight `withdraw`, or `undefined` for any other call. A redemption pays the
-   * maker's own credit back to the maker, so it moves nothing out of the maker's reach.
+   * maker's own credit to the maker, or to the signing account while inflows go to it.
    */
-  const redeemed = (data: Hex, witness: unknown): ValidatorReading | undefined => {
+  const redeemed = (
+    data: Hex,
+    witness: unknown,
+    account: string | undefined
+  ): ValidatorReading | undefined => {
     const call = strictCall(midnightAbi, data)
     if (call?.functionName !== 'withdraw') return undefined
     const [market, units, onBehalf, receiver] = call.args as readonly [
@@ -365,7 +450,13 @@ export const midnightOffersValidator = (options: Options): Validator => {
     ]
     if (witness !== undefined) return refuse('a redemption takes no witness')
     if (!same(onBehalf, maker)) return refuse('withdraws on behalf of another maker')
-    if (!same(receiver, maker)) return refuse('withdraws to a receiver other than the maker')
+    const payee = inflowsToSigner ? account : maker
+    if (payee === undefined || !same(receiver, payee))
+      return refuse(
+        inflowsToSigner
+          ? 'withdraws to a receiver other than the signer'
+          : 'withdraws to a receiver other than the maker'
+      )
     if (market.chainId !== BigInt(chainId))
       return refuse('withdraws from a market on another chain')
     if (!same(market.midnight, midnight))
@@ -391,12 +482,16 @@ export const midnightOffersValidator = (options: Options): Validator => {
     return { group }
   }
 
-  const readTx = (payload: TxPayload, witness: unknown): ValidatorReading => {
+  const readTx = (
+    payload: TxPayload,
+    witness: unknown,
+    account: string | undefined
+  ): ValidatorReading => {
     if (payload.value !== 0n) return refuse('nonzero value')
     const data = payload.data as Hex
     if (same(payload.to, mempool)) {
       const items = decodePayload(data)
-      return typeof items === 'string' ? refuse(items) : carrying(items, witness)
+      return typeof items === 'string' ? refuse(items) : carrying(items, witness, account)
     }
     if (same(payload.to, setter)) {
       const call = strictCall(setterRatifierAbi, data)
@@ -409,10 +504,10 @@ export const midnightOffersValidator = (options: Options): Validator => {
       if (typeof tree === 'string') return refuse(tree)
       if (root.toLowerCase() !== tree.root.toLowerCase())
         return refuse('tree does not hash to the ratified root')
-      return creating(tree, setter, 'inclusion')
+      return creating(tree, { ratifier: setter, account }, 'inclusion')
     }
     if (same(payload.to, midnight)) {
-      const redemption = redeemed(data, witness)
+      const redemption = redeemed(data, witness, account)
       if (redemption) return redemption
       const unheld = cancelOnlyOf(witness)
       if (typeof unheld === 'string') return refuse(unheld)
@@ -437,13 +532,13 @@ export const midnightOffersValidator = (options: Options): Validator => {
     return refuse('unrecognized target')
   }
 
-  const read = (payload: Payload, witness: unknown): ValidatorReading => {
-    if (payload.kind === 'typed') return readTyped(payload, witness)
-    if (payload.kind === 'tx') return readTx(payload, witness)
+  const read = (payload: Payload, witness: unknown, account: string): ValidatorReading => {
+    if (payload.kind === 'typed') return readTyped(payload, witness, account)
+    if (payload.kind === 'tx') return readTx(payload, witness, account)
     const posted = payload.message.payload
     if (typeof posted !== 'string') return refuse('release carries no payload')
     const items = decodePayload(posted as Hex)
-    return typeof items === 'string' ? refuse(items) : carrying(items, witness)
+    return typeof items === 'string' ? refuse(items) : carrying(items, witness, account)
   }
 
   const logged = (
@@ -465,7 +560,7 @@ export const midnightOffersValidator = (options: Options): Validator => {
   }
 
   const confirm = (payload: TxPayload, logs: readonly Log[]) => {
-    const reading = readTx(payload, undefined)
+    const reading = readTx(payload, undefined, undefined)
     if (same(payload.to, setter)) {
       const call = strictCall(setterRatifierAbi, payload.data as Hex)
       if (call?.functionName !== 'setIsRootRatified') return false
@@ -497,17 +592,17 @@ export const midnightOffersValidator = (options: Options): Validator => {
 
   return {
     id: 'midnight-offers',
-    version: 4,
-    accepts: [2, 3],
+    version: 5,
+    accepts: [2, 3, 4],
     claims: payload =>
       payload.kind === 'typed'
         ? same(payload.domain.verifyingContract ?? '', ecrecover)
         : payload.kind === 'release'
           ? payload.channel === MIDNIGHT_API_CHANNEL
           : [midnight, mempool, setter].some(target => same(payload.to, target)),
-    read: (payload, witness) => {
+    read: (payload, witness, context) => {
       try {
-        return read(payload, witness)
+        return read(payload, witness, context.account)
       } catch {
         return refuse('validator threw')
       }

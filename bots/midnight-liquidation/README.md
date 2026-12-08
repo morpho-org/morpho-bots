@@ -109,9 +109,6 @@ Environment variables:
 | `ALLOW_BAD_DEBT_ONLY`                                     | no       | `false`                               | When no venue is enabled, the bot refuses to start unless this is `true` (it then discovers positions, realizes bad debt, and liquidates loan-as-collateral slots, which need no route; it never swap-liquidates, and an unwrap chain counts as a swap here).                                                                                                                                                                                                                                                                                                                                                                  |
 | `ZEROX_BASE_URL` / `ONEINCH_BASE_URL` / `LIFI_BASE_URL`   | no       | public                                | Optional venue API host overrides. The 1inch default is `https://api.1inch.com`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `EXCLUDE_COLLATERALS`                                     | no       | —                                     | Comma-separated collateral addresses the bot must never seize/hold — skipped (no quote) even in a listed market.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `MAX_FEE_GWEI`                                            | yes      | —                                     | Ceiling on the price of one gas unit. The first tip derives from it, about a fifth of it and at most 1 gwei, and re-bids escalate under it; at it the bot waits, live, for fees to fall. Set per chain in the release values. `PRIORITY_FEE_GWEI` is no longer supported, and the bot refuses to start while it is set.                                                                                                                                                                                                                                                                                                        |
-| `MAX_GAS_LIMIT`                                           | yes      | —                                     | Ceiling on a signed transaction's gas limit, enforced by the signing policy. Caps the units, not the cost. Must be at least `21000`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `MAX_SPEND_ETH`                                           | yes      | —                                     | Ceiling on `gas x maxFeePerGas` for one transaction, in ETH — the bound on what a single tx can cost, enforced by the signing policy and reserved by the kernel per unresolved nonce. With `MAX_FEE_GWEI` it must fund a nonce fill and a step bid one bump below it, or the bot refuses to start.                                                                                                                                                                                                                                                                                                                             |
 | `LOG_LEVEL`                                               | no       | `info`                                | One of `debug`, `info`, `warn`, `error`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `QUOTE_TIMEOUT_MS`                                        | no       | `2500`                                | Per-quote HTTP deadline (the firm quote runs inside a position's preparation).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `HTTP_RPS` / `HTTP_BURST`                                 | no       | `2` / `5`                             | Per-venue token-bucket refill rate and burst for FIRM quotes. The 1inch free tier is 1 RPS — set `HTTP_RPS=1` if you only use 1inch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -125,14 +122,19 @@ Environment variables:
 | `MIN_SURPLUS_BPS`                                         | no       | `0`                                   | Surplus over break-even a quoted route's **expected** output must clear before the bot spends a simulation on it, in bps of the plan's contract-derived repay. `0` is pure break-even: both sides then come from the contract's own formula with no tuned value, so the gate can only reject plans that would have reverted anyway. It gates the expected output only — the min-out actually encoded in the swap calldata stays at break-even — so raising it buys margin against a route that underperforms its quote, not against oracle drift between simulation and inclusion.                                             |
 | `PENDLE_SLIPPAGE_BPS`                                     | no       | `50`                                  | Slippage for the Pendle PT → underlying unwrap hop (before the downstream venue sells).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `BACKOFF_BASE_BLOCKS` / `BACKOFF_MAX_BLOCKS`              | no       | chain-dependent                       | Exponential per-position backoff (in blocks) after a failed quote or simulation, or a liquidation the kernel refused or ended unsettled, bounding API + RPC usage under a backlog. An economic refusal (`floor_unmet`, an unprofitable quote) never arms it — see [Kernel and backoff](#kernel-and-backoff).                                                                                                                                                                                                                                                                                                                   |
-| `KERNEL_STATE_DIR`                                        | yes      | —                                     | Directory holding the signing kernel's ledger (`kernel-<chainId>-<account>.json`) and journal. Must survive restarts; the chart mounts a volume there.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `JOURNAL_RUN_CAP_BYTES`                                   | yes      | —                                     | The size, in bytes and at least 64 MiB, at which a run's journal file stops the bot cleanly; the next start begins a new file. The chart sets it from `state.journalRunCapBytes`.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `BUILD_REVISION` / `BUILD_IMAGE_TAG`                      | yes      | —                                     | The source revision and image the journal names and every log line carries as `revision` and `imageTag`; the Dockerfile bakes them in from build args.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `KERNEL_ENROLLMENT`                                       | yes      | —                                     | `enrolling` for the first start of a fresh account, `enrolled` for every later one; a missing ledger under `enrolled` refuses to start. `POSITION_LIQUIDATION_COOLDOWN_MS` is no longer supported, and the bot refuses to start while it is set.                                                                                                                                                                                                                                                                                                                                                                               |
-| `FINALITY_<CHAIN_ID>`                                     | yes      | —                                     | `safe`, `finalized`, or a positive block depth: the block the kernel treats as final on that chain, e.g. `FINALITY_8453=safe`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `BETTERSTACK_SOURCE_TOKEN` / `BETTERSTACK_INGESTING_HOST` | no       | —                                     | Opt-in log shipping; when both are set the bot's in-process loglayer transport ships structured logs to BetterStack (inert otherwise).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `BETTERSTACK_HEARTBEAT_URL`                               | no       | —                                     | Optional Better Stack Uptime heartbeat URL, pinged every minute; failures only log a warning and never interrupt liquidations.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `CPU_PROFILE`                                             | no       | —                                     | Opt-in CPU profiling: `on` records a 10 s CPU profile every 15 minutes, and when the event loop stalls 200 ms or more, at most once per 5 minutes, and logs its top functions by self time as `process.profile`. Unset, nothing is profiled; any other value logs `health.misconfigured`. The bot logs `process.health` every minute either way.                                                                                                                                                                                                                                                                               |
+
+The bot also reads the kernel settings, all required but the last: `MAX_FEE_GWEI`, `MAX_SPEND_ETH`,
+`MAX_GAS_LIMIT`, `FINALITY_<CHAIN_ID>`, `KERNEL_ENROLLMENT`, `KERNEL_STATE_DIR`,
+`JOURNAL_RUN_CAP_BYTES`, `BUILD_REVISION`, `BUILD_IMAGE_TAG` and `MAX_DEPLOYLESS_BATCH_SIZE`.
+[Settings](../../framework/kernel/OPERATING.md#settings) describes each, and
+[Fee bounds](#fee-bounds) says how a liquidation lowers its own spend bound.
+[Release values](#release-values) has each chain's values. `BUILD_REVISION` and `BUILD_IMAGE_TAG`
+also stamp every logger record as `revision` and `imageTag`. The bot refuses to start while
+`PRIORITY_FEE_GWEI` or `POSITION_LIQUIDATION_COOLDOWN_MS` is set: kit picks the first tip
+([Fees](../../framework/kernel/OPERATING.md#fees)), and a failed position backs off by block.
 
 The bot **refuses to start** if no venue is enabled, unless `ALLOW_BAD_DEBT_ONLY=true` — a rotated or
 forgotten key (or a missing `ENABLE_LIFI`) must not silently disable liquidations.
@@ -486,10 +488,8 @@ At these values one transaction's gas costs at most 0.0075 ETH on Base and 0.4 E
 also charges its L1 data fee beside gas. Other non-secret settings from
 [Configuration](#configuration), such as `LOG_LEVEL` or `ALLOW_BAD_DEBT_ONLY`, also go in `env`.
 
-The chart sets `KERNEL_STATE_DIR=/repo/state`, where it mounts the state volume, and
-`JOURNAL_RUN_CAP_BYTES` from `state.journalRunCapBytes` (1 GiB), and refuses a release whose `env`
-sets either. `state.storageClass` (`tools-gp3`) and `state.size` (`10Gi`) shape that volume; the
-render fails if either is empty, or if `state.journalRunCapBytes` is not a quoted byte count.
+The chart sets the state directory and the journal cap itself;
+[On Kubernetes](../../framework/kernel/OPERATING.md#on-kubernetes) covers its state volume.
 
 ### Runtime secret
 
@@ -514,79 +514,23 @@ The ExternalSecret refreshes it every five minutes, and a change restarts the po
 
 ### Kernel state
 
-The claim `<statefulset>-state` holds the
-kernel's ledger, `kernel-<chainId>-<account>.json`, and the journal. It is an EBS volume in one
-availability zone, so the pod schedules there. Neither `helm uninstall`, deleting the Argo CD
-application, nor an Argo CD prune deletes it.
+The claim `<statefulset>-state` holds the kernel's ledger, `kernel-<chainId>-<account>.json`, and
+the journal. The [operating guide](../../framework/kernel/OPERATING.md) covers both, journal pruning
+and the run cap, enrollment, the reorg window and stopping. What is particular to this bot:
 
-The journal costs a few KB per head while no position is liquidatable, and about 1.5 KB more per
-head for each position that stays liquidatable without being liquidated, since each world read
-writes its whole reading again. Dev filled `10Gi` in about 37 hours with 128 such positions, about
-200 KB per head, at which rate a 1 GiB run lasts about 3 hours.
-
-Each start deletes old journal files under `journal/` before it creates its own. Newest first, it
-keeps whole run files while they total at most three times `JOURNAL_RUN_CAP_BYTES`, and deletes the
-rest. A crash loop's many small files therefore keep the journal of the run that crashed first. It
-also deletes any file over twice the cap, even the newest, which only a run under no cap or a larger
-one leaves. It logs `journal.pruned` with the `files` and `bytes` it deleted and how many it `kept`.
-Deleting needs no free space, so a volume that has filled frees itself on the next start. When the
-live file reaches `JOURNAL_RUN_CAP_BYTES`, the bot logs `journal.capped` and makes the same clean
-stop as SIGTERM: `kernel.stopped`, exit 0, and Kubernetes starts it again on a new file. Kept files
-total at most three caps and the live file overshoots its cap only by the entries its stop drains,
-so the journal holds at most about four caps: 4 GiB at the chart's 1 GiB, inside `10Gi`. The ledger
-is never pruned.
-
-Each journal file's header records the run id that names the run's intents, and the settings the
-bot built its graph from, kernel bounds included but never a key or a credential. With the build
-that wrote it, the file alone rebuilds that graph and replays the run (`src/replay.ts`).
-
-`KERNEL_ENROLLMENT` is `enrolling` for the first start of an account with no ledger and `enrolled`
-for every start after it. The kernel refuses an enrollment over an existing ledger and an enrolled
-start with none: it logs `kernel.stopped` with `outcome: refused` and the reason, and exits. A
-refusing pod restarts into the same refusal and is never Ready, so each recovery ends with deleting
-the release's one pod, as for blue-liquidation.
-
-To start an account on the kernel:
-
-1. Stop the old pod and confirm the account has no transaction pending. An `enrolling` start refuses
-   at once on a pending transaction; on `unrecorded pending transaction`, wait for it to mine and
-   restart.
-2. Set `KERNEL_ENROLLMENT=enrolling` in the release and sync. The start waits, signing nothing,
-   until the account's nonce at `safe` matches its latest one.
-3. Wait for the pod to log `kernel.running`, which it logs only after its first ledger write lands
-   as `kernel-<chainId>-<account>.json` in `/repo/state`.
-4. Set `KERNEL_ENROLLMENT=enrolled` and sync, before anything else restarts the pod. A restart then
-   reloads the ledger: no refusal, and the journal ends `clean`.
-
-### Runbook
-
-- **Stops and grace.** A clean stop waits for every nonce record to reach finality. On mainnet
-  `safe`, that is far past the 120s grace, so a stop soon after a send ends in SIGKILL. That is
-  crash-equivalent: the ledger is durable and a restart adopts it, but the journal ends unclean. Flip
-  enrollment and roll images only when `tick.end.oldestPendingMs` is 0 and no send is within
-  finality. A requested stop raises no `kernel.alarm` of its own. The bot holds no commitments, so no
-  neutralizer runs, but a recovery fill that has to wait at the fee ceiling still raises one.
-  `kernel.stopped` names what it left open.
-- **Finality stall.** Finality must lag the head by less than the kernel's reorg window: 3,000 blocks
-  on Base and 128 on mainnet. A restart during an L1 finality stall of about 26 minutes or more is
-  refused; wait for finality to resume before restarting mainnet.
-- **Head past the reorg window.** After an RPC outage longer than the window (10 minutes on
-  Base, about 25 minutes on mainnet), the kernel walks none of the gap. It logs `kernel.stopped` at
-  error with `outcome: unsafe` and the reason `the head jumped N blocks, past the R-block reorg
-  window: restart to resume`, and exits 1. Kubernetes restarts it, the new start links only the
-  current window, and the records it left open resolve from the chain: no operator step. A crash
-  loop on this reason means the RPC is still lagging or flapping: check its head against a second
-  provider and the pod's `kernel.error` lines. A nonce read that misses the head because a node
-  behind the provider's load balancer trails it logs there at debug, as `lagging_node`; misses that
-  go on more than 30 seconds after a nonce read first found the head log at warn.
-- **Seeding.** Seed positions only with lender and borrower keys distinct from the liquidation key.
-  A send from the kernel's key outside the kernel moves the nonce past its ledger: the kernel
-  recovers while running, or refuses at startup.
-- **Rollback to the pre-kernel bot** takes more than a re-pin. In one change, pin the old image and
-  remove `MAX_FEE_GWEI`, `MAX_SPEND_ETH`, `MAX_GAS_LIMIT` and the kernel variables, which restores
-  its defaults: under these ceilings its queue drops a replacement that exceeds the cap and latches a
-  nonce hole. Its sends also move the nonce past the kept ledger, so before returning to the kernel,
-  archive the ledger file from the claim and start `enrolling`.
+- The journal costs a few KB per head while no position is liquidatable, and about 1.5 KB more per
+  head for each position that stays liquidatable without being liquidated, since each world read
+  writes its whole reading again. Dev filled `10Gi` in about 37 hours with 128 such positions, about
+  200 KB per head, at which rate a 1 GiB run lasts about 3 hours.
+- The bot exports `replayGraph` from `src/replay.ts`, so its journal replays.
+- On mainnet, `safe` lags the head by far more than the chart's 120-second grace, so a stop soon
+  after a send ends in SIGKILL ([Stopping](../../framework/kernel/OPERATING.md#stopping)). Switch
+  enrollment and roll out images only when `tick.end`'s `oldestPendingMs` is 0 and no send is
+  younger than finality.
+- Mainnet's reorg window is 128 blocks, about 26 minutes, so a restart during an L1 finality stall
+  that long or longer is refused. Wait for finality to resume before restarting mainnet.
+- Seed positions only with lender and borrower keys distinct from the liquidation key: a send from
+  the liquidation key outside the kernel moves its nonce past the ledger.
 
 ### Executor and mainnet
 
@@ -873,11 +817,11 @@ pays the account, and calls nothing back. It then simulates the exact bytes at i
 through `@repo/kit`'s kernel signer, re-bids a transaction stuck for 8s at a higher fee, and records
 every nonce in its ledger before it acts. A liquidation rests on its position's fact and holds no
 longer than its send life, since its quote was priced when it was prepared, nor than the loan and
-native prices its spend ceiling was priced at: past either, or once the fact
-goes absent and either its last read expires or a re-bid checks it, the kernel cancels the
-liquidation and fills its nonce if it is still unmined. When no bid fits under `MAX_FEE_GWEI`, the bot
-stays live but lands nothing new until fees fall, and `tick.end` reports `pendingAtCeiling` and
-`oldestPendingMs`. Several liquidations may be pending, as many as its native reservations allow:
+native prices its spend ceiling was priced at: past either, or once the fact goes absent and either
+its last read expires or a re-bid checks it, the kernel cancels the liquidation and fills its nonce
+if it is still unmined. When no bid fits under the fee ceiling,
+[At the ceiling](../../framework/kernel/OPERATING.md#at-the-ceiling) says what the bot does and what
+`tick.end` reports. Several liquidations may be pending, as many as its native reservations allow:
 one per nonce until its transaction resolves, at the per-transaction spend ceiling. Liquidations
 sharing a swap route are not reserved against each other: a squeezed route reverts at simulation or
 onchain, at the cost of gas.
@@ -960,49 +904,12 @@ They name nodes, keys and statuses, and show only the values of `liquidations.ph
 `kernel.health`. They are a versioned protocol between kit and the live view, not an operator log, so
 they go to Better Stack only, and nowhere when shipping is off.
 
-#### Changes from the pre-kernel bot
-
-For queries and dashboards written against the bot before it ran on the kernel (BetterStack sources
-2607569 and 2639416):
-
-- **`tick.end`** is logged per world read, and every counter but `liquidatable`, `inflightSkipped`,
-  `planSkipped`, `planned` and `backoffSkipped` covers what finished since the previous one, so the
-  burst analysis reads `tick.end` spacing, not `durationMs`. `submitted` is now `broadcast`;
-  `siblingSkipped`, `sendRefused`, `sendReverted` and `sendRejected` are gone, and `durationMs`, which timed the whole tick, is gone: the framework's `source.read` `durationMs` times the world read alone, so the two series don't compare;
-  `cooledDown` is always 0; `complete` means the read covered its scope. It adds `oldestPendingMs`,
-  `pendingAtCeiling` and `waitingMaxFeePerGasWei`.
-- **`tx.*`** come from the kernel's activity. Each adds `intentId` but `tx.included` and
-  `tx.reverted`, which still join on `id` and `txHash`:
-  - `tx.confirmed` is now `tx.included`, with the same fields; its `nonce` is `null` for a
-    receipt that lands after its act ended.
-  - `tx.sent`, `tx.bumped` and `tx.broadcast_unknown` name their fees `maxFeePerGasWei` and
-    `priorityFeePerGasWei`, in place of `maxFee` and `priority`; `tx.broadcast_unknown` has no
-    `attempt`.
-  - `tx.dropped.reason` is the kernel's reason, in place of the queue's reasons such as
-    `fee_ceiling`; it adds `notice` and has no `detail`.
-  - `tx.submit_failed.reason` is `rejected` or `withheld`, with no `executionRevert`, `selector`,
-    `collateralIndex` or `postMaturityMode`; the preparation's `simulate.ok` names the candidate.
-  - A send-stage execution revert is `liquidation.not_sent` with `code: 'reverted'`, in place of
-    `tx.submit_failed` with `executionRevert: true`; `act.submitted` carries
-    `exemptFromBackoff: ['reverted']` for the post-maturity liquidations it applies to.
-  - `tx.reverted` adds `notice: null`. `tx.cancelled` is new.
-- **`shutdown`** has no `pending` field: the kernel's ledger holds what is pending, and
-  `kernel.stopped` reports what it left open.
-- **New**: `act.*`, `backoff.*`, `kernel.running`, `kernel.alarm`, `kernel.error`,
-  `kernel.stopped`, `runner.failed`, `prepare.error`, `liquidation.not_sent` and `pricing.expired`.
-- **Gone**: the runner's `block.new`, `runner.start`, `runner.shutdown` and `watcher.error`; the
-  queue's `tx.send_aborted`, `tx.replace_failed`, `tx.onblock_error`, `tx.observer_failed`,
-  `nonce.sync_failed`, `queue.nonce_hole`, `queue.nonce_hole_cleared`, `reconcile.failed` and
-  `queue.maintenance_failed`; `cooldown.skip`, `send.revert_streak` and `route.unresolved`; and the
-  `railway_*` context fields.
-
 ## Important operational notes
 
 - The liquidator gate checks the Executor address, not the EOA, because `liquidate` is called by the
   Executor.
-- **Kernel state**: each release needs a volume at `KERNEL_STATE_DIR`; start a fresh account once
-  with `KERNEL_ENROLLMENT=enrolling`, then `enrolled` once it logs `kernel.running`. The chart
-  provisions the volume and sets `KERNEL_STATE_DIR`; see [Kernel state](#kernel-state).
+- **Kernel state**: the chart provisions each release's state volume and sets `KERNEL_STATE_DIR`;
+  the release sets `KERNEL_ENROLLMENT`, as [Enrollment](../../framework/kernel/OPERATING.md#enrollment) says.
 - Markets are allowlisted by the `listed=true` whitelist. A non-listed market is skipped rather than
   guessed; a collateral on `EXCLUDE_COLLATERALS` is never seized.
 - Aggregator venues (`0x`, `1inch`, `rialto`) add a third-party API dependency on the execution

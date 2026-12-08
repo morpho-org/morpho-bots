@@ -1,5 +1,5 @@
 import type { Tree, TreeCreateParams } from '@morpho-org/midnight-sdk'
-import type { Hex } from 'viem'
+import type { Address, Hex } from 'viem'
 
 import { midnightTreeWitness } from '@repo/validators'
 
@@ -64,14 +64,15 @@ export type LadderAdapters = {
 /**
  * Composes the ladder's publication preparation over its own fresh read.
  * @param config - Fully validated runtime configuration.
- * @param context - The world reads a preparation makes.
+ * @param context - The world reads a preparation makes, and who reduce-only sells pay instead of
+ * the maker while the signer's inflows top up the callback.
  * @returns The ladder's preparation and ratified-tree validation adapters.
  * @remarks Every prepared tree is API-validated unsigned; the controller's plans sign and send it
  * through the kernel, and a Setter publication is validated again after its ratification lands.
  */
 export const createProductionLadderAdapters = (
   config: ConfigService,
-  context: { reads: WorldReads }
+  context: { reads: WorldReads; inflowReceiver?: Address }
 ): LadderAdapters => {
   const configByMarket = new Map(config.ladder.map(item => [item.marketId, item]))
   const apiUrl = `${config.morphoApiBaseUrl}/v0/midnight`
@@ -93,7 +94,9 @@ export const createProductionLadderAdapters = (
       maker: config.identity.maker,
       ratifier: config.setup.ratifier,
       v0OfferGroupIds: config.v0OfferGroupIds,
-      cancellationFits: groups => cancellationFits(config, groups)
+      cancellationFits: groups => cancellationFits(config, groups),
+      callback: config.callback,
+      ...(context.inflowReceiver && { inflowReceiver: context.inflowReceiver })
     })
     if (!publication) return prepared
     const { tree, ...published } = publication
@@ -138,7 +141,9 @@ export const createProductionLadderAdapters = (
       maker: config.identity.maker,
       ratifier: config.setup.ratifier,
       v0OfferGroupIds: config.v0OfferGroupIds,
-      cancellationFits: groups => cancellationFits(config, groups)
+      cancellationFits: groups => cancellationFits(config, groups),
+      callback: config.callback,
+      ...(context.inflowReceiver && { inflowReceiver: context.inflowReceiver })
     })
     if (!publication) return prepared
     const { tree, components } = publication

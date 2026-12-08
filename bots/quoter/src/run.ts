@@ -9,7 +9,7 @@ import type {
   ReportCommand,
   SendStatus
 } from '@repo/kernel'
-import type { Hex } from 'viem'
+import type { Address, Hex } from 'viem'
 
 import { intentIdOf, parseIntentId, runIdAt, withdrawal } from '@repo/controller'
 import {
@@ -30,16 +30,19 @@ import {
 import { tryCatch } from '@repo/utils'
 import { midnightCancellation, midnightCommitmentGroup } from '@repo/validators'
 import { join } from 'node:path'
+import { getAddress, isAddressEqual } from 'viem'
 
 import type { PrepareAnswer } from './application/engine/market-decision'
 import type { WorldAccounting } from './application/engine/world'
+import type { SignerCash } from './application/engine/world'
 import type { MonitoringEvent } from './application/monitoring/monitoring-event'
 import type { SetupCheckService } from './application/setup/setup-check.service'
 import type { ConfigService } from './config/config.service'
 import type { QuoterHosting } from './graph'
 import type { BootstrapAdapters } from './infrastructure/bootstrap/production-bootstrap'
+import type { FundingEvent } from './infrastructure/engine/funding-acts'
 import type { ActEvent } from './infrastructure/engine/quoter-acts'
-import type { WorldReads } from './infrastructure/engine/world-reads'
+import type { WorldBlock, WorldReads } from './infrastructure/engine/world-reads'
 import type { QuoterOwnership } from './infrastructure/kernel/quoter-holdings'
 import type { LadderAdapters } from './infrastructure/ladder/production-ladder'
 import type { ReadClient, ReadClients } from './infrastructure/provider/read-clients'
@@ -56,8 +59,10 @@ import { ratifierType } from './config/supported-chains.utils'
 import { ladderDesks } from './domain/ladder-desk'
 import {
   ActFailedError,
+  ConfigValidationError,
   KernelRefusedError,
   QuoterStartError,
+  QuoterTransactionError,
   LadderAdapterError,
   SetupCheckAbortedError
 } from './errors'
@@ -65,7 +70,7 @@ import { declareQuoter, type PreparationWorld } from './graph'
 import { isBelowMinimumOfferRejection } from './infrastructure/bootstrap/bootstrap-mempool-validation.utils'
 import { createProductionBootstrapAdapters } from './infrastructure/bootstrap/production-bootstrap'
 import { BOOTSTRAP_MONITOR_INTERVAL_MS, quoterPollMs } from './infrastructure/engine/quoter-cadence'
-import { createWorldReads } from './infrastructure/engine/world-reads'
+import { createSignerCashRead, createWorldReads } from './infrastructure/engine/world-reads'
 import { createQuoterOwnership } from './infrastructure/kernel/quoter-holdings'
 import { createRetiredIndexedLog } from './infrastructure/kernel/retired-indexed'
 import { createProductionLadderAdapters } from './infrastructure/ladder/production-ladder'
@@ -77,7 +82,8 @@ import {
   dryHosting,
   followedChain,
   quoterKernelSpec,
-  type QuoterSigner
+  type QuoterSigner,
+  signerFunding
 } from './kernel'
 import { createQuoterReporter } from './report'
 
@@ -183,7 +189,7 @@ const stopOf = (report: ReportCommand): QuoterStop => ({
 /** The preparation for the strategies that have markets, unless a test replaces it. */
 const adaptersFor = (
   config: ConfigService,
-  context: Readonly<{ reads: WorldReads; client: ReadClient }>,
+  context: Readonly<{ reads: WorldReads; client: ReadClient; inflowReceiver?: Address }>,
   {
     markets,
     overrides
@@ -209,6 +215,11 @@ type EngineParameters = Readonly<{
   /** The process's shared read clients. */
   clients: ReadClients
   strategies: Readonly<{ ladder: boolean; bootstrap: boolean }>
+  /**
+   * Quotes nothing and returns the signer's inflows to the maker: `return-inflows`. It takes no
+   * strategy, and a configuration loaded for it, which is in return mode.
+   */
+  returnInflows?: true
   signer?: QuoterSigner
   setup?: Readonly<{
     create: (ownership: QuoterOwnership) => SetupCheckService
@@ -218,6 +229,8 @@ type EngineParameters = Readonly<{
   }>
   adapters?: Readonly<{ ladder?: () => LadderAdapters; bootstrap?: () => BootstrapAdapters }>
   world?: WorldReads
+  /** Replaces the read of the signer's cash, for tests. */
+  signerCash?: (block: WorldBlock) => Promise<SignerCash>
   references?: ReferenceRates
   /** Replaces the kernel's hosting, for tests. */
   kernel?: QuoterHosting
@@ -235,6 +248,8 @@ type EngineParameters = Readonly<{
   cancel?: readonly Hex[]
   /** Told how the startup withdrawal ended, before startup goes on. */
   onStartup?: (withdrawal: StartupWithdrawal) => void
+  /** Told each funding read's decision and each funding act sent or ended, after the reporter. */
+  onFunding?: (event: FundingEvent) => void
   /**
    * Told each transaction the startup withdrawal broadcasts, with the groups it cancels, whether or
    * not it is ever included.
@@ -260,17 +275,84 @@ const hostingFor = (parameters: EngineParameters, writeEvent: (event: Monitoring
         ...(parameters.stateDirectory ? { stateDirectory: parameters.stateDirectory } : {})
       })
     : undefined
+  const hosting =
+    parameters.kernel ??
+    live?.hosting ??
+    dryHosting(config, parameters.dryEntries, {
+      writeEvent,
+      follow: followedChain(config, clients.chain)
+    })
+  return { hosting, signer: getAddress(hosting.config.account), dry: live === undefined }
+}
+
+/**
+ * A local signer is the maker, so the top-up would supply the cash its borrowing sells keep for the
+ * maker's debt; a read-only run signs nothing. Only a run that quotes refuses, so `invalidate` can
+ * still withdraw what such a configuration published.
+ */
+const refuseLocalTopUpBesideDebt = ({ funding, identity, ladder }: ConfigService) => {
+  if (
+    funding?.mode !== 'supply' ||
+    identity.readOnly ||
+    identity.method === 'aws' ||
+    ladder.every(item => item.debt === undefined)
+  )
+    return
+  throw new ConfigValidationError(
+    'CALLBACK_MINIMUM_SUPPLY_ASSETS',
+    'conflict',
+    "The top-up would supply the cash a local signer's borrowing sells keep for the maker's debt. Sign with an AWS KMS delegate, or remove callback.minimumSupplyAssets or every ladder market's debt"
+  )
+}
+
+/**
+ * How the signer funds the callback in a run that quotes or returns inflows, as the ladder, the
+ * plans and the graph take it: who reduce-only sells and redemptions pay instead of the maker, and
+ * the funding policy and read. Any other run that quotes nothing, as `invalidate`, neither reads
+ * nor funds. With a callback and neither mode on, a signer apart from the maker is still read each
+ * poll, and funds nothing. A one-shot run that would pay a signer apart from the maker is refused:
+ * nothing funds what its sells or redemptions pay that signer once it exits.
+ */
+const fundingFor = (
+  { config, clients, signerCash, strategies, returnInflows, until }: EngineParameters,
+  signer: Address
+) => {
+  if (!strategies.ladder && !strategies.bootstrap && !returnInflows)
+    return { ladder: {}, signing: {}, graph: {} }
+  refuseLocalTopUpBesideDebt(config)
+  const readCash = signerCash ?? createSignerCashRead(config, clients.chain, signer)
+  const funding = signerFunding(config, signer)
+  if (funding === undefined)
+    return {
+      ladder: {},
+      signing: {},
+      graph:
+        config.callback && !isAddressEqual(signer, config.setup.maker)
+          ? { funding: { policy: { mode: 'off' } as const, readCash } }
+          : {}
+    }
+  const { policy, targets, receiver } = funding
+  if (receiver && until === 'settled')
+    throw new ConfigValidationError(
+      'CALLBACK_MINIMUM_SUPPLY_ASSETS',
+      'conflict',
+      'A one-shot run stops funding when it exits, so what its sells or redemptions pay the AWS signer, during the run or after it, would stay there. Quote with --monitor or start, or remove callback.minimumSupplyAssets'
+    )
   return {
-    hosting:
-      parameters.kernel ??
-      live?.hosting ??
-      dryHosting(config, parameters.dryEntries, {
-        writeEvent,
-        follow: followedChain(config, clients.chain)
-      }),
-    signer: live?.signer ?? config.setup.maker,
-    dry: live === undefined
+    ladder: receiver ? { inflowReceiver: receiver } : {},
+    signing: receiver ? { receiver } : {},
+    graph: { funding: { policy, targets, readCash } }
   }
+}
+
+/**
+ * Refuses a run that only returns inflows beside a strategy, so it never quotes, or over a
+ * configuration not in return mode, so it never approves or supplies.
+ */
+const refuseReturnUnlessReturning = ({ returnInflows, strategies, config }: EngineParameters) => {
+  if (!returnInflows) return
+  if (strategies.ladder || strategies.bootstrap || config.funding?.mode !== 'return')
+    throw new QuoterTransactionError('configuration')
 }
 
 const accountingOf = (config: ConfigService): WorldAccounting => ({
@@ -523,16 +605,21 @@ const openGate = async (run: StartupRun) => {
  * Runs the quoter on the engine: one graph over every configured market of the selected strategies
  * and the kernel for its signer, or a dry kernel that signs nothing without a signer. Startup
  * withdraws every commitment an earlier run left, checks readiness, then opens the gate.
- * @param parameters - The configuration and strategies, the loaded signer (a run without one is
- * dry and sends nothing), readiness checked once before the gate opens and optionally monitored,
- * the monitoring writer, and which commitments an earlier run left startup withdraws: all of them
- * unless `adopt` says `keep`.
+ * @param parameters - The configuration and strategies, or `returnInflows`, the loaded signer (a
+ * run without one is dry and sends nothing), readiness checked once before the gate opens and
+ * optionally monitored, the monitoring writer, and which commitments an earlier run left startup
+ * withdraws: all of them unless `adopt` says `keep`.
  * @returns The running quoter.
- * @throws `QuoterStartError` when the kernel refuses to start, what an earlier run left cannot be
+ * @throws `QuoterTransactionError` (`configuration`) when `returnInflows` comes with a strategy or
+ * a configuration not in return mode;
+ * `ConfigValidationError` (`conflict`) when a run that quotes would top up from a local signer
+ * beside `debt`, or a one-shot run would pay a signer apart from the maker;
+ * `QuoterStartError` when the kernel refuses to start, what an earlier run left cannot be
  * withdrawn, the startup readiness check fails, or `signal` aborts during startup; the kernel is
  * stopped first.
  */
 export const startQuoterEngine = async (parameters: EngineParameters): Promise<QuoterEngine> => {
+  refuseReturnUnlessReturning(parameters)
   const { config, clients } = parameters
   const now = parameters.now ?? Date.now
   const ladder = parameters.strategies.ladder ? config.ladder : []
@@ -556,6 +643,7 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
     }
   }
   const { hosting, signer, dry } = hostingFor(parameters, writeEvent)
+  const funding = fundingFor(parameters, signer)
   const keys = [
     ...bootstrap.map(item => marketKey('bootstrap', item.marketId)),
     ...ladderDesks(ladder).map(desk => desk.key)
@@ -583,7 +671,7 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
   )
   const adapters = adaptersFor(
     config,
-    { reads, client: clients.chain },
+    { reads, client: clients.chain, ...funding.ladder },
     {
       markets: { ladder: ladder.length, bootstrap: bootstrap.length },
       overrides: parameters.adapters
@@ -611,6 +699,7 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
       chainId: config.chainId,
       maker: config.setup.maker,
       signer,
+      ...funding.signing,
       ratifier: () => {
         const type = ratifierType(config.setup.ratifier, config.chainId)
         if (!type) throw new LadderAdapterError('unsupported-ratifier')
@@ -620,6 +709,7 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
     kernel: hosting,
     dry,
     reads,
+    ...funding.graph,
     rates: parameters.references ?? productionReferenceRates(config, clients.reference),
     prepare: preparationOf(adapters),
     validate: (workflow, tree, payload) =>
@@ -666,6 +756,10 @@ export const startQuoterEngine = async (parameters: EngineParameters): Promise<Q
       if (!dry) logKernel(activity)
     },
     onReport: reporter.onReport,
+    onFunding: event => {
+      reporter.onFunding(event)
+      parameters.onFunding?.(event)
+    },
     onAdvance: ({ intentId, stage, block }) =>
       writeEvent({ event: 'kernel.advance', intentId, stage, block }),
     onSetup: reporter.onSetup,

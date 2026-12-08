@@ -2,6 +2,7 @@ import type { Tree } from '@morpho-org/midnight-sdk'
 import type { Address, Hex } from 'viem'
 
 import type { ValidLadderConfig } from '../../domain/ladder'
+import type { BuildLadderTreeParameters } from '../../infrastructure/ladder/ladder-offer.utils'
 import type {
   LadderAdapters,
   LadderPreparation
@@ -33,7 +34,8 @@ type PreparedLadder = Omit<LadderPreparation, 'publication'> & {
  * of the complete book, as if the replaced groups were already cancelled: rechecks a `book-crossed`
  * crossing, builds the tree clear of the retained book, and asserts its spread against own offers.
  * @param parameters - The preparation reading, the prepare request, market config, maker, ratifier,
- * configured V0 group ids, and whether one transaction can cancel a set of groups.
+ * configured V0 group ids, whether one transaction can cancel a set of groups, the configured
+ * Blue callback every buy names, if any, and who reduce-only sells pay instead of the maker, if any.
  * @returns The replacement, its tree not yet validated against the API.
  * @throws `LadderAdapterError` `market-matured`, `borrowing-closed` when {@link borrowingOpen} at
  * this reading disagrees with the quote's `debtCapable`, `negative-spread`,
@@ -48,6 +50,8 @@ export const prepareLadder = (parameters: {
   ratifier: Address
   v0OfferGroupIds: readonly Hex[]
   cancellationFits: (groupIds: readonly Hex[]) => boolean
+  callback: BuildLadderTreeParameters['callback'] | undefined
+  inflowReceiver?: Address
 }): PreparedLadder => {
   const { reading, request, config, maker } = parameters
   const { marketId, desired } = request
@@ -103,6 +107,8 @@ export const prepareLadder = (parameters: {
     market,
     maker,
     ratifier: parameters.ratifier,
+    callback: parameters.callback,
+    ...(parameters.inflowReceiver && { inflowReceiver: parameters.inflowReceiver }),
     now,
     minimumRateBps: config.minimumRateBps,
     maximumRateBps: config.maximumRateBps,
