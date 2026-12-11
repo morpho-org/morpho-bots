@@ -1,15 +1,15 @@
-import type { BatchLensTransportType } from '@repo/utils'
-import type { Address, Client, ContractFunctionReturnType, Hex, Transport } from 'viem'
+import type { BatchLensTransportType } from '@repo/utils';
+import type { Address, Client, ContractFunctionReturnType, Hex, Transport } from 'viem';
 
-import { AccrualPosition, Market, MAX_CONTINUOUS_FEE } from '@morpho-org/midnight-sdk'
-import { blockTagAt } from '@repo/kit'
-import { readDeploylessBatchLens } from '@repo/utils'
-import { sol, solFile } from 'soltag'
-import { isAddressEqual } from 'viem'
+import { AccrualPosition, Market, MAX_CONTINUOUS_FEE } from '@morpho-org/midnight-sdk';
+import { blockTagAt } from '@repo/kit';
+import { readDeploylessBatchLens } from '@repo/utils';
+import { sol, solFile } from 'soltag';
+import { isAddressEqual } from 'viem';
 
-import type { WorldPosition } from '../../application/engine/world'
+import type { WorldPosition } from '../../application/engine/world';
 
-import { LadderAdapterError } from '../../errors'
+import { LadderAdapterError } from '../../errors';
 
 const compileLens = () => sol('QuoterMarketLens')`
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -62,18 +62,18 @@ contract QuoterMarketLens {
     return abi.decode(data, (MarketState));
   }
 }
-`
+`;
 
 /** Built on first read, so an entrypoint run without the soltag transform loads until it reads. */
-let lens: ReturnType<typeof compileLens> | undefined
-const marketLens = () => (lens ??= compileLens())
+let lens: ReturnType<typeof compileLens> | undefined;
+const marketLens = () => (lens ??= compileLens());
 
 /** One market's state and the user's position in it, as the lens reads them at one block. */
 export type MarketLensOutput = ContractFunctionReturnType<
   ReturnType<typeof compileLens>['abi'],
   'view',
   'read'
->
+>;
 
 /**
  * Reads every market's state and `user`'s position in it in one batched deployless `eth_call`,
@@ -86,24 +86,24 @@ export type MarketLensOutput = ContractFunctionReturnType<
 export const readMarketLens = (
   client: Client<Transport<BatchLensTransportType>>,
   parameters: Readonly<{
-    midnight: Address
-    user: Address
-    marketIds: readonly Hex[]
-    blockHash: Hex
-  }>
+    midnight: Address;
+    user: Address;
+    marketIds: readonly Hex[];
+    blockHash: Hex;
+  }>,
 ) =>
   readDeploylessBatchLens({
     client,
     parameters: {
       ...marketLens().with(parameters.midnight),
       functionName: 'read',
-      args: [...new Set(parameters.marketIds)].map(id => ({ id, user: parameters.user })),
+      args: [...new Set(parameters.marketIds)].map((id) => ({ id, user: parameters.user })),
       blockTag: blockTagAt(parameters.blockHash),
-      declined: 'omit'
+      declined: 'omit',
     },
     key: ({ id }) => id,
-    value: (_input, output): MarketLensOutput => output
-  })
+    value: (_input, output): MarketLensOutput => output,
+  });
 
 /**
  * The SDK market the lens read for `expected.marketId`, checked to be that market.
@@ -117,11 +117,11 @@ export const readMarketLens = (
  */
 export const lensMarket = (
   outputs: ReadonlyMap<Hex, MarketLensOutput>,
-  expected: Readonly<{ marketId: Hex; chainId: number; midnight: Address }>
+  expected: Readonly<{ marketId: Hex; chainId: number; midnight: Address }>,
 ) => {
-  const output = outputs.get(expected.marketId)
-  if (output === undefined) throw new LadderAdapterError('position-unavailable')
-  const { state } = output
+  const output = outputs.get(expected.marketId);
+  if (output === undefined) throw new LadderAdapterError('position-unavailable');
+  const { state } = output;
   const market = new Market({
     params: output.market,
     totalUnits: state.totalUnits,
@@ -135,22 +135,22 @@ export const lensMarket = (
       state.settlementFeeCbp3,
       state.settlementFeeCbp4,
       state.settlementFeeCbp5,
-      state.settlementFeeCbp6
+      state.settlementFeeCbp6,
     ],
     continuousFee: state.continuousFee,
-    tickSpacing: state.tickSpacing
-  })
+    tickSpacing: state.tickSpacing,
+  });
   if (
     market.chainId !== BigInt(expected.chainId) ||
     !isAddressEqual(market.params.midnight, expected.midnight) ||
     market.id.toLowerCase() !== expected.marketId.toLowerCase()
   )
-    throw new LadderAdapterError('position-unavailable')
-  const { continuousFee } = market
+    throw new LadderAdapterError('position-unavailable');
+  const { continuousFee } = market;
   if (!Number.isInteger(continuousFee) || continuousFee < 0 || continuousFee > MAX_CONTINUOUS_FEE)
-    throw new LadderAdapterError('market-continuous-fee')
-  return market
-}
+    throw new LadderAdapterError('market-continuous-fee');
+  return market;
+};
 
 /**
  * The maker's position the lens read for `expected.marketId`, accrued to `timestamp` by the SDK,
@@ -166,22 +166,22 @@ export const lensMarket = (
 export const lensPosition = (
   outputs: ReadonlyMap<Hex, MarketLensOutput>,
   expected: Parameters<typeof lensMarket>[1] &
-    Readonly<{ user: Address; timestamp: bigint; redeemBy: bigint }>
+    Readonly<{ user: Address; timestamp: bigint; redeemBy: bigint }>,
 ): WorldPosition => {
-  const output = outputs.get(expected.marketId)
-  if (output === undefined) throw new LadderAdapterError('position-unavailable')
-  const market = lensMarket(outputs, expected)
+  const output = outputs.get(expected.marketId);
+  if (output === undefined) throw new LadderAdapterError('position-unavailable');
+  const market = lensMarket(outputs, expected);
   const read = new AccrualPosition(
     { user: expected.user, ...output.position, collateral: output.collateral },
-    market
-  )
-  const position = read.accrueInterest(expected.timestamp)
-  const { collateralParams, loanToken, maturity } = market.params
-  const loanIndex = collateralParams.findIndex(slot => isAddressEqual(slot.token, loanToken))
-  const loanSlot = collateralParams[loanIndex]
-  const assets = loanSlot === undefined ? undefined : position.collateral[loanIndex]
+    market,
+  );
+  const position = read.accrueInterest(expected.timestamp);
+  const { collateralParams, loanToken, maturity } = market.params;
+  const loanIndex = collateralParams.findIndex((slot) => isAddressEqual(slot.token, loanToken));
+  const loanSlot = collateralParams[loanIndex];
+  const assets = loanSlot === undefined ? undefined : position.collateral[loanIndex];
   if (loanSlot !== undefined && assets === undefined)
-    throw new LadderAdapterError('position-unavailable')
+    throw new LadderAdapterError('position-unavailable');
   return {
     marketId: expected.marketId,
     ...(loanSlot === undefined ? {} : { loanCollateral: { assets: assets!, lltv: loanSlot.lltv } }),
@@ -193,6 +193,6 @@ export const lensPosition = (
     continuousFee: market.continuousFee,
     params: output.market,
     withdrawable: market.withdrawable,
-    redeemableCredit: read.accrueInterest(expected.redeemBy).credit
-  }
-}
+    redeemableCredit: read.accrueInterest(expected.redeemBy).credit,
+  };
+};

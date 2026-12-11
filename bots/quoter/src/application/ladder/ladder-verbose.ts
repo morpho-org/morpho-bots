@@ -1,6 +1,6 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import type { LadderBookSideCrossing } from '../../domain/ladder'
+import type { LadderBookSideCrossing } from '../../domain/ladder';
 
 /**
  * One owned ladder group's monotonic consumption, joined to the side and rate it was published at.
@@ -9,23 +9,23 @@ import type { LadderBookSideCrossing } from '../../domain/ladder'
  */
 export type LadderGroupConsumption = {
   /** Protocol group whose shared consumption cap this describes. */
-  groupId: Hex
+  groupId: Hex;
   /** Market the owning publication was made in. */
-  marketId: Hex
+  marketId: Hex;
   /** Rate side the group was published on. */
-  side: 'lower' | 'higher'
+  side: 'lower' | 'higher';
   /** Configured rate of the group's rung nearest the center, before tick alignment. */
-  groupRateBps: bigint
+  groupRateBps: bigint;
   /** Protocol `maxUnits` written onto the group. */
-  maxUnits: bigint
+  maxUnits: bigint;
   /** Monotonic consumed credit units reported by the indexer. */
-  consumed: bigint
+  consumed: bigint;
   /** Remaining units, floored at zero. */
-  remainingUnits: bigint
-}
+  remainingUnits: bigint;
+};
 
 /** One side's observed crossing, and whether the replacement cooldown held this cycle. */
-export type LadderBookSideCrossingReport = LadderBookSideCrossing & { suppressed: boolean }
+export type LadderBookSideCrossingReport = LadderBookSideCrossing & { suppressed: boolean };
 
 /**
  * Result of re-evaluating the resting-ladder crossing from the fresh in-queue book read.
@@ -34,8 +34,8 @@ export type LadderBookSideCrossingReport = LadderBookSideCrossing & { suppressed
  */
 export type LadderBookReconciliation = {
   /** Block timestamp preparation ran at; the same clock the offers' `start` uses. */
-  preparedAtTimestamp: bigint
-  bookCrossing: { lower: LadderBookSideCrossing; higher: LadderBookSideCrossing }
+  preparedAtTimestamp: bigint;
+  bookCrossing: { lower: LadderBookSideCrossing; higher: LadderBookSideCrossing };
   /** `false` when a `book-crossed` replacement found nothing left to clear and mutated nothing. */
-  applied: boolean
-}
+  applied: boolean;
+};

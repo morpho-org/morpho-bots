@@ -1,20 +1,20 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import type { TakeableOffer } from '../../src/domain/order-book'
+import type { TakeableOffer } from '../../src/domain/order-book';
 
 export const MARKET_ID =
-  '0x1111111111111111111111111111111111111111111111111111111111111111' satisfies Hex
+  '0x1111111111111111111111111111111111111111111111111111111111111111' satisfies Hex;
 export const OTHER_MARKET_ID =
-  '0x2222222222222222222222222222222222222222222222222222222222222222' satisfies Hex
+  '0x2222222222222222222222222222222222222222222222222222222222222222' satisfies Hex;
 
-const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' satisfies Address
+const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' satisfies Address;
 
 export function makeOffer(
   side: 'ask' | 'bid',
   tick: bigint,
-  { units, overrides = {} }: { units: bigint; overrides?: Partial<TakeableOffer> }
+  { units, overrides = {} }: { units: bigint; overrides?: Partial<TakeableOffer> },
 ): TakeableOffer {
-  const buy = side === 'bid'
+  const buy = side === 'bid';
 
   return {
     marketId: MARKET_ID,
@@ -29,7 +29,7 @@ export function makeOffer(
         maturity: 2_000_000_000n,
         rcfThreshold: 0n,
         enterGate: ZERO_ADDRESS,
-        liquidatorGate: ZERO_ADDRESS
+        liquidatorGate: ZERO_ADDRESS,
       },
       buy,
       maker: '0x5555555555555555555555555555555555555555',
@@ -44,8 +44,8 @@ export function makeOffer(
       reduceOnly: false,
       maxUnits: units,
       maxAssets: 0n,
-      continuousFeeCap: 1n
+      continuousFeeCap: 1n,
     },
-    ...overrides
-  }
+    ...overrides,
+  };
 }

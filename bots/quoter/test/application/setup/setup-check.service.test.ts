@@ -1,10 +1,9 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { SignerAccountError } from '@repo/kit'
-import { maxUint256 } from 'viem'
-import { describe, expect, test } from 'vitest'
+import { SignerAccountError } from '@repo/kit';
+import { maxUint256 } from 'viem';
+import { describe, expect, test } from 'vitest';
 
-import { setupMonitoringEvents } from '../../../src/application/monitoring/setup-monitoring.utils'
 import {
   SetupCheckService,
   type BlueCallbackConfig,
@@ -12,24 +11,24 @@ import {
   type LoanCollateralSetup,
   type SetupCheckConfig,
   type SetupCheckReport,
-  type SetupStateService
-} from '../../../src/application/setup/setup-check.service'
-import { readinessVerdict } from '../../../src/application/setup/setup-check.utils'
+  type SetupStateService,
+} from '../../../src/application/setup/setup-check.service';
+import { readinessVerdict } from '../../../src/application/setup/setup-check.utils';
 import {
   SafeProviderError,
   SetupFailedError,
   ProviderReadError,
-  ProviderResponseError
-} from '../../../src/errors'
+  ProviderResponseError,
+} from '../../../src/errors';
 
-const maker = '0x1111111111111111111111111111111111111111'
-const midnight = '0x2222222222222222222222222222222222222222'
-const loanAsset = '0x3333333333333333333333333333333333333333'
-const ratifier = '0x4444444444444444444444444444444444444444'
-const delegatedSigner = '0x9999999999999999999999999999999999999999'
-const marketId: Hex = `0x${'55'.repeat(32)}`
-const secondMarketId: Hex = `0x${'66'.repeat(32)}`
-const referenceMarketId: Hex = `0x${'77'.repeat(32)}`
+const maker = '0x1111111111111111111111111111111111111111';
+const midnight = '0x2222222222222222222222222222222222222222';
+const loanAsset = '0x3333333333333333333333333333333333333333';
+const ratifier = '0x4444444444444444444444444444444444444444';
+const delegatedSigner = '0x9999999999999999999999999999999999999999';
+const marketId: Hex = `0x${'55'.repeat(32)}`;
+const secondMarketId: Hex = `0x${'66'.repeat(32)}`;
+const referenceMarketId: Hex = `0x${'77'.repeat(32)}`;
 
 const config: SetupCheckConfig = {
   chainId: 8453,
@@ -41,8 +40,8 @@ const config: SetupCheckConfig = {
   ratifier,
   marketIds: [marketId],
   referenceMarketId,
-  requiredAllowance: 5_000_000_000n
-}
+  requiredAllowance: 5_000_000_000n,
+};
 
 const callback: BlueCallbackConfig = {
   address: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
@@ -52,9 +51,9 @@ const callback: BlueCallbackConfig = {
     collateralToken: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     oracle: '0xcccccccccccccccccccccccccccccccccccccccc',
     irm: '0xdddddddddddddddddddddddddddddddddddddddd',
-    lltv: 860_000_000_000_000_000n
-  }
-}
+    lltv: 860_000_000_000_000_000n,
+  },
+};
 
 const readyCallback: CallbackSetup = {
   registered: true,
@@ -63,8 +62,8 @@ const readyCallback: CallbackSetup = {
   midnightMatches: true,
   blueMatches: true,
   totalSupplyAssets: 1_000_000n,
-  totalSupplyShares: 1_000_000_000_000n
-}
+  totalSupplyShares: 1_000_000_000_000n,
+};
 
 const readyState = (): SetupStateService => {
   return {
@@ -80,33 +79,33 @@ const readyState = (): SetupStateService => {
       deployed: true,
       midnightMatches: true,
       surfaceMatches: true,
-      authorized: true
+      authorized: true,
     }),
-    getBook: async id => ({
+    getBook: async (id) => ({
       id,
       allowlisted: true,
       active: true,
       loanAsset,
       tickSpacing: 1,
-      maturity: 2_000_000_000n
+      maturity: 2_000_000_000n,
     }),
     checkReference: async () => ({
       marketId: referenceMarketId,
       referenceReadable: true,
-      archiveReadable: true
+      archiveReadable: true,
     }),
     inspectOffers: async () => ({
       unknownNamespaces: [],
       unknownMarketIds: [],
-      invertedMarketIds: []
+      invertedMarketIds: [],
     }),
     getDebt: async () => 0n,
     getLoanCollateral: async () => undefined,
-    getCallback: async () => readyCallback
-  }
-}
+    getCallback: async () => readyCallback,
+  };
+};
 
-const live = () => new AbortController().signal
+const live = () => new AbortController().signal;
 
 describe('SetupCheckService', () => {
   test('fails readiness when the archive provider serves a different chain', async () => {
@@ -115,158 +114,166 @@ describe('SetupCheckService', () => {
     const state = {
       ...readyState(),
       getChainId: async () => 1,
-      getReferenceChainId: async () => 8453
-    }
-    const report = await new SetupCheckService(state, { ...config, chainId: 1 }).check()
-    const chain = report.checks.find(check => check.name === 'chain')
+      getReferenceChainId: async () => 8453,
+    };
+    const report = await new SetupCheckService(state, { ...config, chainId: 1 }).check();
+    const chain = report.checks.find((check) => check.name === 'chain');
 
-    expect(chain?.observed).toMatchObject({ configured: 1, connected: 1, referenceConnected: 8453 })
-    expect(chain?.status).toBe('failed')
-    expect(report.ready).toBe(false)
-  })
+    expect(chain?.observed).toMatchObject({
+      configured: 1,
+      connected: 1,
+      referenceConnected: 8453,
+    });
+    expect(chain?.status).toBe('failed');
+    expect(report.ready).toBe(false);
+  });
 
   test('passes readiness when both providers serve the configured chain', async () => {
-    const state = { ...readyState(), getChainId: async () => 1, getReferenceChainId: async () => 1 }
-    const report = await new SetupCheckService(state, { ...config, chainId: 1 }).check()
-    const chain = report.checks.find(check => check.name === 'chain')
+    const state = {
+      ...readyState(),
+      getChainId: async () => 1,
+      getReferenceChainId: async () => 1,
+    };
+    const report = await new SetupCheckService(state, { ...config, chainId: 1 }).check();
+    const chain = report.checks.find((check) => check.name === 'chain');
 
-    expect(chain?.status).toBe('passed')
-    expect(chain?.observed).toMatchObject({ configured: 1, connected: 1, referenceConnected: 1 })
-  })
+    expect(chain?.status).toBe('passed');
+    expect(chain?.observed).toMatchObject({ configured: 1, connected: 1, referenceConnected: 1 });
+  });
 
   test('halts on the first failed readiness report', async () => {
-    const state = readyState()
-    const service = new SetupCheckService(state, config)
+    const state = readyState();
+    const service = new SetupCheckService(state, config);
 
-    const first = await service.cycle(live())
-    state.getNativeBalance = async () => 9n
-    const second = await service.cycle(live())
+    const first = await service.cycle(live());
+    state.getNativeBalance = async () => 9n;
+    const second = await service.cycle(live());
 
-    expect([first.ready, second.ready]).toEqual([true, false])
-    expect(readinessVerdict(0, first).halting).toBe(false)
-    expect(readinessVerdict(0, second).halting).toBe(true)
-  })
+    expect([first.ready, second.ready]).toEqual([true, false]);
+    expect(readinessVerdict(0, first).halting).toBe(false);
+    expect(readinessVerdict(0, second).halting).toBe(true);
+  });
 
   test('retries a transient provider-only report within one monitor cycle', async () => {
-    const state = readyState()
-    let balanceReads = 0
+    const state = readyState();
+    let balanceReads = 0;
     state.getNativeBalance = async () => {
-      balanceReads += 1
+      balanceReads += 1;
       if (balanceReads === 1) {
         throw new SafeProviderError({
           kind: 'provider-error',
           provider: 'rpc',
           name: 'TimeoutError',
           code: 'REQUEST_TIMEOUT',
-          context: 'request'
-        })
+          context: 'request',
+        });
       }
-      return 10n
-    }
+      return 10n;
+    };
 
-    const report = await new SetupCheckService(state, config).cycle(live())
+    const report = await new SetupCheckService(state, config).cycle(live());
 
-    expect(balanceReads).toBe(2)
-    expect(report.ready).toBe(true)
-  })
+    expect(balanceReads).toBe(2);
+    expect(report.ready).toBe(true);
+  });
 
   test('halts once a transient provider outage outlasts the tolerated cycles', async () => {
-    const state = readyState()
+    const state = readyState();
     state.getNativeBalance = async () => {
       throw new SafeProviderError({
         kind: 'provider-error',
         provider: 'rpc',
         name: 'TimeoutError',
         code: 'REQUEST_TIMEOUT',
-        context: 'request'
-      })
-    }
-    const service = new SetupCheckService(state, config)
-    const halts: boolean[] = []
-    let transientCycles = 0
+        context: 'request',
+      });
+    };
+    const service = new SetupCheckService(state, config);
+    const halts: boolean[] = [];
+    let transientCycles = 0;
 
     for (let cycle = 0; cycle < 10; cycle += 1) {
-      const verdict = readinessVerdict(transientCycles, await service.cycle(live()))
-      transientCycles = verdict.transientCycles
-      halts.push(verdict.halting)
+      const verdict = readinessVerdict(transientCycles, await service.cycle(live()));
+      transientCycles = verdict.transientCycles;
+      halts.push(verdict.halting);
     }
 
-    expect(halts).toEqual([...Array.from({ length: 9 }, () => false), true])
-  })
+    expect(halts).toEqual([...Array.from({ length: 9 }, () => false), true]);
+  });
 
   test('reports readiness for configured markets without reading a block timestamp', async () => {
     // Regression: readiness derived maturity from a latest-block timestamp read, so an unrelated
     // RPC timestamp outage failed every configured market even though maturity is no longer a
     // readiness invariant.
-    const reads: string[] = []
+    const reads: string[] = [];
     const state = new Proxy(readyState(), {
       get: (target, key) => {
-        reads.push(String(key))
-        return Reflect.get(target, key)
-      }
-    })
+        reads.push(String(key));
+        return Reflect.get(target, key);
+      },
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.ready).toBe(true)
-    expect(reads).not.toContain('getLatestTimestamp')
-  })
+    expect(report.ready).toBe(true);
+    expect(reads).not.toContain('getLatestTimestamp');
+  });
 
   test('fails closed without retrying a transient compound book read', async () => {
-    const state = readyState()
-    let bookReads = 0
+    const state = readyState();
+    let bookReads = 0;
     state.getBook = async () => {
-      bookReads += 1
+      bookReads += 1;
       throw new SafeProviderError({
         kind: 'provider-error',
         provider: 'morpho-api',
         name: 'TimeoutError',
         code: 'REQUEST_TIMEOUT',
-        context: 'request'
-      })
-    }
+        context: 'request',
+      });
+    };
 
-    const report = await new SetupCheckService(state, config).cycle(live())
+    const report = await new SetupCheckService(state, config).cycle(live());
 
-    expect(bookReads).toBe(1)
-    expect(report.ready).toBe(false)
-    expect(readinessVerdict(0, report).halting).toBe(true)
-  })
+    expect(bookReads).toBe(1);
+    expect(report.ready).toBe(false);
+    expect(readinessVerdict(0, report).halting).toBe(true);
+  });
 
   test('does not retry a generic sanitized provider-read failure', async () => {
-    const state = readyState()
-    let bookReads = 0
+    const state = readyState();
+    let bookReads = 0;
     state.getBook = async () => {
-      bookReads += 1
-      throw new ProviderReadError('morpho-api', 'market-listing')
-    }
+      bookReads += 1;
+      throw new ProviderReadError('morpho-api', 'market-listing');
+    };
 
-    const report = await new SetupCheckService(state, config).cycle(live())
+    const report = await new SetupCheckService(state, config).cycle(live());
 
-    expect(bookReads).toBe(1)
-    expect(readinessVerdict(0, report).halting).toBe(true)
-  })
+    expect(bookReads).toBe(1);
+    expect(readinessVerdict(0, report).halting).toBe(true);
+  });
 
   test('does not retry mixed transient and invariant readiness failures', async () => {
-    const state = readyState()
-    let bookReads = 0
+    const state = readyState();
+    let bookReads = 0;
     state.getBook = async () => {
-      bookReads += 1
+      bookReads += 1;
       throw new SafeProviderError({
         kind: 'provider-error',
         provider: 'morpho-api',
         name: 'TimeoutError',
         code: 'REQUEST_TIMEOUT',
-        context: 'request'
-      })
-    }
-    state.getNativeBalance = async () => 9n
+        context: 'request',
+      });
+    };
+    state.getNativeBalance = async () => 9n;
 
-    const report = await new SetupCheckService(state, config).cycle(live())
+    const report = await new SetupCheckService(state, config).cycle(live());
 
-    expect(bookReads).toBe(1)
-    expect(readinessVerdict(0, report).halting).toBe(true)
-  })
+    expect(bookReads).toBe(1);
+    expect(readinessVerdict(0, report).halting).toBe(true);
+  });
 
   const timeout = (provider: 'rpc' | 'archive-rpc' | 'morpho-api') =>
     new SafeProviderError({
@@ -274,57 +281,57 @@ describe('SetupCheckService', () => {
       provider,
       name: 'TimeoutError',
       code: 'REQUEST_TIMEOUT',
-      context: 'request'
-    })
+      context: 'request',
+    });
 
-  type ReadyState = ReturnType<typeof readyState>
-  type Failing = () => Promise<never>
+  type ReadyState = ReturnType<typeof readyState>;
+  type Failing = () => Promise<never>;
 
   test.each<{
-    name: string
-    arrange: (state: ReadyState, fail: Failing) => void
-    error: () => Error
+    name: string;
+    arrange: (state: ReadyState, fail: Failing) => void;
+    error: () => Error;
   }>([
     {
       name: 'a transient chain read beside missing deployment code',
       arrange: (state, fail) => {
-        state.getChainId = fail
-        state.getCode = async () => '0x'
+        state.getChainId = fail;
+        state.getCode = async () => '0x';
       },
-      error: () => timeout('rpc')
+      error: () => timeout('rpc'),
     },
     {
       name: 'a transient compound reference read',
       arrange: (state, fail) => {
-        state.checkReference = fail
+        state.checkReference = fail;
       },
-      error: () => timeout('archive-rpc')
+      error: () => timeout('archive-rpc'),
     },
     {
       name: 'a transient compound offer traversal',
       arrange: (state, fail) => {
-        state.inspectOffers = fail
+        state.inspectOffers = fail;
       },
-      error: () => timeout('morpho-api')
+      error: () => timeout('morpho-api'),
     },
     {
       name: 'a transient ratifier check that can mask invariant drift',
       arrange: (state, fail) => {
-        state.getRatifier = fail
+        state.getRatifier = fail;
       },
-      error: () => timeout('rpc')
+      error: () => timeout('rpc'),
     },
     {
       name: 'a deterministic JSON-RPC invalid-input failure',
       arrange: (state, fail) => {
-        state.getNativeBalance = fail
+        state.getNativeBalance = fail;
       },
-      error: () => new ProviderReadError('rpc', 'native-balance', { code: -32_000 })
+      error: () => new ProviderReadError('rpc', 'native-balance', { code: -32_000 }),
     },
     {
       name: 'a non-transient provider response',
       arrange: (state, fail) => {
-        state.inspectOffers = fail
+        state.inspectOffers = fail;
       },
       error: () =>
         new SafeProviderError({
@@ -332,171 +339,173 @@ describe('SetupCheckService', () => {
           provider: 'morpho-api',
           name: 'HttpError',
           status: 400,
-          context: 'request'
-        })
-    }
+          context: 'request',
+        }),
+    },
   ])('fails startup without retrying $name', async ({ arrange, error }) => {
-    const state = readyState()
-    let reads = 0
+    const state = readyState();
+    let reads = 0;
     arrange(state, async () => {
-      reads += 1
-      throw error()
-    })
+      reads += 1;
+      throw error();
+    });
 
-    const failure = await new SetupCheckService(state, config).assertReady().catch(value => value)
+    const failure = await new SetupCheckService(state, config)
+      .assertReady()
+      .catch((value) => value);
 
-    expect(reads).toBe(1)
-    expect(failure).toBeInstanceOf(SetupFailedError)
-  })
+    expect(reads).toBe(1);
+    expect(failure).toBeInstanceOf(SetupFailedError);
+  });
 
   test('reports only the sanitized book provider failure when a market read fails', async () => {
-    const state = readyState()
+    const state = readyState();
     state.getBook = async () => {
       throw new SafeProviderError({
         kind: 'provider-error',
         provider: 'morpho-api',
         name: 'TimeoutError',
         code: 'REQUEST_TIMEOUT',
-        context: 'request'
-      })
-    }
+        context: 'request',
+      });
+    };
 
-    const report = await new SetupCheckService(state, config).cycle(live())
+    const report = await new SetupCheckService(state, config).cycle(live());
 
-    expect(report.checks.find(check => check.name === 'books')?.observed).toEqual([
+    expect(report.checks.find((check) => check.name === 'books')?.observed).toEqual([
       {
         id: marketId,
         reasons: [
           {
             providerError: expect.objectContaining({
               provider: 'morpho-api',
-              name: 'TimeoutError'
-            })
-          }
-        ]
-      }
-    ])
-  })
+              name: 'TimeoutError',
+            }),
+          },
+        ],
+      },
+    ]);
+  });
 
   test('stops transient retries once shutdown interrupts a monitor cycle', async () => {
-    const controller = new AbortController()
-    const state = readyState()
-    let balanceReads = 0
+    const controller = new AbortController();
+    const state = readyState();
+    let balanceReads = 0;
     state.getNativeBalance = async () => {
-      balanceReads += 1
-      controller.abort()
+      balanceReads += 1;
+      controller.abort();
       throw new SafeProviderError({
         kind: 'provider-error',
         provider: 'rpc',
         name: 'TimeoutError',
         code: 'REQUEST_TIMEOUT',
-        context: 'request'
-      })
-    }
+        context: 'request',
+      });
+    };
 
-    await new SetupCheckService(state, config).cycle(controller.signal)
+    await new SetupCheckService(state, config).cycle(controller.signal);
 
-    expect(balanceReads).toBe(1)
-  })
+    expect(balanceReads).toBe(1);
+  });
 
   test('retries transient provider-only startup readiness before allowing writers', async () => {
-    const state = readyState()
-    let balanceReads = 0
+    const state = readyState();
+    let balanceReads = 0;
     state.getNativeBalance = async () => {
-      balanceReads += 1
+      balanceReads += 1;
       if (balanceReads < 3) {
         throw new SafeProviderError({
           kind: 'provider-error',
           provider: 'rpc',
           name: 'HttpError',
           status: 503,
-          context: 'request'
-        })
+          context: 'request',
+        });
       }
-      return 10n
-    }
+      return 10n;
+    };
 
-    const report = await new SetupCheckService(state, config).assertReady()
+    const report = await new SetupCheckService(state, config).assertReady();
 
-    expect(balanceReads).toBe(3)
-    expect(report.ready).toBe(true)
-  })
+    expect(balanceReads).toBe(3);
+    expect(report.ready).toBe(true);
+  });
 
   test('retries a numeric JSON-RPC server failure before allowing writers', async () => {
-    const state = readyState()
-    let balanceReads = 0
+    const state = readyState();
+    let balanceReads = 0;
     state.getNativeBalance = async () => {
-      balanceReads += 1
+      balanceReads += 1;
       if (balanceReads === 1) {
-        throw new ProviderReadError('rpc', 'native-balance', { code: -32_005 })
+        throw new ProviderReadError('rpc', 'native-balance', { code: -32_005 });
       }
-      return 10n
-    }
+      return 10n;
+    };
 
-    const report = await new SetupCheckService(state, config).assertReady()
+    const report = await new SetupCheckService(state, config).assertReady();
 
-    expect(balanceReads).toBe(2)
-    expect(report.ready).toBe(true)
-  })
+    expect(balanceReads).toBe(2);
+    expect(report.ready).toBe(true);
+  });
 
   test('stops startup after shutdown even when a transient retry recovers', async () => {
-    const controller = new AbortController()
-    const state = readyState()
-    let balanceReads = 0
+    const controller = new AbortController();
+    const state = readyState();
+    let balanceReads = 0;
     state.getNativeBalance = async () => {
-      balanceReads += 1
+      balanceReads += 1;
       if (balanceReads === 1) {
         throw new SafeProviderError({
           kind: 'provider-error',
           provider: 'rpc',
           name: 'TimeoutError',
           code: 'REQUEST_TIMEOUT',
-          context: 'request'
-        })
+          context: 'request',
+        });
       }
-      controller.abort()
-      return 10n
-    }
+      controller.abort();
+      return 10n;
+    };
 
     const error = await new SetupCheckService(state, config)
       .assertReady(controller.signal)
-      .catch(value => value)
+      .catch((value) => value);
 
-    expect(balanceReads).toBe(2)
-    expect(error).toBeInstanceOf(Error)
-    expect(error).toMatchObject({ name: 'AbortError' })
-  })
+    expect(balanceReads).toBe(2);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ name: 'AbortError' });
+  });
 
   test('stops startup retries after the shutdown signal is aborted', async () => {
-    const controller = new AbortController()
-    const state = readyState()
-    let bookReads = 0
+    const controller = new AbortController();
+    const state = readyState();
+    let bookReads = 0;
     state.getBook = async () => {
-      bookReads += 1
-      controller.abort()
+      bookReads += 1;
+      controller.abort();
       throw new SafeProviderError({
         kind: 'provider-error',
         provider: 'morpho-api',
         name: 'TimeoutError',
         code: 'REQUEST_TIMEOUT',
-        context: 'request'
-      })
-    }
+        context: 'request',
+      });
+    };
 
     const error = await new SetupCheckService(state, config)
       .assertReady(controller.signal)
-      .catch(value => value)
+      .catch((value) => value);
 
-    expect(bookReads).toBe(1)
-    expect(error).toBeInstanceOf(Error)
-    expect(error).toMatchObject({ name: 'AbortError' })
-  })
+    expect(bookReads).toBe(1);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ name: 'AbortError' });
+  });
 
   test('reports every V0 setup check as passed when the maker is ready', async () => {
-    const report = await new SetupCheckService(readyState(), config).check()
+    const report = await new SetupCheckService(readyState(), config).check();
 
-    expect(report.ready).toBe(true)
-    expect(report.checks.map(check => [check.name, check.status])).toEqual([
+    expect(report.ready).toBe(true);
+    expect(report.checks.map((check) => [check.name, check.status])).toEqual([
       ['chain', 'passed'],
       ['signer', 'passed'],
       ['native-balance', 'passed'],
@@ -509,165 +518,165 @@ describe('SetupCheckService', () => {
       ['books', 'passed'],
       ['reference', 'passed'],
       ['offers', 'passed'],
-      ['position-health', 'not-required']
-    ])
-  })
+      ['position-health', 'not-required'],
+    ]);
+  });
 
   test('checks delegated AWS authorization and gas reserve independently', async () => {
-    const state = readyState()
-    const balanceReads: string[] = []
-    state.getDerivedSigner = async () => delegatedSigner
-    state.getNativeBalance = async address => {
-      balanceReads.push(address)
-      return address === delegatedSigner ? 20n : 0n
-    }
+    const state = readyState();
+    const balanceReads: string[] = [];
+    state.getDerivedSigner = async () => delegatedSigner;
+    state.getNativeBalance = async (address) => {
+      balanceReads.push(address);
+      return address === delegatedSigner ? 20n : 0n;
+    };
     const report = await new SetupCheckService(state, {
       ...config,
       nativeReserve: undefined,
       signerMode: 'aws',
-      signerNativeReserve: 20n
-    }).check()
+      signerNativeReserve: 20n,
+    }).check();
 
-    expect(report.ready).toBe(true)
-    expect(balanceReads).toEqual([delegatedSigner])
+    expect(report.ready).toBe(true);
+    expect(balanceReads).toEqual([delegatedSigner]);
     expect(
       report.checks
-        .filter(check =>
+        .filter((check) =>
           ['signer', 'native-balance', 'signer-native-balance', 'signer-authorization'].includes(
-            check.name
-          )
+            check.name,
+          ),
         )
-        .map(check => [check.name, check.status])
+        .map((check) => [check.name, check.status]),
     ).toEqual([
       ['signer', 'passed'],
       ['native-balance', 'not-required'],
       ['signer-native-balance', 'passed'],
-      ['signer-authorization', 'passed']
-    ])
-  })
+      ['signer-authorization', 'passed'],
+    ]);
+  });
 
   test('fails readiness when a maker-signing config has no maker reserve', async () => {
     const report = await new SetupCheckService(readyState(), {
       ...config,
-      nativeReserve: undefined
-    }).check()
+      nativeReserve: undefined,
+    }).check();
 
-    expect(report.ready).toBe(false)
-    expect(report.checks.find(check => check.name === 'native-balance')?.status).toBe('failed')
-  })
+    expect(report.ready).toBe(false);
+    expect(report.checks.find((check) => check.name === 'native-balance')?.status).toBe('failed');
+  });
 
   test.each([
     [
       'signer-native-balance',
       {
-        getNativeBalance: async (address: string) => (address === delegatedSigner ? 19n : 10n)
-      }
+        getNativeBalance: async (address: string) => (address === delegatedSigner ? 19n : 10n),
+      },
     ],
-    ['signer-authorization', { getAuthorization: async () => false }]
+    ['signer-authorization', { getAuthorization: async () => false }],
   ])('fails delegated AWS readiness at %s', async (failedName, override) => {
     const state = {
       ...readyState(),
       getDerivedSigner: async () => delegatedSigner,
       getNativeBalance: async (address: string) => (address === delegatedSigner ? 20n : 10n),
-      ...override
-    } as SetupStateService
+      ...override,
+    } as SetupStateService;
     const report = await new SetupCheckService(state, {
       ...config,
       signerMode: 'aws',
-      signerNativeReserve: 20n
-    }).check()
+      signerNativeReserve: 20n,
+    }).check();
 
-    expect(report.ready).toBe(false)
-    expect(report.checks.find(check => check.name === failedName)?.status).toBe('failed')
-  })
+    expect(report.ready).toBe(false);
+    expect(report.checks.find((check) => check.name === failedName)?.status).toBe('failed');
+  });
 
   test('skips only private-key derivation and preserves maker observations in read-only mode', async () => {
-    const reads: string[] = []
+    const reads: string[] = [];
     const unavailable = async (): Promise<never> => {
-      reads.push('maker-derivation')
-      throw new Error('signer-only read must not run')
-    }
-    const state = readyState()
-    state.getDerivedSigner = unavailable
+      reads.push('maker-derivation');
+      throw new Error('signer-only read must not run');
+    };
+    const state = readyState();
+    state.getDerivedSigner = unavailable;
     state.getNativeBalance = async () => {
-      reads.push('native-balance')
-      return 10n
-    }
+      reads.push('native-balance');
+      return 10n;
+    };
     state.getLoanAllowance = async () => {
-      reads.push('loan-allowance')
-      return { spender: midnight, amount: maxUint256 }
-    }
+      reads.push('loan-allowance');
+      return { spender: midnight, amount: maxUint256 };
+    };
     state.getRatifier = async () => {
-      reads.push('ratifier')
+      reads.push('ratifier');
       return {
         listed: true,
         deployed: true,
         midnightMatches: true,
         surfaceMatches: true,
-        authorized: true
-      }
-    }
+        authorized: true,
+      };
+    };
 
-    const report = await new SetupCheckService(state, config, { readOnly: true }).check()
+    const report = await new SetupCheckService(state, config, { readOnly: true }).check();
 
-    expect(reads).toEqual(['native-balance', 'loan-allowance', 'ratifier'])
-    expect(report.ready).toBe(true)
-    expect(report.checks.slice(1, 5).map(check => [check.name, check.status])).toEqual([
+    expect(reads).toEqual(['native-balance', 'loan-allowance', 'ratifier']);
+    expect(report.ready).toBe(true);
+    expect(report.checks.slice(1, 5).map((check) => [check.name, check.status])).toEqual([
       ['signer', 'not-required'],
       ['native-balance', 'passed'],
       ['signer-native-balance', 'not-required'],
-      ['signer-authorization', 'not-required']
-    ])
-  })
+      ['signer-authorization', 'not-required'],
+    ]);
+  });
 
   test('fails maker readiness when write mode receives no derived signer identity', async () => {
-    const state = readyState()
-    state.getDerivedSigner = async () => undefined
+    const state = readyState();
+    state.getDerivedSigner = async () => undefined;
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.ready).toBe(false)
-    expect(report.checks.find(check => check.name === 'signer')).toEqual({
+    expect(report.ready).toBe(false);
+    expect(report.checks.find((check) => check.name === 'signer')).toEqual({
       name: 'signer',
       status: 'failed',
       observed: { derived: false, matches: false },
-      required: 'local signer equals configured maker'
-    })
-  })
+      required: 'local signer equals configured maker',
+    });
+  });
 
   test('preserves a sanitized signer operation in the maker readiness check', async () => {
-    const state = readyState()
+    const state = readyState();
     state.getDerivedSigner = async () => {
-      throw new SignerAccountError('kms-public-key')
-    }
+      throw new SignerAccountError('kms-public-key');
+    };
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.ready).toBe(false)
-    expect(report.checks.find(check => check.name === 'signer')).toEqual({
+    expect(report.ready).toBe(false);
+    expect(report.checks.find((check) => check.name === 'signer')).toEqual({
       name: 'signer',
       status: 'failed',
       observed: { kind: 'signer-error', operation: 'kms-public-key' },
-      required: 'local signer equals configured maker'
-    })
-  })
+      required: 'local signer equals configured maker',
+    });
+  });
 
   test('reports compact deployment status instead of Midnight runtime bytecode', async () => {
-    const report = await new SetupCheckService(readyState(), config).check()
-    const chain = report.checks.find(check => check.name === 'chain')
+    const report = await new SetupCheckService(readyState(), config).check();
+    const chain = report.checks.find((check) => check.name === 'chain');
 
-    expect(chain?.observed).toMatchObject({ midnightCode: 'deployed' })
-    expect(JSON.stringify(chain)).not.toContain('0x1234')
-  })
+    expect(chain?.observed).toMatchObject({ midnightCode: 'deployed' });
+    expect(JSON.stringify(chain)).not.toContain('0x1234');
+  });
 
   test('preserves a typed provider id when a compound setup read fails', async () => {
-    const state = readyState()
+    const state = readyState();
     state.getBook = async () => {
-      throw new ProviderReadError('morpho-api', 'market-listing')
-    }
+      throw new ProviderReadError('morpho-api', 'market-listing');
+    };
 
-    const report = await new SetupCheckService(state, config).check()
-    const books = report.checks.find(check => check.name === 'books')
+    const report = await new SetupCheckService(state, config).check();
+    const books = report.checks.find((check) => check.name === 'books');
 
     expect(books?.observed).toEqual([
       {
@@ -676,22 +685,22 @@ describe('SetupCheckService', () => {
           {
             providerError: expect.objectContaining({
               provider: 'morpho-api',
-              context: 'read'
-            })
-          }
-        ]
-      }
-    ])
-  })
+              context: 'read',
+            }),
+          },
+        ],
+      },
+    ]);
+  });
 
   test('preserves a typed response-error provider id in the setup report', async () => {
-    const state = readyState()
+    const state = readyState();
     state.getBook = async () => {
-      throw new ProviderResponseError('morpho-api', 'market-count', 'invalid count')
-    }
+      throw new ProviderResponseError('morpho-api', 'market-count', 'invalid count');
+    };
 
-    const report = await new SetupCheckService(state, config).check()
-    const books = report.checks.find(check => check.name === 'books')
+    const report = await new SetupCheckService(state, config).check();
+    const books = report.checks.find((check) => check.name === 'books');
 
     expect(books?.observed).toEqual([
       {
@@ -700,56 +709,56 @@ describe('SetupCheckService', () => {
           {
             providerError: expect.objectContaining({
               provider: 'morpho-api',
-              context: 'read'
-            })
-          }
-        ]
-      }
-    ])
-  })
+              context: 'read',
+            }),
+          },
+        ],
+      },
+    ]);
+  });
 
   test('preserves a neutral typed provider id for cross-provider validation', async () => {
-    const state = readyState()
+    const state = readyState();
     state.getBook = async () => {
-      throw new ProviderResponseError('provider', 'book-loan-asset', 'providers disagree')
-    }
+      throw new ProviderResponseError('provider', 'book-loan-asset', 'providers disagree');
+    };
 
-    const report = await new SetupCheckService(state, config).check()
-    const books = report.checks.find(check => check.name === 'books')
+    const report = await new SetupCheckService(state, config).check();
+    const books = report.checks.find((check) => check.name === 'books');
 
     expect(books?.observed).toEqual([
       {
         id: marketId,
         reasons: [
           {
-            providerError: expect.objectContaining({ provider: 'provider', context: 'read' })
-          }
-        ]
-      }
-    ])
-  })
+            providerError: expect.objectContaining({ provider: 'provider', context: 'read' }),
+          },
+        ],
+      },
+    ]);
+  });
 
   test('attributes untyped offer pagination failures to the Morpho API', async () => {
-    const state = readyState()
+    const state = readyState();
     state.inspectOffers = async () => {
-      throw new Error('pagination failed')
-    }
+      throw new Error('pagination failed');
+    };
 
-    const report = await new SetupCheckService(state, config).check()
-    const offers = report.checks.find(check => check.name === 'offers')
+    const report = await new SetupCheckService(state, config).check();
+    const offers = report.checks.find((check) => check.name === 'offers');
 
     expect(offers?.observed).toMatchObject({
-      error: { provider: 'morpho-api', context: 'read' }
-    })
-  })
+      error: { provider: 'morpho-api', context: 'read' },
+    });
+  });
 
   test('rejects readiness with the failed check and remediation when setup is unsafe', async () => {
-    const state = readyState()
-    state.getNativeBalance = async () => 9n
+    const state = readyState();
+    state.getNativeBalance = async () => 9n;
 
-    const readiness = new SetupCheckService(state, config).assertReady()
+    const readiness = new SetupCheckService(state, config).assertReady();
 
-    await expect(readiness).rejects.toBeInstanceOf(SetupFailedError)
+    await expect(readiness).rejects.toBeInstanceOf(SetupFailedError);
     await expect(readiness).rejects.toMatchObject({
       report: {
         ready: false,
@@ -759,15 +768,15 @@ describe('SetupCheckService', () => {
             status: 'failed',
             observed: 9n,
             required: 10n,
-            remediation: 'fund the configured maker with native token to at least 10'
-          })
-        ])
-      }
-    })
-  })
+            remediation: 'fund the configured maker with native token to at least 10',
+          }),
+        ]),
+      },
+    });
+  });
 
   test('records a provider failure against the exact check without exposing nested credentials', async () => {
-    const state = readyState()
+    const state = readyState();
     state.checkReference = async () => {
       const providerError = new Error(
         'archive https://rpc-user:rpc-pass@rpc.example/path?apiKey=rpc-secret failed',
@@ -775,22 +784,22 @@ describe('SetupCheckService', () => {
           cause: new AggregateError([
             new Error('https://archive.example/path?token=archive-secret'),
             new Error('https://api.example/path?key=morpho-secret'),
-            new Error('https://router.example/path?apikey=router-secret')
-          ])
-        }
-      ) as Error & { code: string }
-      providerError.name = 'rpc-secret'
-      providerError.code = 'archive-secret'
-      throw providerError
-    }
+            new Error('https://router.example/path?apikey=router-secret'),
+          ]),
+        },
+      ) as Error & { code: string };
+      providerError.name = 'rpc-secret';
+      providerError.code = 'archive-secret';
+      throw providerError;
+    };
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
     const serialized = JSON.stringify(report, (_, value) =>
-      typeof value === 'bigint' ? value.toString() : value
-    )
+      typeof value === 'bigint' ? value.toString() : value,
+    );
 
-    expect(report.ready).toBe(false)
-    expect(report.checks.find(check => check.name === 'reference')).toEqual({
+    expect(report.ready).toBe(false);
+    expect(report.checks.find((check) => check.name === 'reference')).toEqual({
       name: 'reference',
       status: 'failed',
       observed: {
@@ -798,15 +807,15 @@ describe('SetupCheckService', () => {
           kind: 'provider-error',
           provider: 'archive-rpc',
           name: 'ProviderError',
-          context: 'read'
-        }
+          context: 'read',
+        },
       },
       required: {
         marketId: referenceMarketId,
         referenceReadable: true,
-        archiveReadable: true
-      }
-    })
+        archiveReadable: true,
+      },
+    });
     for (const marker of [
       maker,
       'rpc-user',
@@ -814,58 +823,58 @@ describe('SetupCheckService', () => {
       'rpc-secret',
       'archive-secret',
       'morpho-secret',
-      'router-secret'
+      'router-secret',
     ]) {
-      expect(serialized).not.toContain(marker)
+      expect(serialized).not.toContain(marker);
     }
-    expect(report.checks.find(check => check.name === 'offers')?.status).toBe('passed')
-  })
+    expect(report.checks.find((check) => check.name === 'offers')?.status).toBe('passed');
+  });
 
   test('runs independent reads concurrently and keeps a complete report after rejections', async () => {
-    const started: string[] = []
-    let release!: () => void
-    const gate = new Promise<void>(resolve => {
-      release = resolve
-    })
+    const started: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const wait = async <T>(name: string, value: T) => {
-      started.push(name)
-      await gate
-      return value
-    }
-    const state = readyState()
-    state.getChainId = () => wait('chain-id', 8453)
-    state.getCode = () => wait('code', '0x1234')
-    state.getDerivedSigner = () => wait('maker', maker)
-    state.getNativeBalance = () => wait('balance', 10n)
-    state.getLoanAllowance = () => wait('allowance', { spender: midnight, amount: maxUint256 })
+      started.push(name);
+      await gate;
+      return value;
+    };
+    const state = readyState();
+    state.getChainId = () => wait('chain-id', 8453);
+    state.getCode = () => wait('code', '0x1234');
+    state.getDerivedSigner = () => wait('maker', maker);
+    state.getNativeBalance = () => wait('balance', 10n);
+    state.getLoanAllowance = () => wait('allowance', { spender: midnight, amount: maxUint256 });
     state.getRatifier = () =>
       wait('ratifier', {
         listed: true,
         deployed: true,
         midnightMatches: true,
         surfaceMatches: true,
-        authorized: true
-      })
-    state.getBook = id =>
+        authorized: true,
+      });
+    state.getBook = (id) =>
       wait(`book:${id}`, {
         id,
         allowlisted: true,
         active: true,
         loanAsset,
         tickSpacing: 1,
-        maturity: 2_000_000_000n
-      })
+        maturity: 2_000_000_000n,
+      });
     state.checkReference = async () => {
-      started.push('reference')
-      await gate
-      throw new Error('archive unavailable')
-    }
+      started.push('reference');
+      await gate;
+      throw new Error('archive unavailable');
+    };
     state.inspectOffers = () =>
-      wait('offers', { unknownNamespaces: [], unknownMarketIds: [], invertedMarketIds: [] })
-    state.getDebt = () => wait('position-health', 0n)
+      wait('offers', { unknownNamespaces: [], unknownMarketIds: [], invertedMarketIds: [] });
+    state.getDebt = () => wait('position-health', 0n);
 
-    const reportPromise = new SetupCheckService(state, config).check()
-    await Promise.resolve()
+    const reportPromise = new SetupCheckService(state, config).check();
+    await Promise.resolve();
 
     expect(started.toSorted()).toEqual(
       [
@@ -878,42 +887,42 @@ describe('SetupCheckService', () => {
         `book:${marketId}`,
         'reference',
         'offers',
-        'position-health'
-      ].toSorted()
-    )
-    release()
+        'position-health',
+      ].toSorted(),
+    );
+    release();
 
-    const report = await reportPromise
-    expect(report.checks.find(check => check.name === 'reference')?.status).toBe('failed')
-    expect(report.checks.find(check => check.name === 'offers')?.status).toBe('passed')
-  })
+    const report = await reportPromise;
+    expect(report.checks.find((check) => check.name === 'reference')?.status).toBe('failed');
+    expect(report.checks.find((check) => check.name === 'offers')?.status).toBe('passed');
+  });
 
   test('converts every rejected provider surface into its named report item', async () => {
     const unavailable = async () => {
-      throw new Error('provider unavailable')
-    }
-    const state = readyState()
-    state.getChainId = unavailable
-    state.getCode = unavailable
-    state.getDerivedSigner = unavailable
-    state.getNativeBalance = unavailable
-    state.getLoanAllowance = unavailable
-    state.getRatifier = unavailable
-    state.getBook = unavailable
-    state.checkReference = unavailable
-    state.inspectOffers = unavailable
-    state.getDebt = unavailable
-    state.getCallback = unavailable
+      throw new Error('provider unavailable');
+    };
+    const state = readyState();
+    state.getChainId = unavailable;
+    state.getCode = unavailable;
+    state.getDerivedSigner = unavailable;
+    state.getNativeBalance = unavailable;
+    state.getLoanAllowance = unavailable;
+    state.getRatifier = unavailable;
+    state.getBook = unavailable;
+    state.checkReference = unavailable;
+    state.inspectOffers = unavailable;
+    state.getDebt = unavailable;
+    state.getCallback = unavailable;
 
-    const error = await new SetupCheckService(state, config).assertReady().catch(value => value)
+    const error = await new SetupCheckService(state, config).assertReady().catch((value) => value);
 
-    expect(error).toBeInstanceOf(SetupFailedError)
-    expect(error.name).toBe('SetupFailedError')
+    expect(error).toBeInstanceOf(SetupFailedError);
+    expect(error.name).toBe('SetupFailedError');
     expect(
       error.report.checks.map((check: { name: string; status: string }) => [
         check.name,
-        check.status
-      ])
+        check.status,
+      ]),
     ).toEqual([
       ['chain', 'failed'],
       ['signer', 'failed'],
@@ -927,237 +936,234 @@ describe('SetupCheckService', () => {
       ['books', 'failed'],
       ['reference', 'failed'],
       ['offers', 'failed'],
-      ['position-health', 'failed']
-    ])
-  })
+      ['position-health', 'failed'],
+    ]);
+  });
 
   test('rejects a book response whose id differs from the requested configured market', async () => {
-    const state = readyState()
+    const state = readyState();
     state.getBook = async () => ({
       id: secondMarketId,
       allowlisted: true,
       active: true,
       loanAsset,
       tickSpacing: 1,
-      maturity: 2_000_000_000n
-    })
+      maturity: 2_000_000_000n,
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'books')?.observed).toEqual([
-      { id: marketId, reasons: [`provider returned ${secondMarketId}`] }
-    ])
-  })
+    expect(report.checks.find((check) => check.name === 'books')?.observed).toEqual([
+      { id: marketId, reasons: [`provider returned ${secondMarketId}`] },
+    ]);
+  });
 
   test('fails books when no market is configured', async () => {
-    const report = await new SetupCheckService(readyState(), { ...config, marketIds: [] }).check()
+    const report = await new SetupCheckService(readyState(), { ...config, marketIds: [] }).check();
 
-    expect(report.checks.find(check => check.name === 'books')).toEqual({
+    expect(report.checks.find((check) => check.name === 'books')).toEqual({
       name: 'books',
       status: 'failed',
       observed: [{ id: '(none)', reasons: ['no markets configured'] }],
-      required: 'all configured books valid'
-    })
-  })
+      required: 'all configured books valid',
+    });
+  });
 
   test('fails the named reference check when the provider reads a different market', async () => {
-    const state = readyState()
+    const state = readyState();
     state.checkReference = async () => ({
       marketId,
       referenceReadable: true,
-      archiveReadable: true
-    })
+      archiveReadable: true,
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'reference')).toMatchObject({
+    expect(report.checks.find((check) => check.name === 'reference')).toMatchObject({
       name: 'reference',
       status: 'failed',
       observed: { marketId },
-      required: { marketId: referenceMarketId }
-    })
-  })
+      required: { marketId: referenceMarketId },
+    });
+  });
 
   test('accepts exact funding thresholds', async () => {
-    const exactThresholds = await new SetupCheckService(readyState(), config).check()
-    expect(exactThresholds.checks.find(check => check.name === 'native-balance')?.status).toBe(
-      'passed'
-    )
-    expect(exactThresholds.checks.find(check => check.name === 'loan-allowance')?.status).toBe(
-      'passed'
-    )
-  })
+    const exactThresholds = await new SetupCheckService(readyState(), config).check();
+    expect(exactThresholds.checks.find((check) => check.name === 'native-balance')?.status).toBe(
+      'passed',
+    );
+    expect(exactThresholds.checks.find((check) => check.name === 'loan-allowance')?.status).toBe(
+      'passed',
+    );
+  });
 
   test('keeps an unlimited approval ready after fills have decremented it', async () => {
     const statusFor = async (amount: bigint) => {
-      const state = readyState()
-      state.getLoanAllowance = async () => ({ spender: midnight, amount })
-      const report = await new SetupCheckService(state, config).check()
-      return report.checks.find(check => check.name === 'loan-allowance')?.status
-    }
+      const state = readyState();
+      state.getLoanAllowance = async () => ({ spender: midnight, amount });
+      const report = await new SetupCheckService(state, config).check();
+      return report.checks.find((check) => check.name === 'loan-allowance')?.status;
+    };
 
-    expect(await statusFor(maxUint256)).toBe('passed')
-    expect(await statusFor(maxUint256 - 26_780_747_345n)).toBe('passed')
-  })
+    expect(await statusFor(maxUint256)).toBe('passed');
+    expect(await statusFor(maxUint256 - 26_780_747_345n)).toBe('passed');
+  });
 
   test('passes at the full-deployment allowance, warns one unit below, and fails at zero', async () => {
     const statusFor = async (amount: bigint) => {
-      const state = readyState()
-      state.getLoanAllowance = async () => ({ spender: midnight, amount })
-      const report = await new SetupCheckService(state, config).check()
-      return report.checks.find(check => check.name === 'loan-allowance')?.status
-    }
+      const state = readyState();
+      state.getLoanAllowance = async () => ({ spender: midnight, amount });
+      const report = await new SetupCheckService(state, config).check();
+      return report.checks.find((check) => check.name === 'loan-allowance')?.status;
+    };
 
-    expect(await statusFor(config.requiredAllowance)).toBe('passed')
-    expect(await statusFor(config.requiredAllowance + 1n)).toBe('passed')
-    expect(await statusFor(config.requiredAllowance - 1n)).toBe('warning')
-    expect(await statusFor(1n)).toBe('warning')
-    expect(await statusFor(0n)).toBe('failed')
-  })
+    expect(await statusFor(config.requiredAllowance)).toBe('passed');
+    expect(await statusFor(config.requiredAllowance + 1n)).toBe('passed');
+    expect(await statusFor(config.requiredAllowance - 1n)).toBe('warning');
+    expect(await statusFor(1n)).toBe('warning');
+    expect(await statusFor(0n)).toBe('failed');
+  });
 
   test('keeps a below-deployment startup allowance ready so writers can start', async () => {
-    const state = readyState()
-    state.getLoanAllowance = async () => ({ spender: midnight, amount: 1n })
+    const state = readyState();
+    state.getLoanAllowance = async () => ({ spender: midnight, amount: 1n });
 
     await expect(new SetupCheckService(state, config).assertReady()).resolves.toMatchObject({
-      ready: true
-    })
-  })
+      ready: true,
+    });
+  });
 
   test('keeps monitoring while fills drain the allowance below the full deployment', async () => {
-    const state = readyState()
-    const service = new SetupCheckService(state, config)
-    const reports: SetupCheckReport[] = []
+    const state = readyState();
+    const service = new SetupCheckService(state, config);
+    const reports: SetupCheckReport[] = [];
 
     for (const amount of [config.requiredAllowance, config.requiredAllowance - 1n, 0n]) {
-      state.getLoanAllowance = async () => ({ spender: midnight, amount })
-      reports.push(await service.cycle(live()))
+      state.getLoanAllowance = async () => ({ spender: midnight, amount });
+      reports.push(await service.cycle(live()));
     }
 
-    expect(reports.map(report => readinessVerdict(0, report).halting)).toEqual([
+    expect(reports.map((report) => readinessVerdict(0, report).halting)).toEqual([
       false,
       false,
-      false
-    ])
-    expect(reports.map(report => report.ready)).toEqual([true, true, true])
+      false,
+    ]);
+    expect(reports.map((report) => report.ready)).toEqual([true, true, true]);
     expect(
-      reports.map(report => report.checks.find(check => check.name === 'loan-allowance')?.status)
-    ).toEqual(['passed', 'warning', 'warning'])
-    expect(setupMonitoringEvents(reports[2] as SetupCheckReport)).toContainEqual({
-      event: 'setup.check-warning',
-      check: 'loan-allowance',
-      status: 'warning'
-    })
-  })
+      reports.map(
+        (report) => report.checks.find((check) => check.name === 'loan-allowance')?.status,
+      ),
+    ).toEqual(['passed', 'warning', 'warning']);
+  });
 
   test('remediates a short approval without presenting the full deployment as a floor', async () => {
-    const state = readyState()
-    state.getLoanAllowance = async () => ({ spender: midnight, amount: 16_000_000_000n })
+    const state = readyState();
+    state.getLoanAllowance = async () => ({ spender: midnight, amount: 16_000_000_000n });
 
     const report = await new SetupCheckService(state, {
       ...config,
-      requiredAllowance: 17_000_000_000n
-    }).check()
+      requiredAllowance: 17_000_000_000n,
+    }).check();
 
-    const allowance = report.checks.find(check => check.name === 'loan-allowance')
-    expect(allowance?.status).toBe('warning')
-    expect(allowance?.remediation).toEqual(expect.stringContaining('buys shrink'))
-    expect(allowance?.remediation).toEqual(expect.stringContaining('17000000000'))
-    expect(allowance?.remediation).not.toMatch(/at least|minimum|floor|exactly/i)
-  })
+    const allowance = report.checks.find((check) => check.name === 'loan-allowance');
+    expect(allowance?.status).toBe('warning');
+    expect(allowance?.remediation).toEqual(expect.stringContaining('buys shrink'));
+    expect(allowance?.remediation).toEqual(expect.stringContaining('17000000000'));
+    expect(allowance?.remediation).not.toMatch(/at least|minimum|floor|exactly/i);
+  });
 
   test('reports the observed allowance and required spender and minimum on failure', async () => {
-    const state = readyState()
-    state.getLoanAllowance = async () => ({ spender: midnight, amount: 0n })
+    const state = readyState();
+    state.getLoanAllowance = async () => ({ spender: midnight, amount: 0n });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'loan-allowance')).toMatchObject({
+    expect(report.checks.find((check) => check.name === 'loan-allowance')).toMatchObject({
       status: 'failed',
       observed: { spender: midnight, amount: 0n },
-      required: { spender: midnight, minimum: 1n, fullDeployment: 5_000_000_000n }
-    })
-  })
+      required: { spender: midnight, minimum: 1n, fullDeployment: 5_000_000_000n },
+    });
+  });
 
   test('passes a zero allowance at startup when no buy is configured', async () => {
-    const state = readyState()
-    state.getLoanAllowance = async () => ({ spender: midnight, amount: 0n })
+    const state = readyState();
+    state.getLoanAllowance = async () => ({ spender: midnight, amount: 0n });
 
-    const report = await new SetupCheckService(state, { ...config, requiredAllowance: 0n }).check()
+    const report = await new SetupCheckService(state, { ...config, requiredAllowance: 0n }).check();
 
-    expect(report.checks.find(check => check.name === 'loan-allowance')).toMatchObject({
+    expect(report.checks.find((check) => check.name === 'loan-allowance')).toMatchObject({
       status: 'passed',
-      required: { spender: midnight, fullDeployment: 0n }
-    })
+      required: { spender: midnight, fullDeployment: 0n },
+    });
     expect(
-      report.checks.find(check => check.name === 'loan-allowance')?.required
-    ).not.toHaveProperty('minimum')
-  })
+      report.checks.find((check) => check.name === 'loan-allowance')?.required,
+    ).not.toHaveProperty('minimum');
+  });
 
   test('fails an approval granted to a different spender', async () => {
-    const state = readyState()
-    state.getLoanAllowance = async () => ({ spender: ratifier, amount: maxUint256 })
+    const state = readyState();
+    state.getLoanAllowance = async () => ({ spender: ratifier, amount: maxUint256 });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'loan-allowance')?.status).toBe('failed')
-  })
+    expect(report.checks.find((check) => check.name === 'loan-allowance')?.status).toBe('failed');
+  });
 
   test('keeps a production-sized approval above the float boundary ready', async () => {
     // Regression: the operator-approved finite allowance exceeds Number.MAX_SAFE_INTEGER, so any
     // check routed through Number silently loses precision and must stay in bigint arithmetic.
-    const state = readyState()
+    const state = readyState();
     state.getLoanAllowance = async () => ({
       spender: midnight,
-      amount: 9_007_199_254_740_991_000_000n
-    })
+      amount: 9_007_199_254_740_991_000_000n,
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'loan-allowance')?.status).toBe('passed')
-  })
+    expect(report.checks.find((check) => check.name === 'loan-allowance')?.status).toBe('passed');
+  });
 
   test('warns without blocking readiness when a live group cannot be attributed', async () => {
-    const state = readyState()
+    const state = readyState();
     state.inspectOffers = async () => ({
       unknownNamespaces: [`0x${'ab'.repeat(32)}`],
       unknownMarketIds: [],
-      invertedMarketIds: []
-    })
+      invertedMarketIds: [],
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'offers')?.status).toBe('warning')
-    expect(report.ready).toBe(true)
-  })
+    expect(report.checks.find((check) => check.name === 'offers')?.status).toBe('warning');
+    expect(report.ready).toBe(true);
+  });
 
   test.each([
     ['unknownMarketIds', { unknownMarketIds: [secondMarketId], invertedMarketIds: [] }],
-    ['invertedMarketIds', { unknownMarketIds: [], invertedMarketIds: [marketId] }]
+    ['invertedMarketIds', { unknownMarketIds: [], invertedMarketIds: [marketId] }],
   ])('fails readiness for offers outside the exposure model via %s', async (_name, unsafe) => {
-    const state = readyState()
-    state.inspectOffers = async () => ({ unknownNamespaces: [], ...unsafe })
+    const state = readyState();
+    state.inspectOffers = async () => ({ unknownNamespaces: [], ...unsafe });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'offers')?.status).toBe('failed')
-    expect(report.ready).toBe(false)
-  })
+    expect(report.checks.find((check) => check.name === 'offers')?.status).toBe('failed');
+    expect(report.ready).toBe(false);
+  });
 
   test('reports every unsafe book property so the operator can remediate it', async () => {
-    const state = readyState()
-    state.getBook = async id => ({
+    const state = readyState();
+    state.getBook = async (id) => ({
       id,
       allowlisted: false,
       active: false,
       loanAsset: ratifier,
       tickSpacing: 0,
-      maturity: 2_000_000_000n
-    })
+      maturity: 2_000_000_000n,
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'books')).toEqual({
+    expect(report.checks.find((check) => check.name === 'books')).toEqual({
       name: 'books',
       status: 'failed',
       observed: [
@@ -1167,93 +1173,93 @@ describe('SetupCheckService', () => {
             'not allowlisted',
             'inactive',
             `unexpected loan asset ${ratifier}`,
-            'tick spacing is inaccessible'
-          ]
-        }
+            'tick spacing is inaccessible',
+          ],
+        },
       ],
-      required: 'all configured books valid'
-    })
-  })
+      required: 'all configured books valid',
+    });
+  });
 
   test('fails a book whose sellOnlyFrom leaves less than the minimum offer life before maturity', async () => {
     const booksAt = async (sellOnlyFrom: bigint) =>
       (
         await new SetupCheckService(readyState(), {
           ...config,
-          sellOnlyFrom: new Map([[marketId, sellOnlyFrom]])
+          sellOnlyFrom: new Map([[marketId, sellOnlyFrom]]),
         }).check()
-      ).checks.find(check => check.name === 'books')
+      ).checks.find((check) => check.name === 'books');
 
-    expect((await booksAt(2_000_000_000n - 300n))?.status).toBe('passed')
+    expect((await booksAt(2_000_000_000n - 300n))?.status).toBe('passed');
     expect(await booksAt(2_000_000_000n - 299n)).toEqual({
       name: 'books',
       status: 'failed',
       observed: [
-        { id: marketId, reasons: ['sellOnlyFrom is less than 300 seconds before maturity'] }
+        { id: marketId, reasons: ['sellOnlyFrom is less than 300 seconds before maturity'] },
       ],
-      required: 'all configured books valid'
-    })
-  })
+      required: 'all configured books valid',
+    });
+  });
 
   test('returns allowance details and a maker-redacted authorization instruction', async () => {
-    const state = readyState()
-    state.getLoanAllowance = async () => ({ spender: midnight, amount: 99n })
+    const state = readyState();
+    state.getLoanAllowance = async () => ({ spender: midnight, amount: 99n });
     state.getRatifier = async () => ({
       listed: true,
       deployed: true,
       midnightMatches: true,
       surfaceMatches: true,
-      authorized: false
-    })
+      authorized: false,
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.checks.find(check => check.name === 'loan-allowance')?.remediation).toEqual(
-      expect.stringContaining('5000000000 funds one full deployment')
-    )
-    expect(report.checks.find(check => check.name === 'ratifier')?.remediation).toBe(
-      'authorize the configured maker with the selected ratifier'
-    )
-  })
+    expect(report.checks.find((check) => check.name === 'loan-allowance')?.remediation).toEqual(
+      expect.stringContaining('5000000000 funds one full deployment'),
+    );
+    expect(report.checks.find((check) => check.name === 'ratifier')?.remediation).toBe(
+      'authorize the configured maker with the selected ratifier',
+    );
+  });
 
   test('fails closed for every unsafe V0 setup surface', async () => {
-    const state = readyState()
-    state.getChainId = async () => 1
-    state.getCode = async () => '0x'
-    state.getDerivedSigner = async () => ratifier
-    state.getNativeBalance = async () => 9n
-    state.getLoanAllowance = async () => ({ spender: ratifier, amount: 99n })
+    const state = readyState();
+    state.getChainId = async () => 1;
+    state.getCode = async () => '0x';
+    state.getDerivedSigner = async () => ratifier;
+    state.getNativeBalance = async () => 9n;
+    state.getLoanAllowance = async () => ({ spender: ratifier, amount: 99n });
     state.getRatifier = async () => ({
       listed: false,
       deployed: false,
       midnightMatches: false,
       surfaceMatches: false,
-      authorized: false
-    })
-    state.getBook = async id => ({
+      authorized: false,
+    });
+    state.getBook = async (id) => ({
       id,
       allowlisted: false,
       active: false,
       loanAsset: ratifier,
       tickSpacing: 0,
-      maturity: 2_000_000_000n
-    })
+      maturity: 2_000_000_000n,
+    });
     state.checkReference = async () => ({
       marketId: referenceMarketId,
       referenceReadable: false,
-      archiveReadable: false
-    })
+      archiveReadable: false,
+    });
     state.inspectOffers = async () => ({
       unknownNamespaces: ['v0:unknown'],
       unknownMarketIds: [marketId],
-      invertedMarketIds: [marketId]
-    })
+      invertedMarketIds: [marketId],
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.ready).toBe(false)
+    expect(report.ready).toBe(false);
     expect(
-      report.checks.filter(check => check.status === 'failed').map(check => check.name)
+      report.checks.filter((check) => check.status === 'failed').map((check) => check.name),
     ).toEqual([
       'chain',
       'signer',
@@ -1262,274 +1268,276 @@ describe('SetupCheckService', () => {
       'ratifier',
       'books',
       'reference',
-      'offers'
-    ])
-    expect(report.checks.find(check => check.name === 'position-health')?.status).toBe(
-      'not-required'
-    )
-  })
+      'offers',
+    ]);
+    expect(report.checks.find((check) => check.name === 'position-health')?.status).toBe(
+      'not-required',
+    );
+  });
 
   test('fails the offers check when an active group remains on an unconfigured market', async () => {
-    const state = readyState()
+    const state = readyState();
     state.inspectOffers = async () => ({
       unknownNamespaces: [],
       unknownMarketIds: [marketId],
-      invertedMarketIds: []
-    })
+      invertedMarketIds: [],
+    });
 
-    const report = await new SetupCheckService(state, config).check()
+    const report = await new SetupCheckService(state, config).check();
 
-    expect(report.ready).toBe(false)
-    expect(report.checks.find(check => check.name === 'offers')).toMatchObject({
+    expect(report.ready).toBe(false);
+    expect(report.checks.find((check) => check.name === 'offers')).toMatchObject({
       status: 'failed',
-      observed: { unknownMarketIds: [marketId] }
-    })
-  })
+      observed: { unknownMarketIds: [marketId] },
+    });
+  });
 
   describe('callback', () => {
-    const callbackConfig: SetupCheckConfig = { ...config, callback }
+    const callbackConfig: SetupCheckConfig = { ...config, callback };
     const callbackCheckOf = (report: SetupCheckReport) =>
-      report.checks.find(check => check.name === 'callback')
+      report.checks.find((check) => check.name === 'callback');
     const identityRemediation =
-      "create the callback for the maker with the chain's BlueBuyCallbackFactory and configure its address"
+      "create the callback for the maker with the chain's BlueBuyCallbackFactory and configure its address";
 
     test("stops reading the maker's approval of Midnight, which funds no buy while a callback does", async () => {
-      const state = readyState()
-      let reads = 0
+      const state = readyState();
+      let reads = 0;
       state.getLoanAllowance = async () => {
-        reads += 1
-        return { spender: midnight, amount: 0n }
-      }
+        reads += 1;
+        return { spender: midnight, amount: 0n };
+      };
 
-      const report = await new SetupCheckService(state, callbackConfig).check()
+      const report = await new SetupCheckService(state, callbackConfig).check();
 
-      expect(report.ready).toBe(true)
-      expect(reads).toBe(0)
-      expect(report.checks.find(check => check.name === 'loan-allowance')?.status).toBe(
-        'not-required'
-      )
-    })
+      expect(report.ready).toBe(true);
+      expect(reads).toBe(0);
+      expect(report.checks.find((check) => check.name === 'loan-allowance')?.status).toBe(
+        'not-required',
+      );
+    });
 
     test("passes a registered pinned callback for the maker's market and reads it by its configuration", async () => {
-      const state = readyState()
-      const reads: unknown[][] = []
+      const state = readyState();
+      const reads: unknown[][] = [];
       state.getCallback = async (...args) => {
-        reads.push(args)
-        return readyCallback
-      }
+        reads.push(args);
+        return readyCallback;
+      };
 
-      const report = await new SetupCheckService(state, callbackConfig).check()
+      const report = await new SetupCheckService(state, callbackConfig).check();
 
-      expect(report.ready).toBe(true)
-      expect(reads).toEqual([[maker, callback.address, callback.blueMarketId]])
-      expect(callbackCheckOf(report)?.status).toBe('passed')
-    })
+      expect(report.ready).toBe(true);
+      expect(reads).toEqual([[maker, callback.address, callback.blueMarketId]]);
+      expect(callbackCheckOf(report)?.status).toBe('passed');
+    });
 
     test.each([
       [{ registered: false }, ['not-registered']],
       [
         { pinnedBuild: false, ownerMatches: false, midnightMatches: false, blueMatches: false },
-        ['not-pinned-build']
+        ['not-pinned-build'],
       ],
       [{ ownerMatches: false }, ['owner']],
       [{ midnightMatches: false }, ['midnight']],
-      [{ blueMatches: false }, ['blue']]
+      [{ blueMatches: false }, ['blue']],
     ] as const)('refuses a callback whose identity fails: %o', async (facts, findings) => {
-      const state = readyState()
-      state.getCallback = async () => ({ ...readyCallback, ...facts })
+      const state = readyState();
+      state.getCallback = async () => ({ ...readyCallback, ...facts });
 
       const error = await new SetupCheckService(state, callbackConfig)
         .assertReady()
-        .catch(value => value)
+        .catch((value) => value);
 
-      expect(error).toBeInstanceOf(SetupFailedError)
+      expect(error).toBeInstanceOf(SetupFailedError);
       expect(
-        error.report.checks.filter((check: { status: string }) => check.status === 'failed')
+        error.report.checks.filter((check: { status: string }) => check.status === 'failed'),
       ).toEqual([
         expect.objectContaining({
           name: 'callback',
           observed: expect.objectContaining({ findings }),
-          remediation: identityRemediation
-        })
-      ])
-    })
+          remediation: identityRemediation,
+        }),
+      ]);
+    });
 
     test('refuses a Blue Market that lends another token than the loan asset', async () => {
       const report = await new SetupCheckService(readyState(), {
         ...config,
         callback: {
           ...callback,
-          marketParams: { ...callback.marketParams, loanToken: ratifier }
-        }
-      }).check()
+          marketParams: { ...callback.marketParams, loanToken: ratifier },
+        },
+      }).check();
 
-      expect(report.ready).toBe(false)
+      expect(report.ready).toBe(false);
       expect(callbackCheckOf(report)).toMatchObject({
         status: 'failed',
         observed: { findings: ['loan-asset'] },
-        remediation: 'configure a Blue Market whose loan token is the loan asset'
-      })
-    })
+        remediation: 'configure a Blue Market whose loan token is the loan asset',
+      });
+    });
 
     test.each([
       { totalSupplyAssets: 0n, totalSupplyShares: 1_000_000n },
-      { totalSupplyAssets: 1n, totalSupplyShares: 0n }
+      { totalSupplyAssets: 1n, totalSupplyShares: 0n },
     ])(
       'refuses an empty Blue Market at startup and only warns while monitoring: %o',
-      async supply => {
-        const state = readyState()
-        state.getCallback = async () => ({ ...readyCallback, ...supply })
-        const service = new SetupCheckService(state, callbackConfig)
+      async (supply) => {
+        const state = readyState();
+        state.getCallback = async () => ({ ...readyCallback, ...supply });
+        const service = new SetupCheckService(state, callbackConfig);
 
-        const startup = await service.check()
-        const cycle = await service.cycle(live())
+        const startup = await service.check();
+        const cycle = await service.cycle(live());
 
-        expect(startup.ready).toBe(false)
+        expect(startup.ready).toBe(false);
         expect(callbackCheckOf(startup)).toMatchObject({
           status: 'failed',
           observed: { findings: ['empty-market'] },
-          remediation: 'configure a Blue Market that already holds supply'
-        })
-        expect(cycle.ready).toBe(true)
-        expect(callbackCheckOf(cycle)?.status).toBe('warning')
-        expect(readinessVerdict(0, cycle).halting).toBe(false)
-      }
-    )
+          remediation: 'configure a Blue Market that already holds supply',
+        });
+        expect(cycle.ready).toBe(true);
+        expect(callbackCheckOf(cycle)?.status).toBe('warning');
+        expect(readinessVerdict(0, cycle).halting).toBe(false);
+      },
+    );
 
     test('keeps failing an identity finding while monitoring', async () => {
-      const state = readyState()
+      const state = readyState();
       state.getCallback = async () => ({
         ...readyCallback,
         ownerMatches: false,
-        totalSupplyAssets: 0n
-      })
+        totalSupplyAssets: 0n,
+      });
 
-      const cycle = await new SetupCheckService(state, callbackConfig).cycle(live())
+      const cycle = await new SetupCheckService(state, callbackConfig).cycle(live());
 
       expect(callbackCheckOf(cycle)).toMatchObject({
         status: 'failed',
         observed: { findings: ['owner', 'empty-market'] },
-        remediation: identityRemediation
-      })
-      expect(readinessVerdict(0, cycle).halting).toBe(true)
-    })
+        remediation: identityRemediation,
+      });
+      expect(readinessVerdict(0, cycle).halting).toBe(true);
+    });
 
     test('fails closed without retrying a transient callback read', async () => {
-      const state = readyState()
-      let reads = 0
+      const state = readyState();
+      let reads = 0;
       state.getCallback = async () => {
-        reads += 1
-        throw new ProviderReadError('rpc', 'callback-code', { name: 'TimeoutError' })
-      }
+        reads += 1;
+        throw new ProviderReadError('rpc', 'callback-code', { name: 'TimeoutError' });
+      };
 
       const error = await new SetupCheckService(state, callbackConfig)
         .assertReady(live())
-        .catch(value => value)
+        .catch((value) => value);
 
-      expect(reads).toBe(1)
-      expect(error).toBeInstanceOf(SetupFailedError)
+      expect(reads).toBe(1);
+      expect(error).toBeInstanceOf(SetupFailedError);
       expect(
-        error.report.checks.find((check: { name: string }) => check.name === 'callback')
+        error.report.checks.find((check: { name: string }) => check.name === 'callback'),
       ).toMatchObject({
         status: 'failed',
-        observed: { error: { kind: 'provider-error', name: 'TimeoutError' } }
-      })
-    })
-  })
+        observed: { error: { kind: 'provider-error', name: 'TimeoutError' } },
+      });
+    });
+  });
 
   describe('position health', () => {
     const debtConfig: SetupCheckConfig = {
       ...config,
       debt: new Map([
-        [marketId, { maximumDebtUnits: 1_000n, stopBorrowingBeforeMaturitySeconds: 0 }]
-      ])
-    }
+        [marketId, { maximumDebtUnits: 1_000n, stopBorrowingBeforeMaturitySeconds: 0 }],
+      ]),
+    };
     const slot: LoanCollateralSetup = {
       assets: 2_000n,
       lltv: 10n ** 18n,
       oracleRuntimeHash: '0x6c5b423bbd32a1bc423d3992fe58a905f055fd2173a97b69f0468bc3ce51e2df',
       enterGateOpen: true,
-      matured: false
-    }
+      matured: false,
+    };
     const positionHealth = async (
       setup: SetupCheckConfig,
-      reads: { debt?: bigint; loanCollateral?: LoanCollateralSetup | undefined } = {}
+      reads: { debt?: bigint; loanCollateral?: LoanCollateralSetup | undefined } = {},
     ) => {
-      const state = readyState()
-      state.getDebt = async () => reads.debt ?? 0n
+      const state = readyState();
+      state.getDebt = async () => reads.debt ?? 0n;
       state.getLoanCollateral = async () =>
-        'loanCollateral' in reads ? reads.loanCollateral : slot
-      const report = await new SetupCheckService(state, setup).check()
-      return report.checks.find(check => check.name === 'position-health')!
-    }
+        'loanCollateral' in reads ? reads.loanCollateral : slot;
+      const report = await new SetupCheckService(state, setup).check();
+      return report.checks.find((check) => check.name === 'position-health')!;
+    };
 
     test('is not required without debt or a market configured to borrow', async () => {
-      expect(await positionHealth(config)).toMatchObject({ status: 'not-required', observed: [] })
-    })
+      expect(await positionHealth(config)).toMatchObject({ status: 'not-required', observed: [] });
+    });
 
     test('fails readiness for debt in a market not configured to borrow', async () => {
       expect(await positionHealth(config, { debt: 1n })).toMatchObject({
         status: 'failed',
-        observed: [{ id: marketId, debt: 1n, findings: ['debt-not-configured'] }]
-      })
-    })
+        observed: [{ id: marketId, debt: 1n, findings: ['debt-not-configured'] }],
+      });
+    });
 
     test('passes a qualified market and reports the ceiling it borrows to', async () => {
       expect(await positionHealth(debtConfig, { debt: 400n })).toMatchObject({
         status: 'passed',
-        observed: [{ id: marketId, debt: 400n, maximumDebtUnits: 1_000n, debtCeilingUnits: 1_000n }]
-      })
-    })
+        observed: [
+          { id: marketId, debt: 400n, maximumDebtUnits: 1_000n, debtCeilingUnits: 1_000n },
+        ],
+      });
+    });
 
     test.each([
       ['loan-collateral-missing', { loanCollateral: undefined }],
       ['loan-collateral-oracle', { loanCollateral: { ...slot, oracleRuntimeHash: undefined } }],
       [
         'loan-collateral-oracle',
-        { loanCollateral: { ...slot, oracleRuntimeHash: `0x${'00'.repeat(32)}` } }
+        { loanCollateral: { ...slot, oracleRuntimeHash: `0x${'00'.repeat(32)}` } },
       ],
-      ['enter-gate-closed', { loanCollateral: { ...slot, enterGateOpen: false } }]
+      ['enter-gate-closed', { loanCollateral: { ...slot, enterGateOpen: false } }],
     ] as const)('fails readiness for a configured market with %s', async (finding, reads) => {
       expect(await positionHealth(debtConfig, reads)).toMatchObject({
         status: 'failed',
-        observed: [{ id: marketId, findings: [finding] }]
-      })
-    })
+        observed: [{ id: marketId, findings: [finding] }],
+      });
+    });
 
     test.each([
       ['debt-over-maximum', { debt: 1_001n }],
-      ['matured-with-debt', { debt: 1n, loanCollateral: { ...slot, matured: true } }]
+      ['matured-with-debt', { debt: 1n, loanCollateral: { ...slot, matured: true } }],
     ] as const)('warns without failing readiness on %s', async (finding, reads) => {
       expect(await positionHealth(debtConfig, reads)).toMatchObject({
         status: 'warning',
-        observed: [{ id: marketId, findings: [finding] }]
-      })
-    })
+        observed: [{ id: marketId, findings: [finding] }],
+      });
+    });
 
     test('reports a lost read in the transient shape rather than masking a proven finding', async () => {
-      const state = readyState()
-      const timeout = new ProviderReadError('rpc', 'position-debt', { name: 'TimeoutError' })
+      const state = readyState();
+      const timeout = new ProviderReadError('rpc', 'position-debt', { name: 'TimeoutError' });
       state.getDebt = async () => {
-        throw timeout
-      }
-      const lost = await new SetupCheckService(state, debtConfig).check()
-      expect(lost.checks.find(check => check.name === 'position-health')).toMatchObject({
+        throw timeout;
+      };
+      const lost = await new SetupCheckService(state, debtConfig).check();
+      expect(lost.checks.find((check) => check.name === 'position-health')).toMatchObject({
         status: 'failed',
-        observed: { error: { kind: 'provider-error', name: 'TimeoutError' } }
-      })
+        observed: { error: { kind: 'provider-error', name: 'TimeoutError' } },
+      });
 
-      state.getDebt = async id => {
-        if (id === marketId) return 1n
-        throw timeout
-      }
+      state.getDebt = async (id) => {
+        if (id === marketId) return 1n;
+        throw timeout;
+      };
       const proven = await new SetupCheckService(state, {
         ...config,
-        marketIds: [marketId, secondMarketId]
-      }).check()
-      expect(proven.checks.find(check => check.name === 'position-health')).toMatchObject({
+        marketIds: [marketId, secondMarketId],
+      }).check();
+      expect(proven.checks.find((check) => check.name === 'position-health')).toMatchObject({
         status: 'failed',
-        observed: [{ id: marketId, findings: ['debt-not-configured'] }]
-      })
-    })
-  })
-})
+        observed: [{ id: marketId, findings: ['debt-not-configured'] }],
+      });
+    });
+  });
+});

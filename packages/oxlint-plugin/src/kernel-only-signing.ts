@@ -1,14 +1,14 @@
-import type { Rule } from './rule.ts'
+import type { Rule } from './rule.ts';
 
-import { pathSegments } from './bot-path.ts'
+import { pathSegments } from './bot-path.ts';
 
 const SIGNING_MODULES = [
   'viem/accounts',
   '@aws-sdk/client-kms',
   '@ethereumjs/wallet',
   '@noble/curves',
-  '@noble/secp256k1'
-]
+  '@noble/secp256k1',
+];
 
 /**
  * viem's and the repo's constructors and actions that sign, broadcast, or build a signer, and
@@ -48,34 +48,34 @@ const SIGNING_NAMES = new Set([
   'createKmsAccount',
   'createSigner',
   'transactionKernelSpec',
-  'createRequire'
-])
+  'createRequire',
+]);
 
-const SIGNING_RPC_METHOD = /^(eth_send|eth_sign|personal_sign|wallet_send)/
+const SIGNING_RPC_METHOD = /^(eth_send|eth_sign|personal_sign|wallet_send)/;
 
 const MESSAGE =
-  "A bot signs and broadcasts only through its kernel: keep this in the bot's `src/kernel.ts` (ADR-2026-09-30)"
+  "A bot signs and broadcasts only through its kernel: keep this in the bot's `src/kernel.ts` (ADR-2026-09-30)";
 
 const isSigningModule = (specifier: unknown) =>
   typeof specifier === 'string' &&
-  SIGNING_MODULES.some(module => specifier === module || specifier.startsWith(`${module}/`))
+  SIGNING_MODULES.some((module) => specifier === module || specifier.startsWith(`${module}/`));
 
 const isSigningString = (value: unknown) =>
-  typeof value === 'string' && (SIGNING_NAMES.has(value) || SIGNING_RPC_METHOD.test(value))
+  typeof value === 'string' && (SIGNING_NAMES.has(value) || SIGNING_RPC_METHOD.test(value));
 
 const onlyTypes = (
   kind: string | undefined,
-  specifiers: readonly { importKind?: string; exportKind?: string }[]
+  specifiers: readonly { importKind?: string; exportKind?: string }[],
 ) =>
   kind === 'type' ||
   (specifiers.length > 0 &&
-    specifiers.every(({ importKind, exportKind }) => (importKind ?? exportKind) === 'type'))
+    specifiers.every(({ importKind, exportKind }) => (importKind ?? exportKind) === 'type'));
 
 const inBotSourceOutsideKernel = (filename: string, cwd: string) => {
-  const [root, , directory, ...rest] = pathSegments(filename, cwd)
-  if (root !== 'bots' || directory !== 'src') return false
-  return !(rest.length === 1 && rest[0] === 'kernel.ts')
-}
+  const [root, , directory, ...rest] = pathSegments(filename, cwd);
+  if (root !== 'bots' || directory !== 'src') return false;
+  return !(rest.length === 1 && rest[0] === 'kernel.ts');
+};
 
 /**
  * Confines signing modules, signer constructors, broadcast actions, and signing RPC methods to
@@ -83,21 +83,21 @@ const inBotSourceOutsideKernel = (filename: string, cwd: string) => {
  * reached some other way.
  */
 export const kernelOnlySigning: Rule = {
-  create: context => {
-    if (!inBotSourceOutsideKernel(context.filename, context.cwd)) return {}
-    const reported = new Set<number>()
+  create: (context) => {
+    if (!inBotSourceOutsideKernel(context.filename, context.cwd)) return {};
+    const reported = new Set<number>();
     const report = (node: Parameters<typeof context.report>[0]['node'] & { start: number }) => {
-      if (reported.has(node.start)) return
-      reported.add(node.start)
-      context.report({ node, message: MESSAGE })
-    }
+      if (reported.has(node.start)) return;
+      reported.add(node.start);
+      context.report({ node, message: MESSAGE });
+    };
     return {
       ImportDeclaration(node) {
         if (
           !onlyTypes(node.importKind, node.specifiers as never) &&
           isSigningModule(node.source.value)
         )
-          report(node)
+          report(node);
       },
       ExportNamedDeclaration(node) {
         if (
@@ -105,33 +105,33 @@ export const kernelOnlySigning: Rule = {
           node.source &&
           isSigningModule(node.source.value)
         )
-          report(node)
+          report(node);
       },
       ExportAllDeclaration(node) {
-        if (node.exportKind !== 'type' && isSigningModule(node.source.value)) report(node)
+        if (node.exportKind !== 'type' && isSigningModule(node.source.value)) report(node);
       },
       ImportExpression(node) {
-        const { source } = node
-        if (source.type !== 'Literal' || isSigningModule(source.value)) report(node)
+        const { source } = node;
+        if (source.type !== 'Literal' || isSigningModule(source.value)) report(node);
       },
       CallExpression(node) {
-        const [argument] = node.arguments
+        const [argument] = node.arguments;
         if (
           node.callee.type === 'Identifier' &&
           node.callee.name === 'require' &&
           (argument?.type !== 'Literal' || isSigningModule(argument.value))
         )
-          report(node)
+          report(node);
       },
       Identifier(node) {
-        if (SIGNING_NAMES.has(node.name)) report(node)
+        if (SIGNING_NAMES.has(node.name)) report(node);
       },
       Literal(node) {
-        if (isSigningString(node.value)) report(node)
+        if (isSigningString(node.value)) report(node);
       },
       TemplateElement(node) {
-        if (isSigningString(node.value.cooked)) report(node)
-      }
-    }
-  }
-}
+        if (isSigningString(node.value.cooked)) report(node);
+      },
+    };
+  },
+};

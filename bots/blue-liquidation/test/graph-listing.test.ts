@@ -1,17 +1,17 @@
-import { describeGraph } from '@repo/engine'
-import { graphMarkdown } from '@repo/engine/testing'
-import { createLogger } from '@repo/kit'
-import { describe, expect, it } from 'vitest'
+import { describeGraph } from '@repo/engine';
+import { graphMarkdown } from '@repo/engine/testing';
+import { createLogger } from '@repo/kit';
+import { describe, expect, it } from 'vitest';
 
-import { loadConfig } from '../src/config'
-import { declareLiquidator } from '../src/graph'
-import { liquidatorAccount, liquidatorKernel } from '../src/kernel'
-import { liquidatorSettings } from '../src/settings'
-import { createTickStats } from '../src/stats'
+import { loadConfig } from '../src/config';
+import { declareLiquidator } from '../src/graph';
+import { liquidatorAccount, liquidatorKernel } from '../src/kernel';
+import { liquidatorSettings } from '../src/settings';
+import { createTickStats } from '../src/stats';
 
 const unused = () => {
-  throw new Error('declaring the graph runs nothing')
-}
+  throw new Error('declaring the graph runs nothing');
+};
 
 /** Base production's environment, with placeholders for its secrets and every venue enabled. */
 const PRODUCTION_ENV = {
@@ -28,27 +28,27 @@ const PRODUCTION_ENV = {
   KERNEL_STATE_DIR: '/nonexistent',
   JOURNAL_RUN_CAP_BYTES: '1073741824',
   BUILD_REVISION: '0d58dd8e5',
-  BUILD_IMAGE_TAG: 'test'
-}
+  BUILD_IMAGE_TAG: 'test',
+};
 
 /**
  * The graph `src/index.ts` starts, from the settings it records for that environment, with its reads
  * and callbacks stubbed.
  */
 const declared = () => {
-  const config = loadConfig(PRODUCTION_ENV)
-  const account = liquidatorAccount(config)
-  const settings = liquidatorSettings(config, { account: account.address, runId: 'run' })
-  const logger = createLogger('error', { env: {} })
+  const config = loadConfig(PRODUCTION_ENV);
+  const account = liquidatorAccount(config);
+  const settings = liquidatorSettings(config, { account: account.address, runId: 'run' });
+  const logger = createLogger('error', { env: {} });
   return declareLiquidator(settings, {
     kernel: liquidatorKernel(settings, { config, account, logger }).live,
     world: { discover: unused, readLens: unused },
     quoteFor: unused,
     simulate: unused,
     stats: createTickStats(),
-    logger
-  }).graph
-}
+    logger,
+  }).graph;
+};
 
 describe('the liquidator graph', () => {
   it('is the one GRAPH.md lists', async () => {
@@ -56,8 +56,8 @@ describe('the liquidator graph', () => {
       graphMarkdown(describeGraph(declared()), {
         declaration: './src/graph.ts',
         fixture: './test/graph-listing.test.ts',
-        spec: '../../framework/engine/SPEC.md'
-      })
-    ).toMatchFileSnapshot('../GRAPH.md')
-  })
-})
+        spec: '../../framework/engine/SPEC.md',
+      }),
+    ).toMatchFileSnapshot('../GRAPH.md');
+  });
+});

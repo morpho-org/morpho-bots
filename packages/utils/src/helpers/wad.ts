@@ -1,6 +1,6 @@
-import { parseUnits } from 'viem/utils'
+import { parseUnits } from 'viem/utils';
 
-const WAD_TWO_DECIMALS = 16
+const WAD_TWO_DECIMALS = 16;
 
 /**
  * Converts a whole percentage value to a WAD value.
@@ -9,5 +9,5 @@ const WAD_TWO_DECIMALS = 16
  * @returns The WAD value as a bigint.
  */
 export function wholePercentToWAD(percentValue: number): bigint {
-  return parseUnits(percentValue.toString(), WAD_TWO_DECIMALS)
+  return parseUnits(percentValue.toString(), WAD_TWO_DECIMALS);
 }

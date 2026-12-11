@@ -5,29 +5,29 @@
  */
 export type TickCounters = {
   /** Pairs discovery handed the lens, after the whitelist. */
-  pairs: number
+  pairs: number;
   /** Alternatives sized across the positions prepared. */
-  candidates: number
-  preselectSkipped: number
-  noSwapPath: number
-  quoteFailed: number
+  candidates: number;
+  preselectSkipped: number;
+  noSwapPath: number;
+  quoteFailed: number;
   /** Quoted, but the route could not cover the repay `liquidate` would pull. */
-  quoteUnprofitable: number
+  quoteUnprofitable: number;
   /** Not quoted: the alternative's oracle surplus was not positive. */
-  noSurplus: number
+  noSurplus: number;
   /** Simulated, but its expected profit could not cover its gas at the current base fee. */
-  gasUnaffordable: number
-  ok: number
-  reverted: number
+  gasUnaffordable: number;
+  ok: number;
+  reverted: number;
   /** Alternatives whose loan token had no USD price, so they were ordered last. */
-  unpriced: number
+  unpriced: number;
   /** Firm venue calls the quotes reported; `firmCallsUnknown` counts quotes that reported none. */
-  firmCalls: number
-  firmCallsUnknown: number
-  broadcast: number
+  firmCalls: number;
+  firmCallsUnknown: number;
+  broadcast: number;
   /** Acts the kernel refused, or whose bytes it kept home. */
-  notSent: number
-}
+  notSent: number;
+};
 
 const EMPTY: TickCounters = {
   pairs: 0,
@@ -44,26 +44,26 @@ const EMPTY: TickCounters = {
   firmCalls: 0,
   firmCallsUnknown: 0,
   broadcast: 0,
-  notSent: 0
-}
+  notSent: 0,
+};
 
 export type TickStats = Readonly<{
-  add: (counts: Partial<TickCounters>) => void
+  add: (counts: Partial<TickCounters>) => void;
   /** The counts since the last flush, which it resets. */
-  flush: () => TickCounters
-}>
+  flush: () => TickCounters;
+}>;
 
 export const createTickStats = (): TickStats => {
-  let counters = { ...EMPTY }
+  let counters = { ...EMPTY };
   return {
-    add: counts => {
+    add: (counts) => {
       for (const [name, count] of Object.entries(counts) as [keyof TickCounters, number][])
-        counters[name] += count
+        counters[name] += count;
     },
     flush: () => {
-      const flushed = counters
-      counters = { ...EMPTY }
-      return flushed
-    }
-  }
-}
+      const flushed = counters;
+      counters = { ...EMPTY };
+      return flushed;
+    },
+  };
+};

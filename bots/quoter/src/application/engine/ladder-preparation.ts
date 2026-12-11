@@ -1,33 +1,33 @@
-import type { Tree } from '@morpho-org/midnight-sdk'
-import type { Address, Hex } from 'viem'
+import type { Tree } from '@morpho-org/midnight-sdk';
+import type { Address, Hex } from 'viem';
 
-import type { ValidLadderConfig } from '../../domain/ladder'
-import type { BuildLadderTreeParameters } from '../../infrastructure/ladder/ladder-offer.utils'
+import type { ValidLadderConfig } from '../../domain/ladder';
+import type { BuildLadderTreeParameters } from '../../infrastructure/ladder/ladder-offer.utils';
 import type {
   LadderAdapters,
-  LadderPreparation
-} from '../../infrastructure/ladder/production-ladder'
-import type { PreparationReading } from './world'
+  LadderPreparation,
+} from '../../infrastructure/ladder/production-ladder';
+import type { PreparationReading } from './world';
 
-import { borrowingOpen } from '../../domain/market-maturity'
-import { LadderAdapterError } from '../../errors'
-import { activeOwnedLadderGroupIds } from '../../infrastructure/ladder/ladder-active-publication.utils'
+import { borrowingOpen } from '../../domain/market-maturity';
+import { LadderAdapterError } from '../../errors';
+import { activeOwnedLadderGroupIds } from '../../infrastructure/ladder/ladder-active-publication.utils';
 import {
   hasClearableCrossing,
   ladderBookCrossing,
   ownBootstrapBuyTickCeiling,
-  retainedOpposingBookTicks
-} from '../../infrastructure/ladder/ladder-cross-book.utils'
-import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils'
-import { buildPublishableLadderTree } from '../../infrastructure/ladder/ladder-offer.utils'
-import { assertLadderProspectiveSpread } from '../../infrastructure/ladder/ladder-spread.utils'
-import { completeBook, consumedAtBlock } from './complete-book'
-import { marketKey } from './readings'
+  retainedOpposingBookTicks,
+} from '../../infrastructure/ladder/ladder-cross-book.utils';
+import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils';
+import { buildPublishableLadderTree } from '../../infrastructure/ladder/ladder-offer.utils';
+import { assertLadderProspectiveSpread } from '../../infrastructure/ladder/ladder-spread.utils';
+import { completeBook, consumedAtBlock } from './complete-book';
+import { marketKey } from './readings';
 
 /** A ladder replacement prepared from one reading, its tree not yet API-validated. */
 type PreparedLadder = Omit<LadderPreparation, 'publication'> & {
-  publication?: Omit<NonNullable<LadderPreparation['publication']>, 'witness'> & { tree: Tree }
-}
+  publication?: Omit<NonNullable<LadderPreparation['publication']>, 'witness'> & { tree: Tree };
+};
 
 /**
  * Prepares the exact tree that replaces a market's live ladder, from one {@link PreparationReading}
@@ -43,38 +43,39 @@ type PreparedLadder = Omit<LadderPreparation, 'publication'> & {
  * publication, and what the tree build throws.
  */
 export const prepareLadder = (parameters: {
-  reading: PreparationReading
-  request: Omit<Parameters<LadderAdapters['prepareReplacement']>[0], 'ownership'>
-  config: ValidLadderConfig
-  maker: Address
-  ratifier: Address
-  v0OfferGroupIds: readonly Hex[]
-  cancellationFits: (groupIds: readonly Hex[]) => boolean
-  callback: BuildLadderTreeParameters['callback'] | undefined
-  inflowReceiver?: Address
+  reading: PreparationReading;
+  request: Omit<Parameters<LadderAdapters['prepareReplacement']>[0], 'ownership'>;
+  config: ValidLadderConfig;
+  maker: Address;
+  ratifier: Address;
+  v0OfferGroupIds: readonly Hex[];
+  cancellationFits: (groupIds: readonly Hex[]) => boolean;
+  callback: BuildLadderTreeParameters['callback'] | undefined;
+  inflowReceiver?: Address;
 }): PreparedLadder => {
-  const { reading, request, config, maker } = parameters
-  const { marketId, desired } = request
-  const { market, groups, ownership } = reading
-  const now = reading.block.timestamp
-  const timeToMaturity = BigInt(market.params.maturity) - now
-  if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured')
+  const { reading, request, config, maker } = parameters;
+  const { marketId, desired } = request;
+  const { market, groups, ownership } = reading;
+  const now = reading.block.timestamp;
+  const timeToMaturity = BigInt(market.params.maturity) - now;
+  if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured');
   const borrowing = borrowingOpen(config.debt, {
     maturityTimestamp: BigInt(market.params.maturity),
-    observedTimestamp: now
-  })
-  if (borrowing !== (desired.debtCapable === true)) throw new LadderAdapterError('borrowing-closed')
-  const deskId = marketKey('ladder', marketId)
+    observedTimestamp: now,
+  });
+  if (borrowing !== (desired.debtCapable === true))
+    throw new LadderAdapterError('borrowing-closed');
+  const deskId = marketKey('ladder', marketId);
   const publications = ownership.ladderPublications.filter(
-    publication => publication.deskId === deskId
-  )
+    (publication) => publication.deskId === deskId,
+  );
   const replacedGroupIds = new Set(
     activeOwnedLadderGroupIds(
       publications,
       consumedAtBlock(groups, reading.consumed, LadderAdapterError),
-      marketId
-    )
-  )
+      marketId,
+    ),
+  );
   const book = completeBook({
     marketId,
     maker,
@@ -83,8 +84,8 @@ export const prepareLadder = (parameters: {
     groups,
     ownership,
     consumed: reading.consumed,
-    adapterError: LadderAdapterError
-  })
+    adapterError: LadderAdapterError,
+  });
   const bookCrossing = ladderBookCrossing({
     marketId,
     maker,
@@ -93,15 +94,15 @@ export const prepareLadder = (parameters: {
     activeLadderGroupIds: replacedGroupIds,
     config,
     timeToMaturity,
-    tickSpacing: BigInt(market.tickSpacing)
-  })
+    tickSpacing: BigInt(market.tickSpacing),
+  });
   if (
     request.reason === 'book-crossed' &&
     !hasClearableCrossing(bookCrossing, request.bookCrossedSides)
   )
-    return { reconciliation: { preparedAtTimestamp: now, bookCrossing, applied: false } }
-  const reconciliation = { preparedAtTimestamp: now, bookCrossing, applied: true }
-  const ceiling = ownBootstrapBuyTickCeiling(book, marketId)
+    return { reconciliation: { preparedAtTimestamp: now, bookCrossing, applied: false } };
+  const reconciliation = { preparedAtTimestamp: now, bookCrossing, applied: true };
+  const ceiling = ownBootstrapBuyTickCeiling(book, marketId);
   const { prepared, withdrawnSides } = buildPublishableLadderTree({
     quote: desired,
     market,
@@ -116,35 +117,35 @@ export const prepareLadder = (parameters: {
       marketId,
       replacedGroupIds,
       book,
-      depthFloor: { maker, minimumOpposingAssets: config.minimumOfferAssets }
+      depthFloor: { maker, minimumOpposingAssets: config.minimumOfferAssets },
     }),
     ...(ceiling === undefined ? {} : { ownBootstrapBuyTickCeiling: ceiling }),
     ...(config.debt === undefined ? {} : { debt: config.debt }),
-    ...(config.sellOnlyFrom === undefined ? {} : { sellOnlyFrom: config.sellOnlyFrom })
-  })
-  const withdrawn = withdrawnSides.length === 0 ? {} : { withdrawnSides }
-  if (!prepared) return { reconciliation, ...withdrawn }
+    ...(config.sellOnlyFrom === undefined ? {} : { sellOnlyFrom: config.sellOnlyFrom }),
+  });
+  const withdrawn = withdrawnSides.length === 0 ? {} : { withdrawnSides };
+  if (!prepared) return { reconciliation, ...withdrawn };
   const kept = durableLadderGroups(publications).filter(
-    group =>
+    (group) =>
       !replacedGroupIds.has(group.groupId) &&
-      ownership.ladderGroupStates[group.groupId] !== 'cancelled'
-  )
+      ownership.ladderGroupStates[group.groupId] !== 'cancelled',
+  );
   const afterPublication = new Set([
-    ...kept.map(group => group.groupId),
-    ...prepared.groups.map(group => group.groupId)
-  ])
+    ...kept.map((group) => group.groupId),
+    ...prepared.groups.map((group) => group.groupId),
+  ]);
   if (!parameters.cancellationFits([...afterPublication]))
-    throw new LadderAdapterError('oversized-cancellation')
+    throw new LadderAdapterError('oversized-cancellation');
   assertLadderProspectiveSpread({
     marketId,
     maker,
     replacedGroupIds,
     book,
-    prospective: prepared.bookOffers.map(offer => ({
+    prospective: prepared.bookOffers.map((offer) => ({
       ...offer,
-      ...(!offer.buy ? { overlapOwner: 'ladder-sell' as const } : {})
-    }))
-  })
+      ...(!offer.buy ? { overlapOwner: 'ladder-sell' as const } : {}),
+    })),
+  });
   return {
     reconciliation,
     bookClearedRungs: prepared.bookClearedRungs,
@@ -153,10 +154,10 @@ export const prepareLadder = (parameters: {
       quote: {
         ...desired,
         lower: withdrawnSides.includes('lower') ? [] : desired.lower,
-        higher: withdrawnSides.includes('higher') ? [] : desired.higher
+        higher: withdrawnSides.includes('higher') ? [] : desired.higher,
       },
       groups: prepared.groups,
-      tree: prepared.tree
-    }
-  }
-}
+      tree: prepared.tree,
+    },
+  };
+};

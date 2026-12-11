@@ -1,18 +1,18 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest';
 
-import type { Observed } from '../../../src/application/engine/decision'
-import type { LadderReading, ReferenceReading } from '../../../src/application/engine/readings'
-import type { LadderConfig } from '../../../src/domain/ladder'
+import type { Observed } from '../../../src/application/engine/decision';
+import type { LadderReading, ReferenceReading } from '../../../src/application/engine/readings';
+import type { LadderConfig } from '../../../src/domain/ladder';
 
-import { prepareRequest } from '../../../src/application/engine/market-decision'
-import { validateLadderConfig } from '../../../src/domain/ladder'
-import { marketParams } from './world.fixtures'
+import { prepareRequest } from '../../../src/application/engine/market-decision';
+import { validateLadderConfig } from '../../../src/domain/ladder';
+import { marketParams } from './world.fixtures';
 
-const marketId: Hex = `0x${'55'.repeat(32)}`
-const YEAR = 31_536_000n
-const OBSERVED_AT = 1_800_000_000n
+const marketId: Hex = `0x${'55'.repeat(32)}`;
+const YEAR = 31_536_000n;
+const OBSERVED_AT = 1_800_000_000n;
 
 const config = (overrides: Partial<LadderConfig> = {}) =>
   validateLadderConfig({
@@ -33,8 +33,8 @@ const config = (overrides: Partial<LadderConfig> = {}) =>
     movementToleranceBps: 10n,
     minimumRateBps: 0n,
     maximumRateBps: 2_000n,
-    ...overrides
-  })
+    ...overrides,
+  });
 
 const reading = (secondsToMaturity: bigint): LadderReading => ({
   strategy: 'ladder',
@@ -50,43 +50,43 @@ const reading = (secondsToMaturity: bigint): LadderReading => ({
       targetMarketCapacityAssets: 20n,
       maximumTotalCapacityAssets: 20n,
       maturityTimestamp: OBSERVED_AT + secondsToMaturity,
-      observedTimestamp: OBSERVED_AT
-    }
-  }
-})
+      observedTimestamp: OBSERVED_AT,
+    },
+  },
+});
 
 const reference: Observed<ReferenceReading> = {
   status: 'ready',
-  value: { ok: true, value: { mode: 'static', rateBps: 500n, observationId: 'static:500' } }
-}
+  value: { ok: true, value: { mode: 'static', rateBps: 500n, observationId: 'static:500' } },
+};
 
 const centerOf = (request: ReturnType<typeof prepareRequest>) =>
-  (request as { desired: { centerRateBps: bigint } }).desired.centerRateBps
+  (request as { desired: { centerRateBps: bigint } }).desired.centerRateBps;
 
 describe('prepareRequest', () => {
   test.each([
     ['a year from maturity', YEAR, 620n],
-    ['half a year from maturity', YEAR / 2n, 560n]
+    ['half a year from maturity', YEAR / 2n, 560n],
   ])('prices the maturity premium %s from the reading block', (_, seconds, center) => {
-    const premium = config({ maturityPremium: { shape: 'linear', premiumPerYearBps: 120n } })
+    const premium = config({ maturityPremium: { shape: 'linear', premiumPerYearBps: 120n } });
     const request = prepareRequest(reading(seconds), premium, {
       reference,
       view: { live: [] },
       crossings: {},
-      completed: false
-    })
-    expect(centerOf(request)).toBe(center)
-  })
+      completed: false,
+    });
+    expect(centerOf(request)).toBe(center);
+  });
 
   test('adds no premium to a market without a configured maturity premium', () => {
     const request = prepareRequest(reading(YEAR), config(), {
       reference,
       view: { live: [] },
       crossings: {},
-      completed: false
-    })
-    expect(centerOf(request)).toBe(500n)
-  })
+      completed: false,
+    });
+    expect(centerOf(request)).toBe(500n);
+  });
 
   test('asks for nothing while the market redeems first', () => {
     const request = prepareRequest(reading(YEAR), config(), {
@@ -94,8 +94,8 @@ describe('prepareRequest', () => {
       view: { live: [] },
       crossings: {},
       completed: false,
-      redemption: { params: marketParams, units: 40n }
-    })
-    expect(request).toBeUndefined()
-  })
-})
+      redemption: { params: marketParams, units: 40n },
+    });
+    expect(request).toBeUndefined();
+  });
+});

@@ -8,24 +8,24 @@
  * their differences routinely exceed `Number.MAX_SAFE_INTEGER`.
  */
 const byDescendingUsd = (a: bigint | null, b: bigint | null): number => {
-  if (a === null) return b === null ? 0 : 1
-  if (b === null) return -1
-  if (a === b) return 0
-  return a > b ? -1 : 1
-}
+  if (a === null) return b === null ? 0 : 1;
+  if (b === null) return -1;
+  if (a === b) return 0;
+  return a > b ? -1 : 1;
+};
 
 /** A sized candidate as scoring sees it: its position, its gross prize, and what the route costs. */
 type ScorableCandidate = {
   /** Position label — the fail-open unit, because a position's candidates are ranked against each other. */
-  label: string
+  label: string;
   /** Oracle-only surplus in USD; `null` when the loan token is unpriced. */
-  surplusUsd: bigint | null
+  surplusUsd: bigint | null;
   /**
    * Interpolated route cost in the same USD scale, `0n` for a candidate that needs no route, and
    * `null` when the probe curve could not price it (cold, clamped, or an unpriced loan token).
    */
-  routeCostUsd: bigint | null
-}
+  routeCostUsd: bigint | null;
+};
 
 /**
  * Scores candidates net of route cost (`surplusUsd - routeCostUsd`) and reports, per position, whether
@@ -45,20 +45,20 @@ type ScorableCandidate = {
  * Pure — no I/O, and the inputs are copied rather than mutated.
  */
 export const scoreNetOfRouteCost = <T extends ScorableCandidate>(
-  candidates: readonly T[]
+  candidates: readonly T[],
 ): (T & { netUsd: bigint | null; costed: boolean })[] => {
   const uncosted = new Set(
-    candidates.filter(entry => entry.routeCostUsd === null).map(entry => entry.label)
-  )
-  return candidates.map(candidate => {
-    const costed = !uncosted.has(candidate.label)
+    candidates.filter((entry) => entry.routeCostUsd === null).map((entry) => entry.label),
+  );
+  return candidates.map((candidate) => {
+    const costed = !uncosted.has(candidate.label);
     const net =
       candidate.surplusUsd === null || candidate.routeCostUsd === null
         ? candidate.surplusUsd
-        : candidate.surplusUsd - candidate.routeCostUsd
-    return { ...candidate, costed, netUsd: costed ? net : candidate.surplusUsd }
-  })
-}
+        : candidate.surplusUsd - candidate.routeCostUsd;
+    return { ...candidate, costed, netUsd: costed ? net : candidate.surplusUsd };
+  });
+};
 
 /**
  * Orders scored candidates by expected USD profit NET of route cost, descending, with unrankable
@@ -73,5 +73,5 @@ export const scoreNetOfRouteCost = <T extends ScorableCandidate>(
  * Generic over the score field so it carries no dependency on the lens or sizing types. Non-mutating.
  */
 export const rankByNetUsdSurplus = <T extends { netUsd: bigint | null }>(
-  candidates: readonly T[]
-): T[] => candidates.toSorted((a, b) => byDescendingUsd(a.netUsd, b.netUsd))
+  candidates: readonly T[],
+): T[] => candidates.toSorted((a, b) => byDescendingUsd(a.netUsd, b.netUsd));

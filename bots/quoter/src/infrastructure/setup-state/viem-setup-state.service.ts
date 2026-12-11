@@ -1,11 +1,11 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import { ecrecoverRatifierAbi, midnightAbi, setterRatifierAbi } from '@morpho-org/midnight-sdk'
-import { blueAbi } from '@morpho-org/morpho-sdk/abis'
-import { restructure } from '@morpho-org/morpho-sdk/utils'
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { BlueBuyCallbackFactoryAbi } from '@repo/contracts'
-import { blockTimeMs } from '@repo/kit'
+import { ecrecoverRatifierAbi, midnightAbi, setterRatifierAbi } from '@morpho-org/midnight-sdk';
+import { blueAbi } from '@morpho-org/morpho-sdk/abis';
+import { restructure } from '@morpho-org/morpho-sdk/utils';
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { BlueBuyCallbackFactoryAbi } from '@repo/contracts';
+import { blockTimeMs } from '@repo/kit';
 import {
   erc20Abi,
   isAddress,
@@ -13,27 +13,27 @@ import {
   keccak256,
   parseAbi,
   zeroAddress,
-  zeroHash
-} from 'viem'
+  zeroHash,
+} from 'viem';
 
 import type {
   BookSetup,
   CallbackSetup,
   LoanCollateralSetup,
-  SetupStateService
-} from '../../application/setup/setup-check.service'
-import type { SupportedChainId } from '../../config/supported-chains.utils'
-import type { JsonRequest } from '../provider/http-json.utils'
+  SetupStateService,
+} from '../../application/setup/setup-check.service';
+import type { SupportedChainId } from '../../config/supported-chains.utils';
+import type { JsonRequest } from '../provider/http-json.utils';
 
 import {
   blueBuyCallbackBuild,
   ratifierRuntimeHash,
-  ratifierType
-} from '../../config/supported-chains.utils'
-import { ProviderResponseError, OfferGroupsReadError } from '../../errors'
-import { findBlockAtOrBefore } from '../provider/historical-block.utils'
-import { readMakerOfferGroups } from '../provider/offer-groups.utils'
-import { executeProviderRead } from '../provider/provider-read.utils'
+  ratifierType,
+} from '../../config/supported-chains.utils';
+import { ProviderResponseError, OfferGroupsReadError } from '../../errors';
+import { findBlockAtOrBefore } from '../provider/historical-block.utils';
+import { readMakerOfferGroups } from '../provider/offer-groups.utils';
+import { executeProviderRead } from '../provider/provider-read.utils';
 import {
   addressValue,
   apiMarkets,
@@ -45,10 +45,10 @@ import {
   objectValue,
   PAGE_SIZE,
   bigintValue,
-  uint128Value
-} from './viem-setup-state.utils'
+  uint128Value,
+} from './viem-setup-state.utils';
 
-const enterGateAbi = parseAbi(['function canIncreaseDebt(address account) view returns (bool)'])
+const enterGateAbi = parseAbi(['function canIncreaseDebt(address account) view returns (bool)']);
 
 /** Minimal read-only viem surface required by the setup-state adapter. */
 export interface ChainReader {
@@ -57,21 +57,21 @@ export interface ChainReader {
    * @returns Connected EVM chain ID.
    * @throws When the RPC transport rejects or returns an invalid chain-id response.
    */
-  getChainId(): Promise<number>
+  getChainId(): Promise<number>;
   /**
    * Reads runtime bytecode from the RPC provider.
    * @param parameters - Contract address.
    * @returns Runtime bytecode when deployed.
    * @throws When the RPC transport rejects or returns malformed bytecode.
    */
-  getCode(parameters: { address: Address }): Promise<Hex | undefined>
+  getCode(parameters: { address: Address }): Promise<Hex | undefined>;
   /**
    * Reads native-token balance from the RPC provider.
    * @param parameters - Account address.
    * @returns Native-token balance in wei.
    * @throws When the RPC transport rejects or returns a malformed balance.
    */
-  getBalance(parameters: { address: Address }): Promise<bigint>
+  getBalance(parameters: { address: Address }): Promise<bigint>;
   /**
    * Reads a latest or historical block from the RPC provider.
    * @param parameters - Latest-block tag or exact historical block number.
@@ -79,39 +79,39 @@ export interface ChainReader {
    * @throws When the RPC transport rejects, history is unavailable, or the block is malformed.
    */
   getBlock(parameters: { blockTag?: 'latest'; blockNumber?: bigint }): Promise<{
-    number: bigint | null
-    timestamp: bigint
-  }>
+    number: bigint | null;
+    timestamp: bigint;
+  }>;
   /**
    * Executes one read-only ABI-decoded contract call through the RPC provider.
    * @param parameters - Viem read-contract request.
    * @returns ABI-decoded contract result.
    * @throws When the RPC rejects, the call reverts, or ABI decoding fails.
    */
-  readContract(parameters: Record<string, unknown>): Promise<unknown>
+  readContract(parameters: Record<string, unknown>): Promise<unknown>;
 }
 
 type SetupStateOptions = {
-  chainId: SupportedChainId
-  midnight: Address
-  loanAsset: Address
-  morphoApiBaseUrl: string
-  marketIds: readonly Hex[]
-  v0OfferGroupIds: readonly Hex[]
-  readOwnedGroupIds: () => Promise<readonly Hex[]>
+  chainId: SupportedChainId;
+  midnight: Address;
+  loanAsset: Address;
+  morphoApiBaseUrl: string;
+  marketIds: readonly Hex[];
+  v0OfferGroupIds: readonly Hex[];
+  readOwnedGroupIds: () => Promise<readonly Hex[]>;
   /** Groups the kernel withdrew, whose offers a lagging index may still list. */
-  readWithdrawnGroupIds?: () => Promise<readonly Hex[]>
-  readBootstrapGroupIds?: () => Promise<readonly Hex[]>
-  readLadderSellGroupIds?: () => Promise<readonly Hex[]>
-  referenceMarketId: Hex
-  referenceLookbackSeconds: bigint
-  requestTimeoutMs?: number
-} & ({ readOnly: true } | { readOnly?: false; deriveSignerAddress: () => Promise<Address> })
+  readWithdrawnGroupIds?: () => Promise<readonly Hex[]>;
+  readBootstrapGroupIds?: () => Promise<readonly Hex[]>;
+  readLadderSellGroupIds?: () => Promise<readonly Hex[]>;
+  referenceMarketId: Hex;
+  referenceLookbackSeconds: bigint;
+  requestTimeoutMs?: number;
+} & ({ readOnly: true } | { readOnly?: false; deriveSignerAddress: () => Promise<Address> });
 
 /** Read-only viem/API adapter that gathers setup facts and validates provider agreement. */
 export class ViemSetupStateService implements SetupStateService {
-  private readonly request: JsonRequest
-  private readonly options: SetupStateOptions
+  private readonly request: JsonRequest;
+  private readonly options: SetupStateOptions;
 
   /**
    * Creates a state adapter that derives the signer only when write authority is configured.
@@ -123,10 +123,10 @@ export class ViemSetupStateService implements SetupStateService {
   constructor(
     private readonly chain: ChainReader,
     private readonly reference: Pick<ChainReader, 'getChainId' | 'getBlock' | 'readContract'>,
-    { request, options }: { request: JsonRequest; options: SetupStateOptions }
+    { request, options }: { request: JsonRequest; options: SetupStateOptions },
   ) {
-    this.request = request
-    this.options = options
+    this.request = request;
+    this.options = options;
   }
 
   /**
@@ -136,7 +136,7 @@ export class ViemSetupStateService implements SetupStateService {
    * @remarks Read-only; performs no writes.
    */
   getChainId() {
-    return executeProviderRead('rpc', 'chain-id', () => this.chain.getChainId())
+    return executeProviderRead('rpc', 'chain-id', () => this.chain.getChainId());
   }
 
   /**
@@ -148,8 +148,8 @@ export class ViemSetupStateService implements SetupStateService {
    */
   getReferenceChainId() {
     return executeProviderRead('archive-rpc', 'reference-chain-id', () =>
-      this.reference.getChainId()
-    )
+      this.reference.getChainId(),
+    );
   }
 
   /**
@@ -161,8 +161,8 @@ export class ViemSetupStateService implements SetupStateService {
    */
   getCode(target: Address) {
     return executeProviderRead('rpc', 'contract-code', () =>
-      this.chain.getCode({ address: target })
-    )
+      this.chain.getCode({ address: target }),
+    );
   }
 
   /**
@@ -172,7 +172,7 @@ export class ViemSetupStateService implements SetupStateService {
    * @remarks Lazy resolution may read a keystore or call KMS, but performs no signing or chain write.
    */
   async getDerivedSigner() {
-    return 'deriveSignerAddress' in this.options ? this.options.deriveSignerAddress() : undefined
+    return 'deriveSignerAddress' in this.options ? this.options.deriveSignerAddress() : undefined;
   }
 
   /**
@@ -184,8 +184,8 @@ export class ViemSetupStateService implements SetupStateService {
    */
   getNativeBalance(owner: Address) {
     return executeProviderRead('rpc', 'native-balance', () =>
-      this.chain.getBalance({ address: owner })
-    )
+      this.chain.getBalance({ address: owner }),
+    );
   }
 
   /**
@@ -200,17 +200,17 @@ export class ViemSetupStateService implements SetupStateService {
         address: this.options.midnight,
         abi: midnightAbi,
         functionName: 'isAuthorized',
-        args: [maker, delegate]
-      })
-    )
+        args: [maker, delegate],
+      }),
+    );
     if (typeof authorized !== 'boolean') {
       throw new ProviderResponseError(
         'rpc',
         'signer-authorization',
-        'Midnight isAuthorized response must be boolean'
-      )
+        'Midnight isAuthorized response must be boolean',
+      );
     }
-    return authorized
+    return authorized;
   }
 
   /**
@@ -228,17 +228,17 @@ export class ViemSetupStateService implements SetupStateService {
         address: loanAsset,
         abi: erc20Abi,
         functionName: 'allowance',
-        args: [owner, this.options.midnight]
-      })
-    )
+        args: [owner, this.options.midnight],
+      }),
+    );
     if (typeof amount !== 'bigint') {
       throw new ProviderResponseError(
         'rpc',
         'erc20-allowance',
-        'ERC20 allowance response must be bigint'
-      )
+        'ERC20 allowance response must be bigint',
+      );
     }
-    return { spender: this.options.midnight, amount }
+    return { spender: this.options.midnight, amount };
   }
 
   /**
@@ -260,24 +260,24 @@ export class ViemSetupStateService implements SetupStateService {
           address: this.options.midnight,
           abi: midnightAbi,
           functionName: 'isAuthorized',
-          args: [maker, ratifier]
-        })
-      )
-    ])
+          args: [maker, ratifier],
+        }),
+      ),
+    ]);
     if (typeof authorized !== 'boolean') {
       throw new ProviderResponseError(
         'rpc',
         'ratifier-authorization',
-        'Midnight isAuthorized response must be boolean'
-      )
+        'Midnight isAuthorized response must be boolean',
+      );
     }
-    const chainId = this.options.chainId
-    const type = ratifierType(ratifier, chainId)
-    const listed = type !== undefined
-    const deployed = code !== undefined && code !== '0x'
-    const expectedRuntimeHash = type === undefined ? undefined : ratifierRuntimeHash(chainId, type)
+    const chainId = this.options.chainId;
+    const type = ratifierType(ratifier, chainId);
+    const listed = type !== undefined;
+    const deployed = code !== undefined && code !== '0x';
+    const expectedRuntimeHash = type === undefined ? undefined : ratifierRuntimeHash(chainId, type);
     const surfaceMatches =
-      deployed && expectedRuntimeHash !== undefined && keccak256(code) === expectedRuntimeHash
+      deployed && expectedRuntimeHash !== undefined && keccak256(code) === expectedRuntimeHash;
     if (!surfaceMatches || type === undefined) {
       return {
         type,
@@ -285,41 +285,41 @@ export class ViemSetupStateService implements SetupStateService {
         deployed,
         midnightMatches: false,
         surfaceMatches: false,
-        authorized
-      }
+        authorized,
+      };
     }
-    const abi = type === 'setter' ? setterRatifierAbi : ecrecoverRatifierAbi
-    const rootFunction = type === 'setter' ? 'isRootRatified' : 'isRootCanceled'
+    const abi = type === 'setter' ? setterRatifierAbi : ecrecoverRatifierAbi;
+    const rootFunction = type === 'setter' ? 'isRootRatified' : 'isRootCanceled';
     const [ratifierMidnight, rootState] = await Promise.all([
       executeProviderRead('rpc', 'ratifier-midnight', () =>
         this.chain.readContract({
           address: ratifier,
           abi,
-          functionName: 'MIDNIGHT'
-        })
+          functionName: 'MIDNIGHT',
+        }),
       ),
       executeProviderRead('rpc', 'ratifier-root', () =>
         this.chain.readContract({
           address: ratifier,
           abi,
           functionName: rootFunction,
-          args: [maker, zeroHash]
-        })
-      )
-    ])
+          args: [maker, zeroHash],
+        }),
+      ),
+    ]);
     if (typeof ratifierMidnight !== 'string' || !isAddress(ratifierMidnight)) {
       throw new ProviderResponseError(
         'rpc',
         'ratifier-midnight',
-        `${type === 'setter' ? 'SetterRatifier' : 'EcrecoverRatifier'} MIDNIGHT response must be an address`
-      )
+        `${type === 'setter' ? 'SetterRatifier' : 'EcrecoverRatifier'} MIDNIGHT response must be an address`,
+      );
     }
     if (typeof rootState !== 'boolean') {
       throw new ProviderResponseError(
         'rpc',
         'ratifier-root',
-        `${type === 'setter' ? 'SetterRatifier isRootRatified' : 'EcrecoverRatifier isRootCanceled'} response must be boolean`
-      )
+        `${type === 'setter' ? 'SetterRatifier isRootRatified' : 'EcrecoverRatifier isRootCanceled'} response must be boolean`,
+      );
     }
     return {
       type,
@@ -327,8 +327,8 @@ export class ViemSetupStateService implements SetupStateService {
       deployed,
       midnightMatches: isAddressEqual(ratifierMidnight, this.options.midnight),
       surfaceMatches,
-      authorized
-    }
+      authorized,
+    };
   }
 
   /**
@@ -346,16 +346,16 @@ export class ViemSetupStateService implements SetupStateService {
    * `Promise.all`. The factory and Blue come from the pinned address registry.
    */
   async getCallback(maker: Address, callback: Address, blueMarketId: Hex): Promise<CallbackSetup> {
-    const chainId = this.options.chainId
-    const blue = getChainAddress(chainId, 'morpho')
+    const chainId = this.options.chainId;
+    const blue = getChainAddress(chainId, 'morpho');
     const [registered, code, marketResponse] = await Promise.all([
       executeProviderRead('rpc', 'callback-registry', () =>
         this.chain.readContract({
           address: getChainAddress(chainId, 'midnightBlueBuyCallbackFactory'),
           abi: BlueBuyCallbackFactoryAbi,
           functionName: 'isBlueBuyCallback',
-          args: [callback]
-        })
+          args: [callback],
+        }),
       ),
       executeProviderRead('rpc', 'callback-code', () => this.chain.getCode({ address: callback })),
       executeProviderRead('rpc', 'callback-market', () =>
@@ -363,27 +363,27 @@ export class ViemSetupStateService implements SetupStateService {
           address: blue,
           abi: blueAbi,
           functionName: 'market',
-          args: [blueMarketId]
-        })
-      )
-    ])
+          args: [blueMarketId],
+        }),
+      ),
+    ]);
     if (typeof registered !== 'boolean') {
       throw new ProviderResponseError(
         'rpc',
         'callback-registry',
-        'BlueBuyCallbackFactory isBlueBuyCallback response must be boolean'
-      )
+        'BlueBuyCallbackFactory isBlueBuyCallback response must be boolean',
+      );
     }
     const market = objectValue(
       Array.isArray(marketResponse)
         ? restructure(marketResponse, { abi: blueAbi, name: 'market', args: [blueMarketId] })
         : marketResponse,
-      'Morpho Blue callback market state'
-    )
+      'Morpho Blue callback market state',
+    );
     const immutables =
       code === undefined
         ? undefined
-        : blueBuyCallbackImmutables(code, blueBuyCallbackBuild(chainId))
+        : blueBuyCallbackImmutables(code, blueBuyCallbackBuild(chainId));
     return {
       registered,
       pinnedBuild: immutables !== undefined,
@@ -392,8 +392,8 @@ export class ViemSetupStateService implements SetupStateService {
         immutables !== undefined && isAddressEqual(immutables.midnight, this.options.midnight),
       blueMatches: immutables !== undefined && isAddressEqual(immutables.blue, blue),
       totalSupplyAssets: uint128Value(market.totalSupplyAssets, 'callback-market'),
-      totalSupplyShares: uint128Value(market.totalSupplyShares, 'callback-market')
-    }
+      totalSupplyShares: uint128Value(market.totalSupplyShares, 'callback-market'),
+    };
   }
 
   /**
@@ -409,81 +409,81 @@ export class ViemSetupStateService implements SetupStateService {
    * market that reached maturity is still observable here.
    */
   async getBook(id: Hex): Promise<BookSetup> {
-    const requestTimeoutMs = this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
-    const chainId = this.options.chainId
+    const requestTimeoutMs = this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    const chainId = this.options.chainId;
     const listingQuery = new URLSearchParams({
       chain_ids: String(chainId),
       market_ids: id,
-      limit: String(PAGE_SIZE)
-    })
+      limit: String(PAGE_SIZE),
+    });
     const [listingResponse, contractResponse, tickSpacing] = await Promise.all([
       executeProviderRead('morpho-api', 'market-listing', () =>
         this.request(
           `${this.options.morphoApiBaseUrl}/v0/midnight/markets?${listingQuery.toString()}`,
           'morpho-api',
-          requestTimeoutMs
-        )
+          requestTimeoutMs,
+        ),
       ),
       executeProviderRead('rpc', 'book-market', () =>
         this.chain.readContract({
           address: this.options.midnight,
           abi: midnightAbi,
           functionName: 'toMarket',
-          args: [id]
-        })
+          args: [id],
+        }),
       ),
       executeProviderRead('rpc', 'book-tick-spacing', () =>
         this.chain.readContract({
           address: this.options.midnight,
           abi: midnightAbi,
           functionName: 'tickSpacing',
-          args: [id]
-        })
-      )
-    ])
-    const apiMarket = apiMarkets(listingResponse, chainId).find(market => market.id === id)
+          args: [id],
+        }),
+      ),
+    ]);
+    const apiMarket = apiMarkets(listingResponse, chainId).find((market) => market.id === id);
     if (apiMarket === undefined) {
       throw new ProviderResponseError(
         'morpho-api',
         'market-count',
-        `Morpho API returned no market for ${id}`
-      )
+        `Morpho API returned no market for ${id}`,
+      );
     }
-    const contractMarket = marketFromContract(contractResponse)
+    const contractMarket = marketFromContract(contractResponse);
     if (contractMarket.chainId !== BigInt(chainId)) {
       throw new ProviderResponseError(
         'rpc',
         'book-chain',
-        'market chain id is not the configured chain'
-      )
+        'market chain id is not the configured chain',
+      );
     }
     if (!isAddressEqual(contractMarket.midnight, this.options.midnight)) {
       throw new ProviderResponseError(
         'rpc',
         'book-midnight',
-        'market points at an unexpected Midnight contract'
-      )
+        'market points at an unexpected Midnight contract',
+      );
     }
     if (!isAddressEqual(apiMarket.loanToken, contractMarket.loanToken)) {
       throw new ProviderResponseError(
         'provider',
         'book-loan-asset',
-        'API and chain disagree on the market loan asset'
-      )
+        'API and chain disagree on the market loan asset',
+      );
     }
     if (apiMarket.maturity !== contractMarket.maturity) {
       throw new ProviderResponseError(
         'provider',
         'book-maturity',
-        'API and chain disagree on market maturity'
-      )
+        'API and chain disagree on market maturity',
+      );
     }
     if (typeof tickSpacing !== 'number') {
       throw new ProviderResponseError(
         'rpc',
         'book-tick-spacing',
-        'tickSpacing response must be a number'
-      )
+        'tickSpacing response must be a number',
+      );
     }
     return {
       id,
@@ -491,8 +491,8 @@ export class ViemSetupStateService implements SetupStateService {
       active: true,
       loanAsset: contractMarket.loanToken,
       tickSpacing,
-      maturity: contractMarket.maturity
-    }
+      maturity: contractMarket.maturity,
+    };
   }
 
   /**
@@ -505,32 +505,32 @@ export class ViemSetupStateService implements SetupStateService {
    */
   async checkReference() {
     const latest = await executeProviderRead('archive-rpc', 'reference-latest-block', () =>
-      this.reference.getBlock({ blockTag: 'latest' })
-    )
+      this.reference.getBlock({ blockTag: 'latest' }),
+    );
     if (latest.number === null) {
       throw new ProviderResponseError(
         'archive-rpc',
         'reference-block',
-        'reference RPC latest block has no number'
-      )
+        'reference RPC latest block has no number',
+      );
     }
     const historical = await findBlockAtOrBefore({
       latest: { number: latest.number, timestamp: latest.timestamp },
       target: latest.timestamp - this.options.referenceLookbackSeconds,
-      getBlock: blockNumber =>
+      getBlock: (blockNumber) =>
         executeProviderRead('archive-rpc', 'reference-historical-block', () =>
-          this.reference.getBlock({ blockNumber })
+          this.reference.getBlock({ blockNumber }),
         ),
-      blockTimeMs: blockTimeMs(this.options.chainId)
-    })
+      blockTimeMs: blockTimeMs(this.options.chainId),
+    });
     if (historical === undefined) {
       throw new ProviderResponseError(
         'archive-rpc',
         'reference-history',
-        'reference RPC has insufficient history'
-      )
+        'reference RPC has insufficient history',
+      );
     }
-    const historicalBlock = historical.number
+    const historicalBlock = historical.number;
     const [paramsResponse, marketResponse, latestMarketResponse] = await Promise.all([
       executeProviderRead('archive-rpc', 'reference-market-params', () =>
         this.reference.readContract({
@@ -538,8 +538,8 @@ export class ViemSetupStateService implements SetupStateService {
           abi: blueAbi,
           functionName: 'idToMarketParams',
           args: [this.options.referenceMarketId],
-          blockNumber: historicalBlock
-        })
+          blockNumber: historicalBlock,
+        }),
       ),
       executeProviderRead('archive-rpc', 'reference-market-state', () =>
         this.reference.readContract({
@@ -547,8 +547,8 @@ export class ViemSetupStateService implements SetupStateService {
           abi: blueAbi,
           functionName: 'market',
           args: [this.options.referenceMarketId],
-          blockNumber: historicalBlock
-        })
+          blockNumber: historicalBlock,
+        }),
       ),
       executeProviderRead('archive-rpc', 'reference-latest-market-state', () =>
         this.reference.readContract({
@@ -556,10 +556,10 @@ export class ViemSetupStateService implements SetupStateService {
           abi: blueAbi,
           functionName: 'market',
           args: [this.options.referenceMarketId],
-          blockNumber: latest.number
-        })
-      )
-    ])
+          blockNumber: latest.number,
+        }),
+      ),
+    ]);
     // Morpho's ABI exposes named tuple outputs, which viem decodes as arrays. Reuse the SDK's
     // canonical tuple mapper instead of maintaining positional field mapping locally.
     const params = objectValue(
@@ -567,59 +567,59 @@ export class ViemSetupStateService implements SetupStateService {
         ? restructure(paramsResponse, {
             abi: blueAbi,
             name: 'idToMarketParams',
-            args: [this.options.referenceMarketId]
+            args: [this.options.referenceMarketId],
           })
         : paramsResponse,
-      'Morpho Blue reference market params'
-    )
+      'Morpho Blue reference market params',
+    );
     const market = objectValue(
       Array.isArray(marketResponse)
         ? restructure(marketResponse, {
             abi: blueAbi,
             name: 'market',
-            args: [this.options.referenceMarketId]
+            args: [this.options.referenceMarketId],
           })
         : marketResponse,
-      'Morpho Blue reference market state'
-    )
+      'Morpho Blue reference market state',
+    );
     const latestMarket = objectValue(
       Array.isArray(latestMarketResponse)
         ? restructure(latestMarketResponse, {
             abi: blueAbi,
             name: 'market',
-            args: [this.options.referenceMarketId]
+            args: [this.options.referenceMarketId],
           })
         : latestMarketResponse,
-      'Morpho Blue latest reference market state'
-    )
-    const referenceLoanAsset = addressValue(params.loanToken, 'reference market loanToken')
+      'Morpho Blue latest reference market state',
+    );
+    const referenceLoanAsset = addressValue(params.loanToken, 'reference market loanToken');
     if (referenceLoanAsset === zeroAddress) {
       throw new ProviderResponseError(
         'archive-rpc',
         'reference-market',
-        'configured reference market does not exist at the start of the configured window'
-      )
+        'configured reference market does not exist at the start of the configured window',
+      );
     }
     if (!isAddressEqual(referenceLoanAsset, this.options.loanAsset)) {
       throw new ProviderResponseError(
         'archive-rpc',
         'reference-loan-asset',
-        'configured reference market uses an unexpected loan asset'
-      )
+        'configured reference market uses an unexpected loan asset',
+      );
     }
     if (bigintValue(market.totalSupplyShares, 'reference market totalSupplyShares') === 0n) {
       throw new ProviderResponseError(
         'archive-rpc',
         'reference-market',
-        'configured reference market had no supply shares at the start of the configured window'
-      )
+        'configured reference market had no supply shares at the start of the configured window',
+      );
     }
     if (bigintValue(market.lastUpdate, 'reference market lastUpdate') === 0n) {
       throw new ProviderResponseError(
         'archive-rpc',
         'reference-market',
-        'configured reference market was uninitialized at the start of the configured window'
-      )
+        'configured reference market was uninitialized at the start of the configured window',
+      );
     }
     // The rate reader applies this predicate to both of its checkpoints, so validating only the
     // historical one would report ready and then reject the first runtime read of a market that has
@@ -632,14 +632,14 @@ export class ViemSetupStateService implements SetupStateService {
       throw new ProviderResponseError(
         'archive-rpc',
         'reference-latest-market',
-        'configured reference market currently has no supply shares'
-      )
+        'configured reference market currently has no supply shares',
+      );
     }
     return {
       marketId: this.options.referenceMarketId,
       referenceReadable: true,
-      archiveReadable: true
-    }
+      archiveReadable: true,
+    };
   }
 
   /**
@@ -660,47 +660,47 @@ export class ViemSetupStateService implements SetupStateService {
         chainId: this.options.chainId,
         maker,
         requestTimeoutMs: this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
-        morphoApiBaseUrl: this.options.morphoApiBaseUrl
+        morphoApiBaseUrl: this.options.morphoApiBaseUrl,
       },
       {
         request: (url, provider, timeoutMs) =>
           executeProviderRead('morpho-api', 'offer-groups', () =>
-            this.request(url, provider, timeoutMs)
-          )
-      }
-    )
-    const offers = groups.flatMap(group =>
-      group.offers.map(offer => ({ ...offer, group: group.id }))
-    )
+            this.request(url, provider, timeoutMs),
+          ),
+      },
+    );
+    const offers = groups.flatMap((group) =>
+      group.offers.map((offer) => ({ ...offer, group: group.id })),
+    );
     const [withdrawnGroupIds, ownedGroupIds, bootstrapGroupIds, ladderSellGroupIds] =
       await Promise.all([
         this.options.readWithdrawnGroupIds?.() ?? Promise.resolve([]),
         this.options.readOwnedGroupIds(),
         this.options.readBootstrapGroupIds?.() ?? Promise.resolve([]),
-        this.options.readLadderSellGroupIds?.() ?? Promise.resolve([])
-      ])
-    const withdrawn = new Set(withdrawnGroupIds.map(groupId => groupId.toLowerCase()))
-    const inspectedOffers = offers.filter(offer => !withdrawn.has(offer.group.toLowerCase()))
-    const knownGroups = new Set([...this.options.v0OfferGroupIds, ...ownedGroupIds])
-    const configuredMarkets = new Set(this.options.marketIds)
+        this.options.readLadderSellGroupIds?.() ?? Promise.resolve([]),
+      ]);
+    const withdrawn = new Set(withdrawnGroupIds.map((groupId) => groupId.toLowerCase()));
+    const inspectedOffers = offers.filter((offer) => !withdrawn.has(offer.group.toLowerCase()));
+    const knownGroups = new Set([...this.options.v0OfferGroupIds, ...ownedGroupIds]);
+    const configuredMarkets = new Set(this.options.marketIds);
     return {
       unknownNamespaces: [
         ...new Set(
-          inspectedOffers.map(offer => offer.group).filter(group => !knownGroups.has(group))
-        )
+          inspectedOffers.map((offer) => offer.group).filter((group) => !knownGroups.has(group)),
+        ),
       ],
       unknownMarketIds: [
         ...new Set(
           inspectedOffers
-            .map(offer => offer.marketId)
-            .filter(marketId => !configuredMarkets.has(marketId))
-        )
+            .map((offer) => offer.marketId)
+            .filter((marketId) => !configuredMarkets.has(marketId)),
+        ),
       ],
       invertedMarketIds: invertedMarketIds(inspectedOffers, {
         bootstrapBuyGroupIds: new Set([...this.options.v0OfferGroupIds, ...bootstrapGroupIds]),
-        ladderSellGroupIds: new Set(ladderSellGroupIds)
-      })
-    }
+        ladderSellGroupIds: new Set(ladderSellGroupIds),
+      }),
+    };
   }
 
   /**
@@ -718,10 +718,10 @@ export class ViemSetupStateService implements SetupStateService {
         address: this.options.midnight,
         abi: midnightAbi,
         functionName: 'debt',
-        args: [id, maker]
-      })
-    )
-    return uint128Value(debt, 'position-debt')
+        args: [id, maker],
+      }),
+    );
+    return uint128Value(debt, 'position-debt');
   }
 
   /**
@@ -742,25 +742,25 @@ export class ViemSetupStateService implements SetupStateService {
           address: this.options.midnight,
           abi: midnightAbi,
           functionName: 'toMarket',
-          args: [id]
-        })
+          args: [id],
+        }),
       ),
-      executeProviderRead('rpc', 'borrow-block', () => this.chain.getBlock({ blockTag: 'latest' }))
-    ])
-    const terms = borrowTermsFromContract(market)
-    if (terms.loanSlot === undefined) return undefined
-    const { loanSlot } = terms
+      executeProviderRead('rpc', 'borrow-block', () => this.chain.getBlock({ blockTag: 'latest' })),
+    ]);
+    const terms = borrowTermsFromContract(market);
+    if (terms.loanSlot === undefined) return undefined;
+    const { loanSlot } = terms;
     const [assets, oracleCode, enterGateOpen] = await Promise.all([
       executeProviderRead('rpc', 'loan-collateral', () =>
         this.chain.readContract({
           address: this.options.midnight,
           abi: midnightAbi,
           functionName: 'collateral',
-          args: [id, maker, loanSlot.index]
-        })
+          args: [id, maker, loanSlot.index],
+        }),
       ),
       executeProviderRead('rpc', 'loan-collateral-oracle', () =>
-        this.chain.getCode({ address: loanSlot.oracle })
+        this.chain.getCode({ address: loanSlot.oracle }),
       ),
       isAddressEqual(terms.enterGate, zeroAddress)
         ? true
@@ -769,16 +769,16 @@ export class ViemSetupStateService implements SetupStateService {
               address: terms.enterGate,
               abi: enterGateAbi,
               functionName: 'canIncreaseDebt',
-              args: [maker]
-            })
-          )
-    ])
+              args: [maker],
+            }),
+          ),
+    ]);
     if (typeof enterGateOpen !== 'boolean') {
       throw new ProviderResponseError(
         'rpc',
         'enter-gate',
-        'enter gate canIncreaseDebt response must be a boolean'
-      )
+        'enter gate canIncreaseDebt response must be a boolean',
+      );
     }
     return {
       assets: uint128Value(assets, 'loan-collateral'),
@@ -786,7 +786,7 @@ export class ViemSetupStateService implements SetupStateService {
       oracleRuntimeHash:
         oracleCode === undefined || oracleCode === '0x' ? undefined : keccak256(oracleCode),
       enterGateOpen,
-      matured: block.timestamp > terms.maturity
-    }
+      matured: block.timestamp > terms.maturity,
+    };
   }
 }

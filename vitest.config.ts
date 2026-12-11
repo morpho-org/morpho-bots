@@ -1,5 +1,5 @@
-import fs from 'node:fs'
-import { defineConfig } from 'vitest/config'
+import fs from 'node:fs';
+import { defineConfig } from 'vitest/config';
 
 // Bots with soltag lenses need their own config for the transform and fork env. Other members
 // use project defaults; the public mirror omits members it doesn't ship.
@@ -26,15 +26,15 @@ const members = [
   'bots/midnight-crossed-books',
   'bots/monitor',
   'bots/quoter',
-  'bots/roller'
-].filter(member => fs.existsSync(new URL(`${member}/package.json`, import.meta.url)))
+  'bots/roller',
+].filter((member) => fs.existsSync(new URL(`${member}/package.json`, import.meta.url)));
 
 export default defineConfig({
   test: {
     projects: [
       // Workspace-wide invariants that belong to no single member (dependency deduplication).
       { test: { name: 'workspace', root: import.meta.dirname, include: ['test/**/*.test.ts'] } },
-      ...members
-    ]
-  }
-})
+      ...members,
+    ],
+  },
+});

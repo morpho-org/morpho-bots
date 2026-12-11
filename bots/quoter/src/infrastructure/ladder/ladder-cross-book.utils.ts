@@ -1,17 +1,17 @@
-import type { BookOffer } from '@repo/offers'
-import type { Address, Hex } from 'viem'
+import type { BookOffer } from '@repo/offers';
+import type { Address, Hex } from 'viem';
 
-import { TakeAmountsLib, TickLib } from '@morpho-org/midnight-sdk'
-import { batchProspectiveBook } from '@repo/offers'
-import { isAddressEqual } from 'viem'
+import { TakeAmountsLib, TickLib } from '@morpho-org/midnight-sdk';
+import { batchProspectiveBook } from '@repo/offers';
+import { isAddressEqual } from 'viem';
 
-import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap'
-import type { LadderBookSideCrossing, ValidLadderConfig } from '../../domain/ladder'
-import type { TickWindow } from '../../domain/tick-window'
-import type { OwnedLadderPublication } from './ladder-group-ownership.utils'
+import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap';
+import type { LadderBookSideCrossing, ValidLadderConfig } from '../../domain/ladder';
+import type { TickWindow } from '../../domain/tick-window';
+import type { OwnedLadderPublication } from './ladder-group-ownership.utils';
 
-import { alignTickDown, alignTickUp, LOWEST_TICK, rateTickWindow } from '../../domain/tick-window'
-import { activeOwnedLadderGroupIdsBySide } from './ladder-active-publication.utils'
+import { alignTickDown, alignTickUp, LOWEST_TICK, rateTickWindow } from '../../domain/tick-window';
+import { activeOwnedLadderGroupIdsBySide } from './ladder-active-publication.utils';
 
 /**
  * Best opposing retained ticks a prospective ladder must clear on each side.
@@ -20,26 +20,26 @@ import { activeOwnedLadderGroupIdsBySide } from './ladder-active-publication.uti
  * bound must not tighten.
  */
 export type OpposingBookTicks = {
-  highestBuyTick?: bigint
-  lowestSellTick?: bigint
-}
+  highestBuyTick?: bigint;
+  lowestSellTick?: bigint;
+};
 
 const highestTick = (ticks: readonly bigint[]) =>
   ticks.length === 0
     ? undefined
-    : ticks.reduce((highest, tick) => (tick > highest ? tick : highest))
+    : ticks.reduce((highest, tick) => (tick > highest ? tick : highest));
 
 const lowestTick = (ticks: readonly bigint[]) =>
-  ticks.length === 0 ? undefined : ticks.reduce((lowest, tick) => (tick < lowest ? tick : lowest))
+  ticks.length === 0 ? undefined : ticks.reduce((lowest, tick) => (tick < lowest ? tick : lowest));
 
 const crosses = (buyTicks: readonly bigint[], sellTicks: readonly bigint[]) => {
-  const buy = highestTick(buyTicks)
-  const sell = lowestTick(sellTicks)
-  return buy !== undefined && sell !== undefined && buy >= sell
-}
+  const buy = highestTick(buyTicks);
+  const sell = lowestTick(sellTicks);
+  return buy !== undefined && sell !== undefined && buy >= sell;
+};
 
 /** The smallest third-party size worth repricing for, and the maker whose own offers never count as dust. */
-type OpposingDepthFloor = { maker: Address; minimumOpposingAssets: bigint }
+type OpposingDepthFloor = { maker: Address; minimumOpposingAssets: bigint };
 
 /**
  * Whether a book offer is a third-party offer too small to reprice for.
@@ -48,18 +48,18 @@ type OpposingDepthFloor = { maker: Address; minimumOpposingAssets: bigint }
  * guard fails closed on them regardless of size.
  */
 const isDust = (offer: OwnedOverlapBookOffer, floor: OpposingDepthFloor | undefined) => {
-  if (floor === undefined || offer.units === undefined) return false
-  if (offer.maker === undefined || isAddressEqual(offer.maker, floor.maker)) return false
-  if (TickLib.tickToPrice(offer.tick) === 0n) return true
+  if (floor === undefined || offer.units === undefined) return false;
+  if (offer.maker === undefined || isAddressEqual(offer.maker, floor.maker)) return false;
+  if (TickLib.tickToPrice(offer.tick) === 0n) return true;
   return (
     offer.units <
     TakeAmountsLib.toUnitsAtTick({
       assets: floor.minimumOpposingAssets,
       tick: offer.tick,
-      rounding: 'Up'
+      rounding: 'Up',
     })
-  )
-}
+  );
+};
 
 /**
  * Selects the opposing ticks a prospective ladder must clear to leave the book uncrossed.
@@ -75,26 +75,30 @@ const isDust = (offer: OwnedOverlapBookOffer, floor: OpposingDepthFloor | undefi
  * rate bound and report every real crossing unclearable.
  */
 export const retainedOpposingBookTicks = (parameters: {
-  marketId: Hex
-  replacedGroupIds: ReadonlySet<Hex>
-  book: readonly OwnedOverlapBookOffer[]
-  depthFloor?: OpposingDepthFloor
+  marketId: Hex;
+  replacedGroupIds: ReadonlySet<Hex>;
+  book: readonly OwnedOverlapBookOffer[];
+  depthFloor?: OpposingDepthFloor;
 }): OpposingBookTicks => {
   const retained = batchProspectiveBook({
     marketId: parameters.marketId,
     replacedGroupIds: parameters.replacedGroupIds,
     book: parameters.book.filter(
-      offer => offer.overlapOwner !== 'bootstrap-buy' && !isDust(offer, parameters.depthFloor)
+      (offer) => offer.overlapOwner !== 'bootstrap-buy' && !isDust(offer, parameters.depthFloor),
     ),
-    prospective: []
-  })
-  const highestBuyTick = highestTick(retained.filter(offer => offer.buy).map(offer => offer.tick))
-  const lowestSellTick = lowestTick(retained.filter(offer => !offer.buy).map(offer => offer.tick))
+    prospective: [],
+  });
+  const highestBuyTick = highestTick(
+    retained.filter((offer) => offer.buy).map((offer) => offer.tick),
+  );
+  const lowestSellTick = lowestTick(
+    retained.filter((offer) => !offer.buy).map((offer) => offer.tick),
+  );
   return {
     ...(highestBuyTick === undefined ? {} : { highestBuyTick }),
-    ...(lowestSellTick === undefined ? {} : { lowestSellTick })
-  }
-}
+    ...(lowestSellTick === undefined ? {} : { lowestSellTick }),
+  };
+};
 
 /**
  * Sides on which a third-party offer currently crosses one of this strategy's resting ladder offers.
@@ -111,35 +115,35 @@ export const retainedOpposingBookTicks = (parameters: {
  * zero is worth zero assets whatever its units, so it never does.
  */
 export const bookCrossesRestingLadder = (parameters: {
-  marketId: Hex
-  maker: Address
-  book: readonly OwnedOverlapBookOffer[]
-  activeLadderGroupIds: { lower: ReadonlySet<Hex>; higher: ReadonlySet<Hex> }
-  minimumOpposingAssets?: bigint
+  marketId: Hex;
+  maker: Address;
+  book: readonly OwnedOverlapBookOffer[];
+  activeLadderGroupIds: { lower: ReadonlySet<Hex>; higher: ReadonlySet<Hex> };
+  minimumOpposingAssets?: bigint;
 }) => {
-  const market = parameters.book.filter(offer => offer.marketId === parameters.marketId)
+  const market = parameters.book.filter((offer) => offer.marketId === parameters.marketId);
   const ticks = (offers: readonly OwnedOverlapBookOffer[], buy: boolean) =>
-    offers.filter(offer => offer.buy === buy).map(offer => offer.tick)
+    offers.filter((offer) => offer.buy === buy).map((offer) => offer.tick);
   const floor =
     parameters.minimumOpposingAssets === undefined
       ? undefined
-      : { maker: parameters.maker, minimumOpposingAssets: parameters.minimumOpposingAssets }
+      : { maker: parameters.maker, minimumOpposingAssets: parameters.minimumOpposingAssets };
   const thirdParty = market.filter(
-    offer =>
+    (offer) =>
       offer.maker !== undefined &&
       !isAddressEqual(offer.maker, parameters.maker) &&
-      !isDust(offer, floor)
-  )
+      !isDust(offer, floor),
+  );
   const ownLadder = (side: 'lower' | 'higher') =>
     market.filter(
-      offer =>
-        offer.groupId !== undefined && parameters.activeLadderGroupIds[side].has(offer.groupId)
-    )
+      (offer) =>
+        offer.groupId !== undefined && parameters.activeLadderGroupIds[side].has(offer.groupId),
+    );
   return {
     lower: crosses(ticks(thirdParty, true), ticks(ownLadder('lower'), false)),
-    higher: crosses(ticks(ownLadder('higher'), true), ticks(thirdParty, false))
-  }
-}
+    higher: crosses(ticks(ownLadder('higher'), true), ticks(thirdParty, false)),
+  };
+};
 
 /**
  * Whether the configured rate window still holds an aligned tick strictly clear of the best
@@ -149,11 +153,11 @@ export const bookCrossesRestingLadder = (parameters: {
  * window is clearable.
  */
 export const clearableOpposingBook = (parameters: {
-  ticks: OpposingBookTicks
-  window: TickWindow
-  tickSpacing: bigint
+  ticks: OpposingBookTicks;
+  window: TickWindow;
+  tickSpacing: bigint;
 }) => {
-  const { ticks, window, tickSpacing } = parameters
+  const { ticks, window, tickSpacing } = parameters;
   return {
     lower:
       ticks.highestBuyTick === undefined ||
@@ -163,9 +167,9 @@ export const clearableOpposingBook = (parameters: {
       ticks.lowestSellTick === undefined ||
       (ticks.lowestSellTick > LOWEST_TICK &&
         (window.lowestTick === undefined ||
-          alignTickDown(ticks.lowestSellTick - 1n, tickSpacing) >= window.lowestTick))
-  }
-}
+          alignTickDown(ticks.lowestSellTick - 1n, tickSpacing) >= window.lowestTick)),
+  };
+};
 
 /**
  * Per side, whether a third party crosses the resting ladder and whether the configured rate window
@@ -176,16 +180,16 @@ export const clearableOpposingBook = (parameters: {
  * @returns Per side, whether the ladder is crossed and whether the rate window can clear it.
  */
 export const ladderBookCrossing = (parameters: {
-  marketId: Hex
-  maker: Address
-  book: readonly OwnedOverlapBookOffer[]
-  publications: readonly OwnedLadderPublication[]
-  activeLadderGroupIds: ReadonlySet<Hex>
-  config: Pick<ValidLadderConfig, 'minimumOfferAssets' | 'minimumRateBps' | 'maximumRateBps'>
-  timeToMaturity: bigint
-  tickSpacing: bigint
+  marketId: Hex;
+  maker: Address;
+  book: readonly OwnedOverlapBookOffer[];
+  publications: readonly OwnedLadderPublication[];
+  activeLadderGroupIds: ReadonlySet<Hex>;
+  config: Pick<ValidLadderConfig, 'minimumOfferAssets' | 'minimumRateBps' | 'maximumRateBps'>;
+  timeToMaturity: bigint;
+  tickSpacing: bigint;
 }): Record<'lower' | 'higher', LadderBookSideCrossing> => {
-  const { marketId, maker, book, config, tickSpacing } = parameters
+  const { marketId, maker, book, config, tickSpacing } = parameters;
   const crossed = bookCrossesRestingLadder({
     marketId,
     maker,
@@ -193,30 +197,30 @@ export const ladderBookCrossing = (parameters: {
     activeLadderGroupIds: activeOwnedLadderGroupIdsBySide(
       parameters.publications,
       marketId,
-      parameters.activeLadderGroupIds
+      parameters.activeLadderGroupIds,
     ),
-    minimumOpposingAssets: config.minimumOfferAssets
-  })
+    minimumOpposingAssets: config.minimumOfferAssets,
+  });
   const clearable = clearableOpposingBook({
     ticks: retainedOpposingBookTicks({
       marketId,
       replacedGroupIds: parameters.activeLadderGroupIds,
       book,
-      depthFloor: { maker, minimumOpposingAssets: config.minimumOfferAssets }
+      depthFloor: { maker, minimumOpposingAssets: config.minimumOfferAssets },
     }),
     window: rateTickWindow({
       minimumRateBps: config.minimumRateBps,
       maximumRateBps: config.maximumRateBps,
       timeToMaturity: parameters.timeToMaturity,
-      tickSpacing
+      tickSpacing,
     }),
-    tickSpacing
-  })
+    tickSpacing,
+  });
   return {
     lower: { crossed: crossed.lower, clearable: clearable.lower },
-    higher: { crossed: crossed.higher, clearable: clearable.higher }
-  }
-}
+    higher: { crossed: crossed.higher, clearable: clearable.higher },
+  };
+};
 
 /**
  * Selects the highest live own bootstrap-buy tick that prospective ladder sells must clear.
@@ -228,10 +232,11 @@ export const ownBootstrapBuyTickCeiling = (book: readonly OwnedOverlapBookOffer[
   highestTick(
     book
       .filter(
-        offer => offer.marketId === marketId && offer.buy && offer.overlapOwner === 'bootstrap-buy'
+        (offer) =>
+          offer.marketId === marketId && offer.buy && offer.overlapOwner === 'bootstrap-buy',
       )
-      .map(offer => offer.tick)
-  )
+      .map((offer) => offer.tick),
+  );
 
 /**
  * Whether one of the given sides reports a crossing the configured rate window can still clear.
@@ -242,8 +247,8 @@ export const ownBootstrapBuyTickCeiling = (book: readonly OwnedOverlapBookOffer[
  */
 export const hasClearableCrossing = (
   crossing: { lower: LadderBookSideCrossing; higher: LadderBookSideCrossing },
-  sides: readonly ('lower' | 'higher')[] = ['lower', 'higher']
-) => sides.some(side => crossing[side].crossed && crossing[side].clearable)
+  sides: readonly ('lower' | 'higher')[] = ['lower', 'higher'],
+) => sides.some((side) => crossing[side].crossed && crossing[side].clearable);
 
 /**
  * Every group durably owned as a bootstrap buy: configured V0 groups, owned groups, and groups with
@@ -252,15 +257,15 @@ export const hasClearableCrossing = (
  * @returns The union of their group ids.
  */
 export const durableBootstrapGroupIds = (parameters: {
-  v0OfferGroupIds: readonly Hex[]
-  ownedGroupIds: readonly Hex[]
-  persistedOffers: readonly { groupId: Hex }[]
+  v0OfferGroupIds: readonly Hex[];
+  ownedGroupIds: readonly Hex[];
+  persistedOffers: readonly { groupId: Hex }[];
 }) =>
   new Set<Hex>([
     ...parameters.v0OfferGroupIds,
     ...parameters.ownedGroupIds,
-    ...parameters.persistedOffers.map(offer => offer.groupId)
-  ])
+    ...parameters.persistedOffers.map((offer) => offer.groupId),
+  ]);
 
 /**
  * Marks every buy of a durably owned bootstrap group as the bootstrap's own.
@@ -270,10 +275,10 @@ export const durableBootstrapGroupIds = (parameters: {
  */
 export const markOwnBootstrapBuys = <T extends BookOffer>(
   book: readonly T[],
-  bootstrapGroupIds: ReadonlySet<Hex>
+  bootstrapGroupIds: ReadonlySet<Hex>,
 ): (T & { overlapOwner?: 'bootstrap-buy' })[] =>
-  book.map(offer =>
+  book.map((offer) =>
     offer.buy && offer.groupId !== undefined && bootstrapGroupIds.has(offer.groupId)
       ? { ...offer, overlapOwner: 'bootstrap-buy' as const }
-      : offer
-  )
+      : offer,
+  );

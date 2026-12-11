@@ -1,73 +1,73 @@
 /** Raised when a discovery page has no `data` array, so the read cannot vouch for anything. */
 export class MalformedPageError extends Error {
   constructor(source: string) {
-    super(`${source} returned a page without a data array`)
-    this.name = 'MalformedPageError'
+    super(`${source} returned a page without a data array`);
+    this.name = 'MalformedPageError';
   }
 }
 
 /** The candidates API answered with a 3xx or a 4xx other than 429, which no retry fixes: the key or the URL is misconfigured. */
 export class CandidatesApiRefusedError extends Error {
   constructor(status: number) {
-    super(`liquidation-candidates refused the request (HTTP ${status})`)
-    this.name = 'CandidatesApiRefusedError'
+    super(`liquidation-candidates refused the request (HTTP ${status})`);
+    this.name = 'CandidatesApiRefusedError';
   }
 }
 
 /** The candidates API gave no usable answer within its retries: a 5xx, a 429 that outlasted them, or a network failure. */
 export class CandidatesApiUnavailableError extends Error {
   constructor(options?: ErrorOptions) {
-    super('liquidation-candidates unavailable', options)
-    this.name = 'CandidatesApiUnavailableError'
+    super('liquidation-candidates unavailable', options);
+    this.name = 'CandidatesApiUnavailableError';
   }
 }
 
 /** Raised when a required env var is missing or malformed — the bot must fail loud at startup. */
 export class InvalidConfigError extends Error {
-  readonly code = 'invalid_config'
+  readonly code = 'invalid_config';
 
   constructor(message: string) {
-    super(message)
-    this.name = 'InvalidConfigError'
+    super(message);
+    this.name = 'InvalidConfigError';
   }
 }
 
 /** Raised when the latest block carries no base fee, so a liquidation's gas cannot be priced. */
 export class MissingBaseFeeError extends Error {
   constructor(chainId: number) {
-    super(`chain ${chainId} reported a block without a base fee`)
-    this.name = 'MissingBaseFeeError'
+    super(`chain ${chainId} reported a block without a base fee`);
+    this.name = 'MissingBaseFeeError';
   }
 }
 
 /** A settings record broke its schema; it names each field, never a value. */
 export class InvalidSettingsError extends Error {
   constructor(readonly fields: readonly string[]) {
-    super(`invalid liquidator settings: ${fields.join(', ')}`)
-    this.name = 'InvalidSettingsError'
+    super(`invalid liquidator settings: ${fields.join(', ')}`);
+    this.name = 'InvalidSettingsError';
   }
 }
 
 /** The live kernel's account or chain is not the one its settings record. */
 export class SettingsMismatchError extends Error {
   constructor(readonly field: 'account' | 'chainId') {
-    super(`the live kernel's ${field} differs from its settings`)
-    this.name = 'SettingsMismatchError'
+    super(`the live kernel's ${field} differs from its settings`);
+    this.name = 'SettingsMismatchError';
   }
 }
 
 /** A journal whose graph this bot cannot rebuild. */
 export class NotReplayableError extends Error {
   constructor(reason: string) {
-    super(`the journal cannot be replayed: ${reason}`)
-    this.name = 'NotReplayableError'
+    super(`the journal cannot be replayed: ${reason}`);
+    this.name = 'NotReplayableError';
   }
 }
 
 /** A replayed graph reached for an effect, which replay never runs. */
 export class ReplayEffectError extends Error {
   constructor() {
-    super('a replay reached for an effect')
-    this.name = 'ReplayEffectError'
+    super('a replay reached for an effect');
+    this.name = 'ReplayEffectError';
   }
 }

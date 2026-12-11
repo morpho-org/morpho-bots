@@ -1,49 +1,49 @@
-import { createLogger } from '@repo/kit'
-import { hasTelemetryConfig, startBotTelemetry } from '@repo/telemetry'
+import { createLogger } from '@repo/kit';
+import { hasTelemetryConfig, startBotTelemetry } from '@repo/telemetry';
 
-import { VersionService } from './application/quoter-bot/version.service'
-import { createApplication } from './bootstrap'
-import { journalSettings } from './config/journal-settings.utils'
-import { resolveObservabilityChainId } from './config/observability-chain.utils'
-import { runQuoterBotEntrypoint } from './infrastructure/cli/quoter-bot-entrypoint'
-import { enhanceVerboseArgv } from './infrastructure/cli/verbose-argv.utils'
-import { createMonitoringLogger } from './infrastructure/observability/monitoring-logger.utils'
+import { VersionService } from './application/quoter-bot/version.service';
+import { createApplication } from './bootstrap';
+import { journalSettings } from './config/journal-settings.utils';
+import { resolveObservabilityChainId } from './config/observability-chain.utils';
+import { runQuoterBotEntrypoint } from './infrastructure/cli/quoter-bot-entrypoint';
+import { enhanceVerboseArgv } from './infrastructure/cli/verbose-argv.utils';
+import { createMonitoringLogger } from './infrastructure/observability/monitoring-logger.utils';
 import {
   createRecordShipper,
-  installProcessObservers
-} from './infrastructure/observability/record-shipper.utils'
-import { createTelemetryRecordObserver } from './infrastructure/observability/telemetry-metrics.utils'
+  installProcessObservers,
+} from './infrastructure/observability/record-shipper.utils';
+import { createTelemetryRecordObserver } from './infrastructure/observability/telemetry-metrics.utils';
 
 // oxlint-disable-next-line eslint/no-extend-native -- CLI root policy requested by maintainers.
 Object.defineProperty(BigInt.prototype, 'toJSON', {
   configurable: true,
   value(this: bigint) {
-    return this.toString()
-  }
-})
+    return this.toString();
+  },
+});
 
-const shutdown = new AbortController()
-const requestShutdown = () => shutdown.abort()
-process.once('SIGINT', requestShutdown)
-process.once('SIGTERM', requestShutdown)
+const shutdown = new AbortController();
+const requestShutdown = () => shutdown.abort();
+process.once('SIGINT', requestShutdown);
+process.once('SIGTERM', requestShutdown);
 
 // Resolved once, from the same sources configuration reads, so the observability record and its
 // monitoring logger always report the chain the bot actually runs on; reading only the environment
 // would mislabel a mainnet run configured through YAML alone.
-const chainId = await resolveObservabilityChainId(process.env, process.argv.slice(2))
+const chainId = await resolveObservabilityChainId(process.env, process.argv.slice(2));
 
 const build = (() => {
   try {
-    return journalSettings(process.env).build
+    return journalSettings(process.env).build;
   } catch {
-    return undefined
+    return undefined;
   }
-})()
+})();
 const monitoringLogger = createMonitoringLogger({
   bot: 'quoter-bot',
   chainId,
-  ...(build && { build })
-})
+  ...(build && { build }),
+});
 // Keep `otel.*` lifecycle logs on stderr when telemetry lacks complete shipping config.
 // Use an empty environment so partial Better Stack config neither ships nor warns twice.
 // Without telemetry opt-in the fallback stays silent.
@@ -51,51 +51,51 @@ const telemetryLogger =
   monitoringLogger ??
   (hasTelemetryConfig(process.env)
     ? createLogger('info', { env: {}, context: { bot: 'quoter-bot', chainId, ...build } })
-    : undefined)
+    : undefined);
 // Registered before any application work so outbound-request instrumentation observes every
 // provider call. Disabled entirely without an OTLP endpoint opt-in; never throws.
 const telemetry = startBotTelemetry({
   serviceName: 'quoter-bot',
   serviceVersion: new VersionService().getVersion(),
   attributes: { chainId },
-  logger: telemetryLogger
-})
+  logger: telemetryLogger,
+});
 
-const shipper = createRecordShipper(monitoringLogger)
-const removeProcessObservers = installProcessObservers(shipper)
+const shipper = createRecordShipper(monitoringLogger);
+const removeProcessObservers = installProcessObservers(shipper);
 
-const recordObserver = telemetry.enabled ? createTelemetryRecordObserver() : undefined
+const recordObserver = telemetry.enabled ? createTelemetryRecordObserver() : undefined;
 const entrypointObservability = recordObserver
   ? {
       record(value: unknown) {
-        recordObserver.record(value)
-        shipper.record(value)
+        recordObserver.record(value);
+        shipper.record(value);
       },
       unexpected(error: unknown, origin: 'entrypoint') {
-        shipper.unexpected(error, origin)
-      }
+        shipper.unexpected(error, origin);
+      },
     }
-  : shipper
+  : shipper;
 
 try {
   process.exitCode = await runQuoterBotEntrypoint(
     createApplication(process.env, monitoringLogger ? { liveLogger: monitoringLogger } : {}),
     enhanceVerboseArgv(process.argv.slice(2), {
       env: process.env,
-      hasAdditionalSink: telemetry.enabled
+      hasAdditionalSink: telemetry.enabled,
     }),
     {
       output: {
-        writeOut: value => console.log(value),
-        writeError: value => console.error(value)
+        writeOut: (value) => console.log(value),
+        writeError: (value) => console.error(value),
       },
       runtime: { signal: shutdown.signal },
-      observability: entrypointObservability
-    }
-  )
+      observability: entrypointObservability,
+    },
+  );
 } finally {
-  removeProcessObservers()
-  process.removeListener('SIGINT', requestShutdown)
-  process.removeListener('SIGTERM', requestShutdown)
-  await telemetry.shutdown()
+  removeProcessObservers();
+  process.removeListener('SIGINT', requestShutdown);
+  process.removeListener('SIGTERM', requestShutdown);
+  await telemetry.shutdown();
 }

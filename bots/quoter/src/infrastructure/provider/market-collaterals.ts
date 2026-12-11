@@ -1,19 +1,20 @@
-import type { MarketParams } from '@morpho-org/midnight-sdk'
+import type { MarketParams } from '@morpho-org/midnight-sdk';
 
-import { fetchMarketParams } from '@morpho-org/midnight-sdk'
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { createPublicClient, http, isAddressEqual } from 'viem'
+import { fetchMarketParams } from '@morpho-org/midnight-sdk';
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { assertRpcEndpointsChain, createHttpTransport } from '@repo/kit';
+import { createPublicClient, isAddressEqual } from 'viem';
 
-import type { MarketCollateralReader } from '../../config/config-source.utils'
+import type { MarketCollateralReader } from '../../config/config-source.utils';
 
-import { isSupportedChainId, supportedChain } from '../../config/supported-chains.utils'
-import { ConfigValidationError } from '../../errors'
-import { executeProviderRead } from './provider-read.utils'
+import { isSupportedChainId, supportedChain } from '../../config/supported-chains.utils';
+import { ConfigValidationError } from '../../errors';
+import { executeProviderRead } from './provider-read.utils';
 
 const pricedCollateralTokens = (params: Pick<MarketParams, 'loanToken' | 'collateralParams'>) =>
   params.collateralParams
-    .map(slot => slot.token)
-    .filter(token => !isAddressEqual(token, params.loanToken))
+    .map((slot) => slot.token)
+    .filter((token) => !isAddressEqual(token, params.loanToken));
 
 /**
  * Reads each market's priced collateral tokens through the SDK, batched into one multicall.
@@ -26,7 +27,7 @@ const pricedCollateralTokens = (params: Pick<MarketParams, 'loanToken' | 'collat
  * @throws `ConfigValidationError` when `MIDNIGHT_ADDRESS` is not the chain's Midnight, and
  * `ProviderReadError` for a failed or inconsistent read.
  */
-export const readMarketCollaterals: MarketCollateralReader = async request => {
+export const readMarketCollaterals: MarketCollateralReader = async (request) => {
   if (
     !isSupportedChainId(request.chainId) ||
     !isAddressEqual(getChainAddress(request.chainId, 'midnight'), request.midnight)
@@ -34,21 +35,25 @@ export const readMarketCollaterals: MarketCollateralReader = async request => {
     throw new ConfigValidationError(
       'MIDNIGHT_ADDRESS',
       'unsupported',
-      "ladder.collateralSpreadBps requires the chain's canonical Midnight address"
-    )
+      "ladder.collateralSpreadBps requires the chain's canonical Midnight address",
+    );
   }
+  const chain = supportedChain(request.chainId);
+  assertRpcEndpointsChain(chain, request.endpoints);
   const client = createPublicClient({
-    chain: supportedChain(request.chainId),
+    chain,
     batch: { multicall: true },
-    transport: http(request.rpcUrl, { timeout: request.requestTimeoutMs })
-  })
+    transport: createHttpTransport(request.endpoints, {
+      timeoutMs: request.requestTimeoutMs,
+    }),
+  });
   const entries = await Promise.all(
-    request.marketIds.map(async marketId => {
+    request.marketIds.map(async (marketId) => {
       const params = await executeProviderRead('rpc', 'market-collaterals', () =>
-        fetchMarketParams(client, { marketId })
-      )
-      return [marketId, pricedCollateralTokens(params)] as const
-    })
-  )
-  return new Map(entries)
-}
+        fetchMarketParams(client, { marketId }),
+      );
+      return [marketId, pricedCollateralTokens(params)] as const;
+    }),
+  );
+  return new Map(entries);
+};

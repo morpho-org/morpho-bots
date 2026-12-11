@@ -1,16 +1,16 @@
-import type { Keyed } from '@repo/engine'
-import type { Hex } from 'viem'
+import type { Keyed } from '@repo/engine';
+import type { Hex } from 'viem';
 
-import { keyRecord } from '@repo/engine'
+import { keyRecord } from '@repo/engine';
 
-import type { MarketReport, ReportIdentity } from '../../application/engine/market-report'
-import type { ActEvent, Decided } from './quoter-acts'
+import type { MarketReport, ReportIdentity } from '../../application/engine/market-report';
+import type { ActEvent, Decided } from './quoter-acts';
 
 import {
   marketIdentity,
   outcomeReport,
-  unavailableReport
-} from '../../application/engine/market-report'
+  unavailableReport,
+} from '../../application/engine/market-report';
 
 /**
  * What the quoter reports: each poll's decisions and the markets it counts, each market not in
@@ -24,30 +24,30 @@ import {
  */
 export type QuoterReport =
   | Readonly<{
-      type: 'poll'
-      decided: readonly MarketReport[]
-      counted: readonly MarketReport[]
-      completed: readonly Hex[]
-      tick: number
+      type: 'poll';
+      decided: readonly MarketReport[];
+      counted: readonly MarketReport[];
+      completed: readonly Hex[];
+      tick: number;
     }>
   | Readonly<{ type: 'outcome'; key: string; report: MarketReport; settled: boolean }>
-  | Readonly<{ type: 'decided'; decided: readonly MarketReport[] }>
+  | Readonly<{ type: 'decided'; decided: readonly MarketReport[] }>;
 
 /** What the polls remember between steps: the inputs last seen, and each market's acts. */
 export type Polls = Readonly<{
-  decisions: Keyed<Decided> | undefined
+  decisions: Keyed<Decided> | undefined;
   /** The digest of the world read last seen, and of the one last polled. */
-  world: string | undefined
-  polled: string | undefined
-  inFlight: Readonly<Record<string, true>>
-  ended: Readonly<Record<string, MarketReport>>
+  world: string | undefined;
+  polled: string | undefined;
+  inFlight: Readonly<Record<string, true>>;
+  ended: Readonly<Record<string, MarketReport>>;
   /** The markets awaiting their preparation since the last poll, each with whether to count it. */
-  deferred: Readonly<Record<string, boolean>>
+  deferred: Readonly<Record<string, boolean>>;
   /** A dry run's condition per market in flight, which its outcome reports. */
-  conditions: Readonly<Record<string, string>>
+  conditions: Readonly<Record<string, string>>;
   /** How many poll ticks have passed. */
-  tick: number
-}>
+  tick: number;
+}>;
 
 export const NO_POLLS: Polls = {
   decisions: undefined,
@@ -57,33 +57,33 @@ export const NO_POLLS: Polls = {
   ended: {},
   deferred: {},
   conditions: {},
-  tick: 0
-}
+  tick: 0,
+};
 
-type Reported = Readonly<{ state: Polls; report?: QuoterReport }>
+type Reported = Readonly<{ state: Polls; report?: QuoterReport }>;
 
 /** The action of a decision whose preparation has not answered for its read. */
-const PREPARING = 'preparing'
+const PREPARING = 'preparing';
 
 /** A market whose preparation outlived its deadline. */
 const preparationTimedOut = (identity: ReportIdentity): MarketReport => ({
   ...identity,
   status: 'failed',
   stage: 'prepare',
-  errorName: 'TimeoutError'
-})
+  errorName: 'TimeoutError',
+});
 
 /** A market's current decision report, or its reading unavailable when it has none. */
 const decisionReport = (
   decided: Keyed<Decided> | undefined,
   key: string,
-  identity: ReportIdentity
+  identity: ReportIdentity,
 ): MarketReport => {
-  const fact = decided === undefined ? undefined : keyRecord(decided, key)
+  const fact = decided === undefined ? undefined : keyRecord(decided, key);
   if (decided?.coverage.status === 'complete' && fact?.status === 'present')
-    return fact.value.decision.detail
-  return unavailableReport(identity, decided?.coverage.reason ?? 'QuoterReadingUnavailableError')
-}
+    return fact.value.decision.detail;
+  return unavailableReport(identity, decided?.coverage.reason ?? 'QuoterReadingUnavailableError');
+};
 
 /**
  * The quoter's reports over its markets, `keys`, as pure transitions: a dry run reports an act's
@@ -96,22 +96,22 @@ const decisionReport = (
 export const createPolls = (
   keys: readonly string[],
   dry: boolean,
-  identityOf: (key: string) => ReportIdentity = marketIdentity
+  identityOf: (key: string) => ReportIdentity = marketIdentity,
 ) => ({
   /** Records the latest decisions and reports each market's current decision. */
   decided: (state: Polls, decisions: Keyed<Decided> | undefined): Reported => ({
     state: { ...state, decisions },
     report: {
       type: 'decided',
-      decided: keys.map(key => decisionReport(decisions, key, identityOf(key)))
-    }
+      decided: keys.map((key) => decisionReport(decisions, key, identityOf(key))),
+    },
   }),
 
   ticked: (state: Polls): Reported => ({ state: { ...state, tick: state.tick + 1 } }),
 
   /** Reports and counts a preparation that outlived its deadline. */
   timedOut: (state: Polls, key: string): Reported => {
-    const report = preparationTimedOut(identityOf(key))
+    const report = preparationTimedOut(identityOf(key));
     return {
       state,
       report: {
@@ -119,9 +119,9 @@ export const createPolls = (
         decided: [report],
         counted: state.inFlight[key] ? [] : [report],
         completed: [],
-        tick: state.tick
-      }
-    }
+        tick: state.tick,
+      },
+    };
   },
 
   /** Records the digest of the latest world read; reports nothing. */
@@ -129,7 +129,7 @@ export const createPolls = (
 
   /** Tracks an act in flight, and reports its outcome once it ends. */
   event: (state: Polls, event: ActEvent): Reported => {
-    if (event.type === 'steady' || event.type === 'held') return { state }
+    if (event.type === 'steady' || event.type === 'held') return { state };
     if (event.type === 'submitted')
       return {
         state: {
@@ -137,31 +137,31 @@ export const createPolls = (
           inFlight: { ...state.inFlight, [event.key]: true },
           conditions: dry
             ? { ...state.conditions, [event.key]: event.act.condition }
-            : state.conditions
-        }
-      }
-    const identity = identityOf(event.key)
-    const condition = state.conditions[event.key]
+            : state.conditions,
+        },
+      };
+    const identity = identityOf(event.key);
+    const condition = state.conditions[event.key];
     const report: MarketReport = {
       ...outcomeReport(
         event.outcome,
         { ...identity, dry },
-        decisionReport(state.decisions, event.key, identity)
+        decisionReport(state.decisions, event.key, identity),
       ),
-      ...(condition === undefined ? {} : { condition })
-    }
+      ...(condition === undefined ? {} : { condition }),
+    };
     const outcome: QuoterReport = {
       type: 'outcome',
       key: event.key,
       report,
-      settled: event.outcome.notice === 'settled'
-    }
-    if (event.outcome.supersededBy !== undefined) return { state, report: outcome }
-    const { [event.key]: _, ...inFlight } = state.inFlight
+      settled: event.outcome.notice === 'settled',
+    };
+    if (event.outcome.supersededBy !== undefined) return { state, report: outcome };
+    const { [event.key]: _, ...inFlight } = state.inFlight;
     return {
       state: { ...state, inFlight, ended: { ...state.ended, [event.key]: report } },
-      report: outcome
-    }
+      report: outcome,
+    };
   },
 
   /**
@@ -170,57 +170,57 @@ export const createPolls = (
    * made, counted unless its read's poll already counted an outcome for it.
    */
   settle: (state: Polls): Reported => {
-    if (state.world === undefined) return { state }
-    const reports = keys.map(key => decisionReport(state.decisions, key, identityOf(key)))
+    if (state.world === undefined) return { state };
+    const reports = keys.map((key) => decisionReport(state.decisions, key, identityOf(key)));
     const awaiting = (key: string, i: number) =>
-      !state.inFlight[key] && reports[i]!.action === PREPARING
+      !state.inFlight[key] && reports[i]!.action === PREPARING;
     if (state.world === state.polled) {
-      const deferred = { ...state.deferred }
+      const deferred = { ...state.deferred };
       keys.forEach((key, i) => {
-        if (!(key in deferred) && awaiting(key, i)) deferred[key] = false
-      })
+        if (!(key in deferred) && awaiting(key, i)) deferred[key] = false;
+      });
       const made = keys.flatMap((key, i) =>
-        key in deferred && reports[i]!.action !== PREPARING ? [i] : []
-      )
-      for (const i of made) delete deferred[keys[i]!]
+        key in deferred && reports[i]!.action !== PREPARING ? [i] : [],
+      );
+      for (const i of made) delete deferred[keys[i]!];
       if (made.length === 0)
         return Object.keys(deferred).length === Object.keys(state.deferred).length
           ? { state }
-          : { state: { ...state, deferred } }
+          : { state: { ...state, deferred } };
       return {
         state: { ...state, deferred },
         report: {
           type: 'poll',
-          decided: made.map(i => reports[i]!),
-          counted: made.flatMap(i =>
-            state.deferred[keys[i]!] && !state.inFlight[keys[i]!] ? [reports[i]!] : []
+          decided: made.map((i) => reports[i]!),
+          counted: made.flatMap((i) =>
+            state.deferred[keys[i]!] && !state.inFlight[keys[i]!] ? [reports[i]!] : [],
           ),
           completed: [],
-          tick: state.tick
-        }
-      }
+          tick: state.tick,
+        },
+      };
     }
-    const deferred: Record<string, boolean> = {}
+    const deferred: Record<string, boolean> = {};
     keys.forEach((key, i) => {
-      if (awaiting(key, i)) deferred[key] = !(key in state.ended)
-    })
+      if (awaiting(key, i)) deferred[key] = !(key in state.ended);
+    });
     const decided = reports.filter((_, i) => {
-      const key = keys[i]!
-      return !(key in deferred)
-    })
+      const key = keys[i]!;
+      return !(key in deferred);
+    });
     const counted = keys.flatMap((key, i) =>
-      state.inFlight[key] || deferred[key] ? [] : [state.ended[key] ?? reports[i]!]
-    )
+      state.inFlight[key] || deferred[key] ? [] : [state.ended[key] ?? reports[i]!],
+    );
     const ended = Object.fromEntries(
-      Object.entries(state.ended).filter(([key]) => state.inFlight[key])
-    )
-    const completed = keys.flatMap(key => {
-      const fact = state.decisions && keyRecord(state.decisions, key)
-      return fact?.status === 'present' && fact.value.completes ? [identityOf(key).marketId] : []
-    })
+      Object.entries(state.ended).filter(([key]) => state.inFlight[key]),
+    );
+    const completed = keys.flatMap((key) => {
+      const fact = state.decisions && keyRecord(state.decisions, key);
+      return fact?.status === 'present' && fact.value.completes ? [identityOf(key).marketId] : [];
+    });
     return {
       state: { ...state, polled: state.world, ended, deferred },
-      report: { type: 'poll', decided, counted, completed, tick: state.tick }
-    }
-  }
-})
+      report: { type: 'poll', decided, counted, completed, tick: state.tick },
+    };
+  },
+});

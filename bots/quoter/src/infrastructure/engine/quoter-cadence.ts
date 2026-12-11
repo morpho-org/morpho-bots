@@ -1,5 +1,5 @@
 /** The bootstrap's cadence: how often its references are read, and its markets polled without a ladder. */
-export const BOOTSTRAP_MONITOR_INTERVAL_MS = 60_000
+export const BOOTSTRAP_MONITOR_INTERVAL_MS = 60_000;
 
 /**
  * How often the world is polled, and so every market decided: the fastest ladder cadence, capped at
@@ -8,4 +8,7 @@ export const BOOTSTRAP_MONITOR_INTERVAL_MS = 60_000
  * @returns The poll interval in milliseconds; the bootstrap cadence when no ladder is configured.
  */
 export const quoterPollMs = (ladder: readonly { loopIntervalSeconds: number }[]) =>
-  Math.min(...ladder.map(item => 1_000 * item.loopIntervalSeconds), BOOTSTRAP_MONITOR_INTERVAL_MS)
+  Math.min(
+    ...ladder.map((item) => 1_000 * item.loopIntervalSeconds),
+    BOOTSTRAP_MONITOR_INTERVAL_MS,
+  );

@@ -10,4 +10,4 @@ export const convertSnakeToTitleCase = (s: string): string =>
   s
     .toLowerCase()
     .replace(/^[-_]*(.)/, (_, c: string) => c.toUpperCase())
-    .replace(/[-_]+(.)/g, (_, c: string) => ' ' + c.toUpperCase())
+    .replace(/[-_]+(.)/g, (_, c: string) => ' ' + c.toUpperCase());

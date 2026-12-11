@@ -1,5 +1,5 @@
-import type { SetupCheckReport } from '../setup/setup-check.service'
-import type { MonitoringEvent } from './monitoring-event'
+import type { SetupCheckReport } from '../setup/setup-check.service';
+import type { MonitoringEvent } from './monitoring-event';
 
 /**
  * Projects one setup readiness report into flat monitoring records.
@@ -18,14 +18,14 @@ import type { MonitoringEvent } from './monitoring-event'
 export const setupMonitoringEvents = (report: SetupCheckReport): readonly MonitoringEvent[] => [
   ...report.checks.flatMap((check): MonitoringEvent[] => {
     if (check.status === 'failed')
-      return [{ event: 'setup.check-failed', check: check.name, status: 'failed' }]
+      return [{ event: 'setup.check-failed', check: check.name, status: 'failed' }];
     if (check.status === 'warning')
-      return [{ event: 'setup.check-warning', check: check.name, status: 'warning' }]
-    return []
+      return [{ event: 'setup.check-warning', check: check.name, status: 'warning' }];
+    return [];
   }),
   {
     event: 'cycle.completed',
     workflow: 'setup-check',
-    status: report.ready ? 'ready' : 'failed'
-  }
-]
+    status: report.ready ? 'ready' : 'failed',
+  },
+];

@@ -1,15 +1,15 @@
-import type { Runner, RunnerOptions } from '@repo/engine'
-import type { ReportCommand } from '@repo/kernel'
+import type { Runner, RunnerOptions } from '@repo/engine';
+import type { ReportCommand } from '@repo/kernel';
 
-import { createRunner, DEFAULT_JOURNAL_IO_TIMEOUT_MS } from '@repo/engine'
-import { createHealthMeter } from '@repo/kit'
-import { tryCatch } from '@repo/utils'
+import { createRunner, DEFAULT_JOURNAL_IO_TIMEOUT_MS } from '@repo/engine';
+import { createHealthMeter } from '@repo/kit';
+import { tryCatch } from '@repo/utils';
 
-import type { WhitelistSource } from './discovery/markets'
-import type { LiquidatorDeps } from './graph'
-import type { LiquidatorSettings } from './settings'
+import type { WhitelistSource } from './discovery/markets';
+import type { LiquidatorDeps } from './graph';
+import type { LiquidatorSettings } from './settings';
 
-import { declareLiquidator } from './graph'
+import { declareLiquidator } from './graph';
 
 /**
  * Runs the liquidator until its kernel stops.
@@ -20,54 +20,54 @@ import { declareLiquidator } from './graph'
 export const startLiquidator = async (
   settings: LiquidatorSettings,
   options: Omit<LiquidatorDeps, 'now'> & {
-    now?: () => number
-    journal: NonNullable<RunnerOptions['journal']>
-    markets: Readonly<{ initial: readonly WhitelistSource[] }>
-  }
+    now?: () => number;
+    journal: NonNullable<RunnerOptions['journal']>;
+    markets: Readonly<{ initial: readonly WhitelistSource[] }>;
+  },
 ) => {
-  const now = options.now ?? Date.now
-  const { journal } = options
-  let runner: Runner
-  let declared: ReturnType<typeof declareLiquidator>
+  const now = options.now ?? Date.now;
+  const { journal } = options;
+  let runner: Runner;
+  let declared: ReturnType<typeof declareLiquidator>;
   try {
     declared = declareLiquidator(settings, {
       ...options,
       kernel: { ...options.kernel, now },
-      now
-    })
-    declared.live.describe(declared.graph)
+      now,
+    });
+    declared.live.describe(declared.graph);
     runner = createRunner(declared.graph, {
       now,
       journal,
       observe: declared.live.observe,
-      meter: createHealthMeter({ logger: options.logger, kernel: declared.kernel.nodes })
-    })
+      meter: createHealthMeter({ logger: options.logger, kernel: declared.kernel.nodes }),
+    });
   } catch (error) {
     const finalized = await tryCatch(
       journal.sink.finalize(
         AbortSignal.timeout(journal.ioTimeoutMs ?? DEFAULT_JOURNAL_IO_TIMEOUT_MS),
-        { clean: false }
-      )
-    )
+        { clean: false },
+      ),
+    );
     throw finalized.error
       ? new AggregateError(
           [error, finalized.error],
-          'the graph or runner was not created and its journal did not finalize'
+          'the graph or runner was not created and its journal did not finalize',
         )
-      : error
+      : error;
   }
-  const { graph, ...nodes } = declared
+  const { graph, ...nodes } = declared;
   try {
-    runner.push(nodes.start, { at: now(), markets: options.markets.initial })
-    await nodes.kernel.start(runner)
+    runner.push(nodes.start, { at: now(), markets: options.markets.initial });
+    await nodes.kernel.start(runner);
   } catch (error) {
-    const abandoned = await tryCatch(runner.abandon())
+    const abandoned = await tryCatch(runner.abandon());
     throw abandoned.error
       ? new AggregateError(
           [error, abandoned.error],
-          'the kernel did not start and the runner did not abandon'
+          'the kernel did not start and the runner did not abandon',
         )
-      : error
+      : error;
   }
   return {
     graph,
@@ -75,6 +75,6 @@ export const startLiquidator = async (
     nodes,
     stop: () => runner.push(nodes.kernel.nodes.requests, { type: 'Stop' }),
     stopped: runner.stopped as Promise<ReportCommand>,
-    live: nodes.live
-  }
-}
+    live: nodes.live,
+  };
+};

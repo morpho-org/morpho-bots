@@ -1,28 +1,28 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { MarketUtils } from '@morpho-org/midnight-sdk'
-import { describe, expect, test } from 'vitest'
+import { MarketUtils } from '@morpho-org/midnight-sdk';
+import { describe, expect, test } from 'vitest';
 
-import type { Outcome } from '../../../src/application/engine/decision'
-import type { MarketReport } from '../../../src/application/engine/market-report'
+import type { Outcome } from '../../../src/application/engine/decision';
+import type { MarketReport } from '../../../src/application/engine/market-report';
 
 import {
   decisionClassification,
   outcomeReport,
-  unavailableReport
-} from '../../../src/application/engine/market-report'
-import { marketParams } from './world.fixtures'
+  unavailableReport,
+} from '../../../src/application/engine/market-report';
+import { marketParams } from './world.fixtures';
 
-const marketId: Hex = `0x${'11'.repeat(32)}`
-const ladder = { workflow: 'ladder' as const, marketId, dry: false }
-const facts = { bounds: { minimumRateBps: 0n, maximumRateBps: 1_000n }, referenceRateBps: 500n }
+const marketId: Hex = `0x${'11'.repeat(32)}`;
+const ladder = { workflow: 'ladder' as const, marketId, dry: false };
+const facts = { bounds: { minimumRateBps: 0n, maximumRateBps: 1_000n }, referenceRateBps: 500n };
 const current: MarketReport = {
   workflow: 'ladder',
   marketId,
   status: 'observed',
   action: 'rest',
-  facts
-}
+  facts,
+};
 
 const outcome = (overrides: Partial<Outcome>): Outcome => ({
   intentId: 'ladder:x#run.0',
@@ -30,23 +30,23 @@ const outcome = (overrides: Partial<Outcome>): Outcome => ({
   notice: 'settled',
   payload: { cancel: ['a'], report: { status: 'applied', action: 'replace', reason: 'recenter' } },
   transactions: [],
-  ...overrides
-})
+  ...overrides,
+});
 
 describe('decisionClassification', () => {
   test('queues an act, and keeps a failure that acts a failure', () => {
     expect(
-      decisionClassification({ status: 'applied', action: 'publish', reason: 'x' }, true)
-    ).toEqual({ status: 'observed', action: 'queued', reason: 'x' })
+      decisionClassification({ status: 'applied', action: 'publish', reason: 'x' }, true),
+    ).toEqual({ status: 'observed', action: 'queued', reason: 'x' });
     expect(
-      decisionClassification({ status: 'failed', stage: 'market-read', invalidated: true }, true)
-    ).toEqual({ status: 'failed', stage: 'market-read', invalidated: true })
+      decisionClassification({ status: 'failed', stage: 'market-read', invalidated: true }, true),
+    ).toEqual({ status: 'failed', stage: 'market-read', invalidated: true });
     expect(decisionClassification({ status: 'observed', action: 'rest' }, false)).toEqual({
       status: 'observed',
-      action: 'rest'
-    })
-  })
-})
+      action: 'rest',
+    });
+  });
+});
 
 describe('outcomeReport', () => {
   test('reports a settled act as applied, with what the market read after it', () => {
@@ -56,37 +56,37 @@ describe('outcomeReport', () => {
       status: 'applied',
       action: 'replace',
       reason: 'recenter',
-      facts
-    })
-  })
+      facts,
+    });
+  });
 
   test('reports a dry run as logged', () => {
     expect(outcomeReport(outcome({}), { ...ladder, dry: true }, current)).toMatchObject({
-      status: 'logged'
-    })
-  })
+      status: 'logged',
+    });
+  });
 
   test('keeps the withdrawal of a failed market a failure', () => {
     const failed = outcome({
       kind: 'cancel',
       payload: {
         cancel: ['a'],
-        report: { status: 'failed', stage: 'market-read', invalidated: true, errorName: 'X' }
-      }
-    })
+        report: { status: 'failed', stage: 'market-read', invalidated: true, errorName: 'X' },
+      },
+    });
     expect(outcomeReport(failed, ladder, undefined)).toEqual({
       workflow: 'ladder',
       marketId,
       status: 'failed',
       stage: 'market-read',
       invalidated: true,
-      errorName: 'X'
-    })
-  })
+      errorName: 'X',
+    });
+  });
 
   test.each(['refused', 'abandoned', 'compensated', 'failed'] as const)(
     'reports an act that ended %s as failed at act',
-    notice => {
+    (notice) => {
       expect(outcomeReport(outcome({ notice }), ladder, current)).toEqual({
         workflow: 'ladder',
         marketId,
@@ -95,10 +95,10 @@ describe('outcomeReport', () => {
         invalidated: false,
         errorName: 'KernelPlanError',
         reason: notice,
-        facts
-      })
-    }
-  )
+        facts,
+      });
+    },
+  );
 
   test("reports a fail-closed withdrawal as the market's unavailable reading, invalidated", () => {
     const withdrawn = outcome({
@@ -107,92 +107,92 @@ describe('outcomeReport', () => {
         cancel: ['a'],
         report: unavailableReport(
           { workflow: 'bootstrap', marketId },
-          'QuoterReadingUnavailableError'
-        )
-      }
-    })
+          'QuoterReadingUnavailableError',
+        ),
+      },
+    });
     expect(
-      outcomeReport(withdrawn, { workflow: 'bootstrap', marketId, dry: false }, undefined)
+      outcomeReport(withdrawn, { workflow: 'bootstrap', marketId, dry: false }, undefined),
     ).toEqual({
       workflow: 'bootstrap',
       marketId,
       status: 'failed',
       stage: 'position-read',
       invalidated: true,
-      errorName: 'QuoterReadingUnavailableError'
-    })
-  })
+      errorName: 'QuoterReadingUnavailableError',
+    });
+  });
 
   test('names each included transaction by its planned step', () => {
     const transactions = [
       { step: 0, hash: '0x01', block: 1 },
       { step: 1, hash: '0x02', block: 2 },
-      { step: 2, hash: '0x03', block: 2 }
-    ]
+      { step: 2, hash: '0x03', block: 2 },
+    ];
     expect(outcomeReport(outcome({ transactions }), ladder, current).transactions).toEqual([
       { operation: 'cancel', txHash: '0x01' },
       { operation: 'ratify', txHash: '0x02' },
-      { operation: 'publish', txHash: '0x03' }
-    ])
+      { operation: 'publish', txHash: '0x03' },
+    ]);
     const publication = outcome({
       payload: { cancel: [], report: { status: 'applied', action: 'publish' } },
-      transactions: transactions.slice(0, 2)
-    })
+      transactions: transactions.slice(0, 2),
+    });
     expect(outcomeReport(publication, ladder, current).transactions).toEqual([
       { operation: 'ratify', txHash: '0x01' },
-      { operation: 'publish', txHash: '0x02' }
-    ])
+      { operation: 'publish', txHash: '0x02' },
+    ]);
     const cancel = outcome({
       kind: 'cancel',
       payload: { cancel: ['a', 'b'], report: { status: 'applied' } },
-      transactions: transactions.slice(0, 2)
-    })
+      transactions: transactions.slice(0, 2),
+    });
     expect(outcomeReport(cancel, ladder, current).transactions).toEqual([
       { operation: 'cancel', txHash: '0x01' },
-      { operation: 'cancel', txHash: '0x02' }
-    ])
-  })
-})
+      { operation: 'cancel', txHash: '0x02' },
+    ]);
+  });
+});
 
 describe('a shared desk’s outcome', () => {
   test('keeps what its members reported beside the act', () => {
     const settledOutcome = outcome({
       kind: 'replace',
-      payload: { cancel: [], report: { status: 'applied', action: 'replace' } }
-    })
+      payload: { cancel: [], report: { status: 'applied', action: 'replace' } },
+    });
     const current = {
       workflow: 'ladder' as const,
       marketId,
       status: 'observed' as const,
       memberFacts: { [marketId]: { bounds: { minimumRateBps: 0n, maximumRateBps: 1n } } },
-      memberWithdrawnSides: { [marketId]: ['higher' as const] }
-    }
+      memberWithdrawnSides: { [marketId]: ['higher' as const] },
+    };
     expect(
-      outcomeReport(settledOutcome, { workflow: 'ladder', marketId, dry: false }, current)
+      outcomeReport(settledOutcome, { workflow: 'ladder', marketId, dry: false }, current),
     ).toMatchObject({
       memberFacts: current.memberFacts,
-      memberWithdrawnSides: current.memberWithdrawnSides
-    })
-  })
+      memberWithdrawnSides: current.memberWithdrawnSides,
+    });
+  });
 
   test('names the member its redemption withdrew from, whether it settled or not', () => {
-    const member = MarketUtils.toId(marketParams)
+    const member = MarketUtils.toId(marketParams);
     const desk = {
       workflow: 'ladder' as const,
       marketId,
       deskId: 'ladder:0xdesk',
       marketIds: [marketId, member],
-      dry: false
-    }
+      dry: false,
+    };
     const redeemed = outcome({
       kind: 'redeem',
       payload: {
         params: marketParams,
         units: 40n,
-        report: { status: 'applied', action: 'redeem', redeemedUnits: 40n }
+        report: { status: 'applied', action: 'redeem', redeemedUnits: 40n },
       } as never,
-      transactions: [{ step: 0, hash: '0x01', block: 1 }]
-    })
+      transactions: [{ step: 0, hash: '0x01', block: 1 }],
+    });
     expect(outcomeReport(redeemed, desk, undefined)).toStrictEqual({
       workflow: 'ladder',
       marketId: member,
@@ -201,15 +201,15 @@ describe('a shared desk’s outcome', () => {
       transactions: [{ operation: 'redeem', txHash: '0x01' }],
       status: 'applied',
       action: 'redeem',
-      redeemedUnits: 40n
-    })
+      redeemedUnits: 40n,
+    });
     expect(
-      outcomeReport({ ...redeemed, notice: 'failed', transactions: [] }, desk, undefined)
+      outcomeReport({ ...redeemed, notice: 'failed', transactions: [] }, desk, undefined),
     ).toMatchObject({
       marketId: member,
       deskId: 'ladder:0xdesk',
       status: 'failed',
-      stage: 'redeem'
-    })
-  })
-})
+      stage: 'redeem',
+    });
+  });
+});

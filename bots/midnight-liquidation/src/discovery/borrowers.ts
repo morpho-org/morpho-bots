@@ -1,41 +1,41 @@
-import type { Logger } from '@repo/kit'
-import type { CursorPage, FetchPage } from '@repo/utils'
-import type { Address, Hex } from 'viem'
+import type { Logger } from '@repo/kit';
+import type { CursorPage, FetchPage } from '@repo/utils';
+import type { Address, Hex } from 'viem';
 
-import { morphoApiClientOptions } from '@repo/kit'
-import { collectPages, delay, fetchWithRetry, tryCatch } from '@repo/utils'
-import createClient from 'openapi-fetch'
-import { getAddress, isAddress, isHex } from 'viem'
+import { morphoApiClientOptions } from '@repo/kit';
+import { collectPages, delay, fetchWithRetry, tryCatch } from '@repo/utils';
+import createClient from 'openapi-fetch';
+import { getAddress, isAddress, isHex } from 'viem';
 
-import type { paths } from '../generated/markets-api'
+import type { paths } from '../generated/markets-api';
 
 import {
   CandidatesApiRefusedError,
   CandidatesApiUnavailableError,
-  MalformedPageError
-} from '../errors'
+  MalformedPageError,
+} from '../errors';
 
 /** A candidate position to evaluate: a (market, borrower) pair the API flagged as at-risk. */
-export type BorrowerCandidate = { marketId: Hex; borrower: Address }
+export type BorrowerCandidate = { marketId: Hex; borrower: Address };
 
 /**
  * One page of the cursor-paginated liquidation-candidates response. Rows stay `unknown`: the shape is
  * validated per row by {@link parseCandidate}, which is the only thing that reads them.
  */
-export type CandidatePage = CursorPage<unknown>
+export type CandidatePage = CursorPage<unknown>;
 
 /**
  * Fetches one page of candidates given the previous page's cursor (`null` for the first page). It is
  * injected into {@link discoverBorrowers} so the pagination + row parsing is unit-testable without a
  * network; the runtime adapter that actually calls the endpoint is {@link createApiCandidateSource}.
  */
-export type FetchCandidatePage = FetchPage<unknown>
+export type FetchCandidatePage = FetchPage<unknown>;
 
 // Per-request tuning for the candidates endpoint: a short deadline. The retry policy lives in
 // `@repo/utils` (see {@link fetchWithRetry}).
-const REQUEST_TIMEOUT_MS = 5_000
+const REQUEST_TIMEOUT_MS = 5_000;
 /** Page size requested explicitly; the spec documents no maximum and no default. Fewer round-trips. */
-const PAGE_LIMIT = 100
+const PAGE_LIMIT = 100;
 
 /**
  * Hard cap on pages followed in one discovery pass — a runaway-cursor backstop, NOT an expected
@@ -44,7 +44,7 @@ const PAGE_LIMIT = 100
  * set is *under-inclusion* — a liquidatable position we would then never see (over-inclusion is
  * harmless; the onchain lens filters non-liquidatable pairs).
  */
-const MAX_DISCOVERY_PAGES = 100
+const MAX_DISCOVERY_PAGES = 100;
 
 /**
  * The candidates operation path — a literal key of the generated {@link paths}, so `client.GET(LIQUIDATION_CANDIDATES_PATH)`
@@ -55,23 +55,23 @@ const MAX_DISCOVERY_PAGES = 100
  * that suffix, not the tokens one, is what the configured URL ends with, so stripping it is the only
  * way to recover a gateway prefix (see `createTokenPriceSource`).
  */
-export const LIQUIDATION_CANDIDATES_PATH = '/markets/midnight/liquidation-candidates'
+export const LIQUIDATION_CANDIDATES_PATH = '/markets/midnight/liquidation-candidates';
 
 // Validates and normalizes one raw response row into a candidate, or `null` if malformed. Only
 // `market_id` + `borrower` feed the pipeline — the lens re-derives everything else (debt, health,
 // gates, maturity) fresh onchain — so the rest of the row is intentionally ignored.
 function parseCandidate(row: unknown): BorrowerCandidate | null {
-  if (typeof row !== 'object' || row === null) return null
-  const { market_id: marketId, borrower } = row as { market_id?: unknown; borrower?: unknown }
+  if (typeof row !== 'object' || row === null) return null;
+  const { market_id: marketId, borrower } = row as { market_id?: unknown; borrower?: unknown };
   if (
     typeof marketId === 'string' &&
     isHex(marketId) &&
     typeof borrower === 'string' &&
     isAddress(borrower, { strict: false })
   ) {
-    return { marketId, borrower: getAddress(borrower) }
+    return { marketId, borrower: getAddress(borrower) };
   }
-  return null
+  return null;
 }
 
 /**
@@ -86,34 +86,34 @@ function parseCandidate(row: unknown): BorrowerCandidate | null {
  */
 export async function discoverBorrowers(
   fetchPage: FetchCandidatePage,
-  deps: { logger: Logger; maxPages?: number }
+  deps: { logger: Logger; maxPages?: number },
 ): Promise<{ candidates: BorrowerCandidate[]; complete: boolean }> {
-  const maxPages = deps.maxPages ?? MAX_DISCOVERY_PAGES
-  const { rows, pages, truncated } = await collectPages(fetchPage, { maxPages })
+  const maxPages = deps.maxPages ?? MAX_DISCOVERY_PAGES;
+  const { rows, pages, truncated } = await collectPages(fetchPage, { maxPages });
   if (truncated) {
-    deps.logger.warn('discover.max_pages', { pages, cap: maxPages, rows: rows.length })
+    deps.logger.warn('discover.max_pages', { pages, cap: maxPages, rows: rows.length });
   }
 
-  const seen = new Set<string>()
-  const candidates: BorrowerCandidate[] = []
-  let malformed = 0
+  const seen = new Set<string>();
+  const candidates: BorrowerCandidate[] = [];
+  let malformed = 0;
   for (const row of rows) {
-    const candidate = parseCandidate(row)
+    const candidate = parseCandidate(row);
     if (!candidate) {
-      malformed += 1
-      continue
+      malformed += 1;
+      continue;
     }
-    const key = `${candidate.marketId}:${candidate.borrower}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    candidates.push(candidate)
+    const key = `${candidate.marketId}:${candidate.borrower}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(candidate);
   }
 
-  return { candidates, complete: !truncated && malformed === 0 }
+  return { candidates, complete: !truncated && malformed === 0 };
 }
 
 /** The `fetch` shape `openapi-fetch` calls — a single `Request`. The global `fetch` satisfies it. */
-type FetchLike = (request: Request) => Promise<Response>
+type FetchLike = (request: Request) => Promise<Response>;
 
 /**
  * Runtime adapter: a {@link FetchCandidatePage} backed by the liquidation-candidates HTTP endpoint,
@@ -130,27 +130,27 @@ type FetchLike = (request: Request) => Promise<Response>
  * the typed client.
  */
 export function createApiCandidateSource(deps: {
-  url: string
-  apiKey: string | undefined
-  chainId: number
-  healthFactorLte: number
-  limit?: number
-  fetchImpl?: FetchLike
-  sleep?: (ms: number) => Promise<void>
+  url: string;
+  apiKey: string | undefined;
+  chainId: number;
+  healthFactorLte: number;
+  limit?: number;
+  fetchImpl?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
 }): FetchCandidatePage {
-  const sleep = deps.sleep ?? delay
+  const sleep = deps.sleep ?? delay;
   const baseUrl = deps.url.endsWith(LIQUIDATION_CANDIDATES_PATH)
     ? deps.url.slice(0, -LIQUIDATION_CANDIDATES_PATH.length)
-    : new URL(deps.url).origin
-  const fetchImpl = deps.fetchImpl ?? fetch
-  const client = createClient<paths>(morphoApiClientOptions(baseUrl, deps.apiKey))
+    : new URL(deps.url).origin;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const client = createClient<paths>(morphoApiClientOptions(baseUrl, deps.apiKey));
 
-  return async cursor => {
-    let status: number | undefined
+  return async (cursor) => {
+    let status: number | undefined;
     const fetched = await tryCatch(
       fetchWithRetry(
         async () => {
-          let response: Response | undefined
+          let response: Response | undefined;
           const result = await tryCatch(
             client.GET(LIQUIDATION_CANDIDATES_PATH, {
               params: {
@@ -162,39 +162,39 @@ export function createApiCandidateSource(deps: {
                   // be in the candidate set even when their health factor sits above `healthFactorLte`.
                   include_matured: 'true',
                   limit: deps.limit ?? PAGE_LIMIT,
-                  ...(cursor ? { cursor } : {})
-                }
+                  ...(cursor ? { cursor } : {}),
+                },
               },
               signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-              fetch: async request => (response = await fetchImpl(request))
-            })
-          )
+              fetch: async (request) => (response = await fetchImpl(request)),
+            }),
+          );
           if (!result.error) {
-            status = result.data.response.status
-            return result.data
+            status = result.data.response.status;
+            return result.data;
           }
           // openapi-fetch throws a SyntaxError only for a 2xx body that isn't JSON. A non-2xx goes to
           // the status policy whatever its body; any other throw is a network failure.
           if (!response || (response.ok && !(result.error instanceof SyntaxError)))
-            throw result.error
-          status = response.status
-          return { response }
+            throw result.error;
+          status = response.status;
+          return { response };
         },
-        { label: 'liquidation-candidates', sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
-      )
-    )
+        { label: 'liquidation-candidates', sleep, maxWaitMs: REQUEST_TIMEOUT_MS },
+      ),
+    );
     if (fetched.error) {
       if (status !== undefined && status >= 200 && status < 300)
-        throw new MalformedPageError('liquidation-candidates')
+        throw new MalformedPageError('liquidation-candidates');
       if (status !== undefined && status >= 300 && status < 500 && status !== 429)
-        throw new CandidatesApiRefusedError(status)
-      throw new CandidatesApiUnavailableError({ cause: fetched.error })
+        throw new CandidatesApiRefusedError(status);
+      throw new CandidatesApiUnavailableError({ cause: fetched.error });
     }
-    const body = fetched.data
+    const body = fetched.data;
 
     const nextCursor =
-      typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null
-    if (!Array.isArray(body.data)) throw new MalformedPageError('liquidation-candidates')
-    return { cursor: nextCursor, data: body.data }
-  }
+      typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null;
+    if (!Array.isArray(body.data)) throw new MalformedPageError('liquidation-candidates');
+    return { cursor: nextCursor, data: body.data };
+  };
 }

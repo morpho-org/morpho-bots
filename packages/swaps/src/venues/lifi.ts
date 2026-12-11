@@ -1,19 +1,19 @@
-import { getAddress, isHex } from 'viem'
+import { getAddress, isHex } from 'viem';
 
-import type { RateLimitedClient } from '../http-client'
-import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../types'
+import type { RateLimitedClient } from '../http-client';
+import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../types';
 
-import { BPS, LIFI_BASE_URL, LIFI_INTEGRATOR, PROBE_TAKER } from '../constants'
-import { QuoteError } from '../errors'
+import { BPS, LIFI_BASE_URL, LIFI_INTEGRATOR, PROBE_TAKER } from '../constants';
+import { QuoteError } from '../errors';
 
-type LiFiEntry = { baseUrl?: string }
+type LiFiEntry = { baseUrl?: string };
 
 // Subset of the LiFi `/quote` response we consume. `transactionRequest` follows the Ethereum JSON-RPC
 // tx shape, so `value` is a hex string ("0x0") — unlike 0x's decimal `transaction.value`.
 type LiFiQuote = {
-  estimate?: { approvalAddress?: string; toAmount?: string; toAmountMin?: string }
-  transactionRequest?: { to?: string; data?: string; value?: string }
-}
+  estimate?: { approvalAddress?: string; toAmount?: string; toAmountMin?: string };
+  transactionRequest?: { to?: string; data?: string; value?: string };
+};
 
 /**
  * Quotes LiFi via the one-step `/quote` endpoint, which returns ready-to-use `transactionRequest`
@@ -32,7 +32,7 @@ type LiFiQuote = {
 export async function quoteLifi(
   client: RateLimitedClient,
   entry: LiFiEntry,
-  params: QuoteParameters
+  params: QuoteParameters,
 ): Promise<Swap> {
   const json = await client.getJson<LiFiQuote>({
     venue: 'lifi',
@@ -46,19 +46,19 @@ export async function quoteLifi(
       fromAddress: params.executor,
       slippage: (params.slippageBps / Number(BPS)).toString(),
       skipSimulation: 'true',
-      integrator: LIFI_INTEGRATOR
-    }
-  })
+      integrator: LIFI_INTEGRATOR,
+    },
+  });
 
   if (
     !json.estimate?.approvalAddress ||
     !json.transactionRequest?.to ||
     !json.transactionRequest.data
   ) {
-    throw new QuoteError('no_route', 'lifi: no route for this pair/size')
+    throw new QuoteError('no_route', 'lifi: no route for this pair/size');
   }
   if (!isHex(json.transactionRequest.data)) {
-    throw new QuoteError('api_error', 'lifi: transactionRequest.data is not hex')
+    throw new QuoteError('api_error', 'lifi: transactionRequest.data is not hex');
   }
 
   return {
@@ -69,8 +69,8 @@ export async function quoteLifi(
     amountIn: { source: 'fixed', value: params.amountIn },
     expectedAmountOut: BigInt(json.estimate.toAmount ?? '0'),
     amountOutMinimum: BigInt(json.estimate.toAmountMin ?? '0'),
-    minOutSource: 'venue'
-  }
+    minOutSource: 'venue',
+  };
 }
 
 /**
@@ -82,7 +82,7 @@ export async function quoteLifi(
 export async function priceLifi(
   client: RateLimitedClient,
   entry: LiFiEntry,
-  params: PriceParameters
+  params: PriceParameters,
 ): Promise<PriceQuote> {
   const json = await client.getJson<LiFiQuote>({
     venue: 'lifi',
@@ -96,11 +96,11 @@ export async function priceLifi(
       fromAddress: PROBE_TAKER,
       slippage: '0',
       skipSimulation: 'true',
-      integrator: LIFI_INTEGRATOR
-    }
-  })
+      integrator: LIFI_INTEGRATOR,
+    },
+  });
 
   if (!json.estimate?.toAmount)
-    throw new QuoteError('no_route', 'lifi: no route for this pair/size')
-  return { expectedAmountOut: BigInt(json.estimate.toAmount) }
+    throw new QuoteError('no_route', 'lifi: no route for this pair/size');
+  return { expectedAmountOut: BigInt(json.estimate.toAmount) };
 }

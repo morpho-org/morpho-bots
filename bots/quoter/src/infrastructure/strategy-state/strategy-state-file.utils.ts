@@ -1,11 +1,11 @@
-import { readdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { readdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
-import { StrategyStateVersionError } from '../../errors'
+import { StrategyStateVersionError } from '../../errors';
 
 /** Ownership state an earlier, pre-kernel version wrote, one file per strategy. */
-const LEGACY_STATE_FILE = /^0x[0-9a-f]{64}\.json$/
+const LEGACY_STATE_FILE = /^0x[0-9a-f]{64}\.json$/;
 
 /**
  * Resolves the directory holding the kernel ledgers.
@@ -14,7 +14,7 @@ const LEGACY_STATE_FILE = /^0x[0-9a-f]{64}\.json$/
  */
 export const strategyStateDirectory = (override?: string) =>
   override ??
-  join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'morpho-quoter-bot')
+  join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'morpho-quoter-bot');
 
 /**
  * Refuses to start beside ownership state an earlier version wrote, whose groups no kernel owns.
@@ -22,12 +22,12 @@ export const strategyStateDirectory = (override?: string) =>
  * @throws `StrategyStateVersionError` when the directory is unreadable or holds a legacy file.
  */
 export const assertNoLegacyStrategyState = async (directory = strategyStateDirectory()) => {
-  let names: string[]
+  let names: string[];
   try {
-    names = await readdir(directory)
+    names = await readdir(directory);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw new StrategyStateVersionError()
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new StrategyStateVersionError();
   }
-  if (names.some(name => LEGACY_STATE_FILE.test(name))) throw new StrategyStateVersionError()
-}
+  if (names.some((name) => LEGACY_STATE_FILE.test(name))) throw new StrategyStateVersionError();
+};

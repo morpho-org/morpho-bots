@@ -1,17 +1,17 @@
-export { intentIdOf, parseIntentId, runIdAt } from './intent'
-export type { AuthoredPlan, FactNode, FactReading, KernelDomain } from './act'
-export { act, advance, factOf, kernelDomain, withdrawal } from './act'
-export { EvidenceDefectError } from './errors'
-export type { BackoffPolicy, Backoff, BackoffEvent, ExemptEnd, KeyBackoff } from './backoff'
-export { backoffWait, declareBackoff, isBackedOff, logBackoff } from './backoff'
-export type { LogSink } from './log'
-export type { KernelHealth, KernelView } from './view'
-export { declareHealth, declareView, isBusy, pendingFields } from './view'
-export type { HaltPolicyStep } from './halt-policy'
-export { declareHaltPolicy } from './halt-policy'
-export type { WorkflowEvent, WorkflowOptions } from './workflow'
-export { declareWorkflow } from './workflow'
-export type { Bot, KernelHandle } from './bot'
-export { defineBot } from './bot'
-export type { KeyPhase, PrepareOutcome, PrepareRequest, Task, TaskEvent, TaskPhase } from './tasks'
-export { declarePhase, logTasks, tasks, task } from './tasks'
+export { intentIdOf, parseIntentId, runIdAt } from './intent';
+export type { AuthoredPlan, FactNode, FactReading, KernelDomain } from './act';
+export { act, advance, factOf, kernelDomain, withdrawal } from './act';
+export { EvidenceDefectError } from './errors';
+export type { BackoffPolicy, Backoff, BackoffEvent, ExemptEnd, KeyBackoff } from './backoff';
+export { backoffWait, declareBackoff, isBackedOff, logBackoff } from './backoff';
+export type { LogSink } from './log';
+export type { KernelHealth, KernelView } from './view';
+export { declareHealth, declareView, isBusy, pendingFields } from './view';
+export type { HaltPolicyStep } from './halt-policy';
+export { declareHaltPolicy } from './halt-policy';
+export type { WorkflowEvent, WorkflowOptions } from './workflow';
+export { declareWorkflow } from './workflow';
+export type { Bot, KernelHandle } from './bot';
+export { defineBot } from './bot';
+export type { KeyPhase, PrepareOutcome, PrepareRequest, Task, TaskEvent, TaskPhase } from './tasks';
+export { declarePhase, logTasks, tasks, task } from './tasks';

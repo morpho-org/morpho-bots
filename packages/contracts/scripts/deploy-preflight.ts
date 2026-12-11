@@ -1,27 +1,27 @@
-import type { Address, Client, Hex } from 'viem'
+import type { Address, Client, Hex } from 'viem';
 
-import { assertCurrentChain, formatGwei } from 'viem'
+import { assertCurrentChain, formatGwei } from 'viem';
 import {
   estimateFeesPerGas,
   estimateGas,
   getBalance,
   getChainId,
-  getTransactionCount
-} from 'viem/actions'
+  getTransactionCount,
+} from 'viem/actions';
 
 type Shortfall = {
-  account: Address
-  balance: bigint
-  gas: bigint
-  maxFeePerGas: bigint
-  chainId: number
-}
+  account: Address;
+  balance: bigint;
+  gas: bigint;
+  maxFeePerGas: bigint;
+  chainId: number;
+};
 
 /** A read behind the deploy's price failed; the message never carries the RPC's URL or reply. */
 class UnpricedDeployError extends Error {
   constructor(account: Address) {
-    super(`Could not price the deploy from ${account}: the deploy reverts or an RPC read failed`)
-    this.name = 'UnpricedDeployError'
+    super(`Could not price the deploy from ${account}: the deploy reverts or an RPC read failed`);
+    this.name = 'UnpricedDeployError';
   }
 }
 
@@ -29,9 +29,9 @@ class UnpricedDeployError extends Error {
 class UnderfundedDeployerError extends Error {
   constructor({ account, balance, gas, maxFeePerGas, chainId }: Shortfall) {
     super(
-      `Deployer ${account} holds ${balance} wei, needs at least ${gas * maxFeePerGas} wei (${gas} gas at ${formatGwei(maxFeePerGas)} gwei) on chain ${chainId}`
-    )
-    this.name = 'UnderfundedDeployerError'
+      `Deployer ${account} holds ${balance} wei, needs at least ${gas * maxFeePerGas} wei (${gas} gas at ${formatGwei(maxFeePerGas)} gwei) on chain ${chainId}`,
+    );
+    this.name = 'UnderfundedDeployerError';
   }
 }
 
@@ -44,19 +44,19 @@ class UnderfundedDeployerError extends Error {
  */
 export const preflightDeploy = async (
   client: Client,
-  { account, to, data }: { account: Address; to: Address; data: Hex }
+  { account, to, data }: { account: Address; to: Address; data: Hex },
 ) => {
   const [gas, { maxFeePerGas, maxPriorityFeePerGas }, balance, nonce, chainId] = await Promise.all([
     estimateGas(client, { account, to, data }),
     estimateFeesPerGas(client),
     getBalance(client, { address: account }),
     getTransactionCount(client, { address: account, blockTag: 'pending' }),
-    getChainId(client)
+    getChainId(client),
   ]).catch(() => {
-    throw new UnpricedDeployError(account)
-  })
-  assertCurrentChain({ chain: client.chain, currentChainId: chainId })
+    throw new UnpricedDeployError(account);
+  });
+  assertCurrentChain({ chain: client.chain, currentChainId: chainId });
   if (balance < gas * maxFeePerGas)
-    throw new UnderfundedDeployerError({ account, balance, gas, maxFeePerGas, chainId })
-  return { to, data, gas, maxFeePerGas, maxPriorityFeePerGas, nonce, chainId }
-}
+    throw new UnderfundedDeployerError({ account, balance, gas, maxFeePerGas, chainId });
+  return { to, data, gas, maxFeePerGas, maxPriorityFeePerGas, nonce, chainId };
+};

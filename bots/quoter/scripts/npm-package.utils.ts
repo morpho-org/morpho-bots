@@ -1,16 +1,16 @@
-import { NpmPackFailedError } from './errors'
+import { NpmPackFailedError } from './errors';
 
 /** Published npm package name, the same as the private workspace package name. */
-export const NPM_PACKAGE_NAME = '@morpho-org/quoter'
+export const NPM_PACKAGE_NAME = '@morpho-org/quoter';
 
 /** Command name the published package installs on the consumer's PATH. */
-const NPM_BIN_NAME = 'morpho-quoter'
+const NPM_BIN_NAME = 'morpho-quoter';
 
 /** Bundle filename inside the staged package; the manifest's only shipped code file. */
-export const NPM_BUNDLE_FILENAME = `${NPM_BIN_NAME}.js`
+export const NPM_BUNDLE_FILENAME = `${NPM_BIN_NAME}.js`;
 
 /** Shebang the staged bundle must open with so npm bin installation produces a runnable command. */
-const NPM_BUNDLE_SHEBANG = '#!/usr/bin/env node\n'
+const NPM_BUNDLE_SHEBANG = '#!/usr/bin/env node\n';
 
 /**
  * Release or prerelease semver without build metadata, e.g. `1.2.3` or `1.2.3-rc.1`. Per the
@@ -18,7 +18,7 @@ const NPM_BUNDLE_SHEBANG = '#!/usr/bin/env node\n'
  * `1.2.3-01` at publish time, so staging rejects them too).
  */
 const SEMVER_PATTERN =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
 
 /**
  * Validates the workspace manifest version that stamps the published package.
@@ -29,11 +29,11 @@ const SEMVER_PATTERN =
 export const assertPublishableVersion = (version: unknown): string => {
   if (typeof version !== 'string' || !SEMVER_PATTERN.test(version)) {
     throw new NpmPackFailedError(
-      'package.json#version must be plain semver (for example 0.1.0) to stage the npm package'
-    )
+      'package.json#version must be plain semver (for example 0.1.0) to stage the npm package',
+    );
   }
-  return version
-}
+  return version;
+};
 
 /**
  * Validates that the built bundle can serve as the published npm `bin` entry.
@@ -44,11 +44,11 @@ export const assertPublishableVersion = (version: unknown): string => {
 export const assertBinBundle = (source: string): string => {
   if (!source.startsWith(NPM_BUNDLE_SHEBANG)) {
     throw new NpmPackFailedError(
-      'bundle must start with the `#!/usr/bin/env node` shebang; rebuild with scripts/build.ts'
-    )
+      'bundle must start with the `#!/usr/bin/env node` shebang; rebuild with scripts/build.ts',
+    );
   }
-  return source
-}
+  return source;
+};
 
 /**
  * Builds the manifest of the published npm package.
@@ -71,10 +71,10 @@ export const buildNpmPackageManifest = (version: string) => ({
   repository: {
     type: 'git' as const,
     url: 'git+https://github.com/morpho-org/morpho-bots.git',
-    directory: 'bots/quoter'
+    directory: 'bots/quoter',
   },
   homepage: 'https://github.com/morpho-org/morpho-bots/tree/main/bots/quoter#readme',
   bugs: 'https://github.com/morpho-org/morpho-bots/issues',
   keywords: ['morpho', 'midnight', 'quoter', 'market-maker', 'cli', 'base'],
-  publishConfig: { access: 'public' as const }
-})
+  publishConfig: { access: 'public' as const },
+});

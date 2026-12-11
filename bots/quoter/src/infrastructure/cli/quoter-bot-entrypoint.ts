@@ -1,17 +1,19 @@
-import { SignerAccountError } from '@repo/kit'
+import { NamedRpcSourceConfigError, SignerAccountError } from '@repo/kit';
 
-import type { MonitoringEvent } from '../../application/monitoring/monitoring-event'
-import type { CliRuntimeOptions } from './cli'
+import type { MonitoringEvent } from '../../application/monitoring/monitoring-event';
+import type { CliRuntimeOptions } from './cli';
 
-import { isShippableRecord } from '../../application/monitoring/monitoring-event'
-import { operatorErrorName } from '../../application/monitoring/operator-error-name.utils'
-import { terminalMonitoringEvents } from '../../application/monitoring/terminal-monitoring.utils'
+import { isShippableRecord } from '../../application/monitoring/monitoring-event';
+import { operatorErrorName } from '../../application/monitoring/operator-error-name.utils';
+import { terminalMonitoringEvents } from '../../application/monitoring/terminal-monitoring.utils';
 import {
   InflowReturnFailedError,
   OfferInvalidationFailedError,
   QuoterRunFailedError,
   StartupCleanupFailedError,
   SafeProviderError,
+  ProviderReadError,
+  ProviderResponseError,
   SetupFailedError,
   ConfigFileError,
   ConfigValidationError,
@@ -19,39 +21,42 @@ import {
   LadderConfigurationError,
   StrategyStateVersionError,
   QuoterTransactionError,
-  CliUsageError
-} from '../../errors'
-import { createCliLogger } from './cli-logger.utils'
+  CliUsageError,
+} from '../../errors';
+import { createCliLogger } from './cli-logger.utils';
 
 type QuoterBotApplication = {
-  run(argv: readonly string[], runtime?: CliRuntimeOptions): Promise<unknown>
-}
-type EntrypointOutput = { writeOut(value: string): void; writeError(value: string): void }
+  run(argv: readonly string[], runtime?: CliRuntimeOptions): Promise<unknown>;
+};
+type EntrypointOutput = { writeOut(value: string): void; writeError(value: string): void };
 type EntrypointObservability = {
-  record(value: unknown): void
-  unexpected(error: unknown, origin: 'entrypoint'): void
-}
+  record(value: unknown): void;
+  unexpected(error: unknown, origin: 'entrypoint'): void;
+};
 
 const REPORTED_ERRORS = [
   QuoterRunFailedError,
   StartupCleanupFailedError,
   OfferInvalidationFailedError,
   InflowReturnFailedError,
-  SetupFailedError
-] as const
+  SetupFailedError,
+] as const;
 
 const failureDetails = (error: unknown) => {
   for (const reported of REPORTED_ERRORS) {
-    if (error instanceof reported) return error.report
+    if (error instanceof reported) return error.report;
   }
-  return undefined
-}
+  return undefined;
+};
 
 const failureMessage = (error: unknown) => {
+  if (error instanceof ProviderReadError || error instanceof ProviderResponseError)
+    return `${error.message}: ${error.operation}`;
   if (
     error instanceof CliUsageError ||
     error instanceof ConfigFileError ||
     error instanceof ConfigValidationError ||
+    error instanceof NamedRpcSourceConfigError ||
     error instanceof SignerAccountError ||
     error instanceof QuoterTransactionError ||
     error instanceof SafeProviderError ||
@@ -59,11 +64,11 @@ const failureMessage = (error: unknown) => {
     error instanceof LadderConfigurationError ||
     error instanceof StrategyStateVersionError
   ) {
-    return error.message
+    return error.message;
   }
-  if (error instanceof Error && failureDetails(error) !== undefined) return error.message
-  return operatorErrorName(error)
-}
+  if (error instanceof Error && failureDetails(error) !== undefined) return error.message;
+  return operatorErrorName(error);
+};
 
 /**
  * Runs one quoter-bot CLI invocation and maps sanitized output to a process exit contract.
@@ -80,52 +85,62 @@ export const runQuoterBotEntrypoint = async (
   {
     output,
     runtime = {},
-    observability
+    observability,
   }: {
-    output: EntrypointOutput
-    runtime?: Pick<CliRuntimeOptions, 'signal'>
-    observability?: EntrypointObservability
-  }
+    output: EntrypointOutput;
+    runtime?: Pick<CliRuntimeOptions, 'signal'>;
+    observability?: EntrypointObservability;
+  },
 ) => {
-  const optionDelimiter = argv.indexOf('--')
+  const optionDelimiter = argv.indexOf('--');
   const json = argv
     .slice(0, optionDelimiter === -1 ? undefined : optionDelimiter)
-    .includes('--json')
-  const logger = createCliLogger(output, { json, errorEvent: 'quoter-bot.error' })
+    .includes('--json');
+  const logger = createCliLogger(output, { json, errorEvent: 'quoter-bot.error' });
   try {
     const result = await application.run(argv, {
       ...runtime,
-      writeEvent: value => {
-        if (isShippableRecord(value)) observability?.record(value)
-        logger.result(value)
+      writeEvent: (value) => {
+        if (isShippableRecord(value)) observability?.record(value);
+        logger.result(value);
       },
       // A one-shot setup check's records reach the sinks without joining its stdout report.
-      observeRecord: value => {
-        if (isShippableRecord(value)) observability?.record(value)
-      }
-    })
-    logger.result(result)
-    return 0
+      observeRecord: (value) => {
+        if (isShippableRecord(value)) observability?.record(value);
+      },
+    });
+    logger.result(result);
+    return 0;
   } catch (error) {
     if (runtime.signal?.aborted === true && error instanceof Error && error.name === 'AbortError') {
-      return 0
+      return 0;
     }
-    const details = failureDetails(error)
+    const details = failureDetails(error);
     if (details !== undefined) {
       for (const event of terminalMonitoringEvents(details, operatorErrorName(error))) {
-        observability?.record(event)
+        observability?.record(event);
       }
+    } else if (
+      error instanceof ConfigValidationError ||
+      error instanceof NamedRpcSourceConfigError
+    ) {
+      const event = {
+        event: 'bot.failed',
+        reason: 'configuration',
+        errorName: operatorErrorName(error),
+      } satisfies MonitoringEvent;
+      observability?.record(event);
     } else if (error instanceof SignerAccountError || error instanceof QuoterTransactionError) {
       const event = {
         event: 'bot.failed',
         reason: error instanceof SignerAccountError ? 'signer-account' : 'signer-transaction',
-        errorName: operatorErrorName(error)
-      } satisfies MonitoringEvent
-      observability?.record(event)
+        errorName: operatorErrorName(error),
+      } satisfies MonitoringEvent;
+      observability?.record(event);
     } else {
-      observability?.unexpected(error, 'entrypoint')
+      observability?.unexpected(error, 'entrypoint');
     }
-    logger.error(failureMessage(error), details)
-    return 1
+    logger.error(failureMessage(error), details);
+    return 1;
   }
-}
+};

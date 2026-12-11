@@ -1,7 +1,7 @@
 # Runs the per-chain blue-liquidation bots. Borrower candidates come from the Morpho API, so there is
 # no indexer or database to run. The bots' build context is the repo root so the Bun workspace
-# (packages/*) resolves — see Dockerfile. Set the chainId-suffixed RPCs (RPC_URL_8453, RPC_URL_4663),
-# a LIQUIDATOR_PRIVATE_KEY and a MORPHO_API_KEY (a Morpho partner API key). MAX_FEE_GWEI,
+# (packages/*) resolves — see Dockerfile. Set chainId-suffixed URL or named RPC source inputs, a
+# LIQUIDATOR_PRIVATE_KEY and a MORPHO_API_KEY (a Morpho partner API key). MAX_FEE_GWEI,
 # FINALITY_<id> and KERNEL_ENROLLMENT_<id> have no default: the bot refuses to start without them.
 # KERNEL_ENROLLMENT_<id> is `enrolling` on a chain's first start and `enrolled` after, so a lost
 # volume refuses to start instead of starting blank. Build with BUILD_REVISION=$(git rev-parse HEAD)
@@ -20,7 +20,13 @@ services:
       JOURNAL_RUN_CAP_BYTES: ${JOURNAL_RUN_CAP_BYTES:-1073741824}
       KERNEL_ENROLLMENT: ${KERNEL_ENROLLMENT_8453:?set KERNEL_ENROLLMENT_8453}
       MAX_FEE_GWEI: ${MAX_FEE_GWEI:?set MAX_FEE_GWEI}
-      RPC_URL: ${RPC_URL_8453:?set RPC_URL_8453}
+      RPC_URL: ${RPC_URL_8453:-}
+      RPC_URL_FALLBACK: ${RPC_URL_FALLBACK_8453:-}
+      RPC_PROVIDERS: ${RPC_PROVIDERS_8453:-}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY_8453:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL_8453:-}
+      ERPC_POOL: ${ERPC_POOL_8453:-}
+      ERPC_SECRET: ${ERPC_SECRET_8453:-}
       LIQUIDATOR_PRIVATE_KEY: ${LIQUIDATOR_PRIVATE_KEY:?set LIQUIDATOR_PRIVATE_KEY}
       EXECUTOOOR_ADDRESS: ${EXECUTOOOR_ADDRESS:-}
       # Venues are enabled by the presence of their API key (or ENABLE_LIFI=true — LiFi works
@@ -61,7 +67,13 @@ services:
       JOURNAL_RUN_CAP_BYTES: ${JOURNAL_RUN_CAP_BYTES:-1073741824}
       KERNEL_ENROLLMENT: ${KERNEL_ENROLLMENT_4663:?set KERNEL_ENROLLMENT_4663}
       MAX_FEE_GWEI: ${MAX_FEE_GWEI:?set MAX_FEE_GWEI}
-      RPC_URL: ${RPC_URL_4663:-https://rpc.mainnet.chain.robinhood.com}
+      RPC_URL: ${RPC_URL_4663:-}
+      RPC_URL_FALLBACK: ${RPC_URL_FALLBACK_4663:-}
+      RPC_PROVIDERS: ${RPC_PROVIDERS_4663:-}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY_4663:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL_4663:-}
+      ERPC_POOL: ${ERPC_POOL_4663:-}
+      ERPC_SECRET: ${ERPC_SECRET_4663:-}
       LIQUIDATOR_PRIVATE_KEY: ${LIQUIDATOR_PRIVATE_KEY:?set LIQUIDATOR_PRIVATE_KEY}
       EXECUTOOOR_ADDRESS: ${EXECUTOOOR_ADDRESS:-}
       ZEROX_API_KEY: ${ZEROX_API_KEY_4663:-}

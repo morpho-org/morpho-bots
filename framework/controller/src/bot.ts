@@ -11,9 +11,9 @@ import type {
   Runner,
   Samples,
   State,
-  Stream
-} from '@repo/engine'
-import type { KernelHead, KernelHostOptions, KernelNodes, KernelRequest } from '@repo/kernel'
+  Stream,
+} from '@repo/engine';
+import type { KernelHead, KernelHostOptions, KernelNodes, KernelRequest } from '@repo/kernel';
 
 import {
   createGraph,
@@ -22,26 +22,26 @@ import {
   GraphDefinitionError,
   keyedLevel,
   keyedMap,
-  lane
-} from '@repo/engine'
-import { declareKernelHost } from '@repo/kernel'
+  lane,
+} from '@repo/engine';
+import { declareKernelHost } from '@repo/kernel';
 
-import type { FactNode, KernelDomain } from './act'
-import type { LogSink } from './log'
-import type { KernelHealth, KernelView } from './view'
+import type { FactNode, KernelDomain } from './act';
+import type { LogSink } from './log';
+import type { KernelHealth, KernelView } from './view';
 
-import { kernelDomain } from './act'
-import { declareHealth, declareView } from './view'
+import { kernelDomain } from './act';
+import { declareHealth, declareView } from './view';
 
 /** Why one kernel takes one task family, which its refusal names. */
 const ONE_FAMILY =
-  'a family counts its own reservations, pending submissions and intent numbers, so two would share capacity unseen and could reuse intent ids'
+  'a family counts its own reservations, pending submissions and intent numbers, so two would share capacity unseen and could reuse intent ids';
 
 /** The refusal of `second`, a task family on the kernel `first` already reaches. */
 export const secondFamily = (second: Node<unknown>, first: Node<unknown>) =>
   new GraphDefinitionError(
-    `${second.id} is a second task family on the kernel ${first.id} reaches: ${ONE_FAMILY}`
-  )
+    `${second.id} is a second task family on the kernel ${first.id} reaches: ${ONE_FAMILY}`,
+  );
 
 /**
  * The bot's one kernel, its view `kernel.view` and its health `kernel.health`, whose handles exist
@@ -50,40 +50,44 @@ export const secondFamily = (second: Node<unknown>, first: Node<unknown>) =>
  * `requestsFrom` named and the `requests` `b.kernel` took, wherever in the declaration they came.
  */
 export type KernelHandle = Readonly<{
-  domain: KernelDomain<string>
-  nodes: KernelNodes
-  view: Node<KernelView>
-  health: Node<KernelHealth>
-  start: (runner: Runner) => Promise<void>
+  domain: KernelDomain<string>;
+  nodes: KernelNodes;
+  view: Node<KernelView>;
+  health: Node<KernelHealth>;
+  start: (runner: Runner) => Promise<void>;
   /**
    * Names the node the kernel's one task family writes its acts to.
    * @throws GraphDefinitionError - for a second family ({@link secondFamily}), or once the
    * declaration has returned.
    */
-  requestsFrom: (node: Stream<KernelRequest>) => void
-}>
+  requestsFrom: (node: Stream<KernelRequest>) => void;
+}>;
 
-type Streams = Record<string, Stream<unknown>>
+type Streams = Record<string, Stream<unknown>>;
 type Requested<R extends Streams> = {
-  [K in keyof R]: R[K] extends Stream<infer T> ? Every<T> : never
-}
+  [K in keyof R]: R[K] extends Stream<infer T> ? Every<T> : never;
+};
 
-type Sampled = Record<string, Node<unknown>>
+type Sampled = Record<string, Node<unknown>>;
 
-const KERNEL_STATE_SAMPLE = 'state'
+const KERNEL_STATE_SAMPLE = 'state';
 
 type SourceSpec<T, S extends Sampled> = Readonly<{
-  level: string
-  at: 'head' | Readonly<{ everyMs: number }>
+  level: string;
+  /**
+   * `'head'` requests a read at every kernel head, `'tip'` only at the head each poll's walk ended
+   * on (`kernel.nodes.tips`), so a catch-up over many blocks reads once, at its last.
+   */
+  at: 'head' | 'tip' | Readonly<{ everyMs: number }>;
   /** How many reads may wait behind the one in flight. */
-  queue: number
+  queue: number;
   /** How long a read's keys hold, from when the read started: its write's expiry is no later. */
-  validForMs: number
-  samples?: S
+  validForMs: number;
+  samples?: S;
   /** Where each landed read is logged as `source.read`. */
-  logger: LogSink
-  read: (head: KernelHead, now: () => number, samples: Samples<S>) => Promise<KeyedWrite<T>>
-}>
+  logger: LogSink;
+  read: (head: KernelHead, now: () => number, samples: Samples<S>) => Promise<KeyedWrite<T>>;
+}>;
 
 /**
  * Declares a bot's graph. Each helper declares plain engine nodes under the ids its TSDoc names and
@@ -91,9 +95,9 @@ type SourceSpec<T, S extends Sampled> = Readonly<{
  */
 export type Bot = Readonly<{
   /** The escape hatch: `body` declares on the engine's builder, taking and returning handles. */
-  raw: <R>(body: (g: GraphBuilder) => R) => R
+  raw: <R>(body: (g: GraphBuilder) => R) => R;
   /** `requests` are the nodes besides the task family's that write the kernel. */
-  kernel: (options: Omit<KernelHostOptions, 'facts'>) => KernelHandle
+  kernel: (options: Omit<KernelHostOptions, 'facts'>) => KernelHandle;
   /**
    * The effect `id` on lane `id`, writing `${id}.reads` folded into `level`; `everyMs` adds
    * `${level}.interval` and `${level}.due`. Reads run one at a time in head order, each landed one
@@ -103,18 +107,18 @@ export type Bot = Readonly<{
    */
   source: <T, S extends Sampled = {}>(
     id: string,
-    spec: SourceSpec<T, S>
-  ) => Readonly<{ writes: Stream<KeyedWrite<T>>; level: State<Keyed<T>> }>
+    spec: SourceSpec<T, S>,
+  ) => Readonly<{ writes: Stream<KeyedWrite<T>>; level: State<Keyed<T>> }>;
   /** A {@link keyedMap} registered with the kernel as a fact. */
   fact: <I, O, W extends Record<string, Latest<unknown>> = {}>(
     id: string,
-    parameters: KeyedMapParameters<I, O, W>
-  ) => FactNode<string, O>
+    parameters: KeyedMapParameters<I, O, W>,
+  ) => FactNode<string, O>;
   /** A {@link keyedMap} that does not register a fact. */
   derive: <I, O, W extends Record<string, Latest<unknown>> = {}>(
     id: string,
-    parameters: KeyedMapParameters<I, O, W>
-  ) => Node<Keyed<O>>
+    parameters: KeyedMapParameters<I, O, W>,
+  ) => Node<Keyed<O>>;
   /**
    * The effect `id`: every write of each node in `on`, by its name there, read beside `samples`. An
    * async `handle` is awaited, so its rejection fails the graph as a throw does.
@@ -122,29 +126,29 @@ export type Bot = Readonly<{
   sink: <R extends Streams, S extends Record<string, Node<unknown>> = {}>(
     id: string,
     spec: Readonly<{
-      on: R
-      samples?: S
+      on: R;
+      samples?: S;
       /** The engine's `EffectSpec.finishOnStop`: only for a sink with no side effect on funds. */
-      finishOnStop?: boolean
-      handle: (event: EffectRequest<Requested<R>>, samples: Samples<S>) => void | Promise<void>
-    }>
-  ) => void
-}>
+      finishOnStop?: boolean;
+      handle: (event: EffectRequest<Requested<R>>, samples: Samples<S>) => void | Promise<void>;
+    }>,
+  ) => void;
+}>;
 
-type Check = (graph: Graph) => void
+type Check = (graph: Graph) => void;
 
-const checks = new WeakMap<Bot, Check[]>()
+const checks = new WeakMap<Bot, Check[]>();
 
 /** Registers a check the bot's graph must pass when it is built; it throws to refuse the graph. */
 export const onBuild = (b: Bot, check: Check) => {
-  checks.get(b)!.push(check)
-}
+  checks.get(b)!.push(check);
+};
 
 /** `write` expiring no later than `expiry`; a failed write carries no keys to expire. */
 const expiringBy = <T>(write: KeyedWrite<T>, expiry: number): KeyedWrite<T> =>
   write.coverage === 'complete' || write.coverage === 'carried'
     ? { ...write, expiry: Math.min(write.expiry ?? expiry, expiry) }
-    : write
+    : write;
 
 /** Emits a head once the last read landed and `everyMs` passed since it started. */
 const dueEvery = (
@@ -153,23 +157,23 @@ const dueEvery = (
   {
     everyMs,
     heads,
-    writes
-  }: { everyMs: number; heads: Stream<KernelHead>; writes: Stream<unknown> }
+    writes,
+  }: { everyMs: number; heads: Stream<KernelHead>; writes: Stream<unknown> },
 ) => {
-  const due = g.node<KernelHead>(`${level}.due`)
+  const due = g.node<KernelHead>(`${level}.due`);
   g.fold(`${level}.interval`, {
     reads: { head: every(heads), read: every(writes) },
     emits: [due],
     initial: { readAt: undefined as number | undefined, reading: false },
     applyInput: (state, input) => {
-      if (input.from === 'read') return { state: { ...state, reading: false } }
-      const waiting = state.readAt !== undefined && input.stamp.at - state.readAt < everyMs
-      if (state.reading || waiting) return { state }
-      return { state: { readAt: input.stamp.at, reading: true }, emit: [emitTo(due, input.value)] }
-    }
-  })
-  return due
-}
+      if (input.from === 'read') return { state: { ...state, reading: false } };
+      const waiting = state.readAt !== undefined && input.stamp.at - state.readAt < everyMs;
+      if (state.reading || waiting) return { state };
+      return { state: { readAt: input.stamp.at, reading: true }, emit: [emitTo(due, input.value)] };
+    },
+  });
+  return due;
+};
 
 /**
  * `declare` builds a bot on `b`; the result is its handles and the graph, built once every
@@ -179,19 +183,19 @@ const dueEvery = (
 export const defineBot =
   <O, R>(id: string, declare: (b: Bot, options: O) => R) =>
   (options: O): R & Readonly<{ graph: Graph }> => {
-    const { build, ...g } = createGraph(id)
-    const domain = kernelDomain(id)
-    let family: Stream<KernelRequest> | undefined
-    let host: ReturnType<typeof declareKernelHost> | undefined
-    let otherRequests: readonly Stream<KernelRequest>[] = []
-    let attached = false
-    const own: Check[] = []
+    const { build, ...g } = createGraph(id);
+    const domain = kernelDomain(id);
+    let family: Stream<KernelRequest> | undefined;
+    let host: ReturnType<typeof declareKernelHost> | undefined;
+    let otherRequests: readonly Stream<KernelRequest>[] = [];
+    let attached = false;
+    const own: Check[] = [];
     const b: Bot = {
-      raw: body => body(g),
+      raw: (body) => body(g),
       kernel: ({ requests = [], ...hosting }) => {
-        if (host) throw new GraphDefinitionError(`${id} declares its kernel twice`)
-        host = declareKernelHost(g, hosting)
-        otherRequests = requests
+        if (host) throw new GraphDefinitionError(`${id} declares its kernel twice`);
+        host = declareKernelHost(g, hosting);
+        otherRequests = requests;
         return {
           domain,
           nodes: host.nodes,
@@ -199,84 +203,84 @@ export const defineBot =
           health: declareHealth(g, 'kernel.health', {
             state: host.nodes.state,
             chain: {
-              chainId: hosting.config.chainId
-            }
+              chainId: hosting.config.chainId,
+            },
           }),
           start: host.start,
-          requestsFrom: node => {
+          requestsFrom: (node) => {
             if (attached)
               throw new GraphDefinitionError(
-                `${node.id} reaches the kernel of ${id} after its declaration returned`
-              )
-            if (family) throw secondFamily(node, family)
-            family = node
-          }
-        }
+                `${node.id} reaches the kernel of ${id} after its declaration returned`,
+              );
+            if (family) throw secondFamily(node, family);
+            family = node;
+          },
+        };
       },
       source: <T, S extends Sampled>(sourceId: string, spec: SourceSpec<T, S>) => {
-        if (!host) throw new GraphDefinitionError(`${id} declares ${sourceId} before its kernel`)
+        if (!host) throw new GraphDefinitionError(`${id} declares ${sourceId} before its kernel`);
         if (!Number.isSafeInteger(spec.validForMs) || spec.validForMs <= 0)
-          throw new GraphDefinitionError(`${sourceId} needs a positive safe integer validForMs`)
+          throw new GraphDefinitionError(`${sourceId} needs a positive safe integer validForMs`);
         if (spec.samples && KERNEL_STATE_SAMPLE in spec.samples)
           throw new GraphDefinitionError(
-            `${sourceId} samples ${KERNEL_STATE_SAMPLE}, which it keeps for the kernel's state`
-          )
-        const { heads, state } = host.nodes
-        const writes = g.node<KeyedWrite<T>>(`${sourceId}.reads`)
-        const level = keyedLevel(g, spec.level, writes)
+            `${sourceId} samples ${KERNEL_STATE_SAMPLE}, which it keeps for the kernel's state`,
+          );
+        const { heads, tips, state } = host.nodes;
+        const writes = g.node<KeyedWrite<T>>(`${sourceId}.reads`);
+        const level = keyedLevel(g, spec.level, writes);
         const requests: Readonly<Record<string, Every<KernelHead>>> =
-          spec.at === 'head'
-            ? { head: every(heads) }
-            : { due: every(dueEvery(g, spec.level, { everyMs: spec.at.everyMs, heads, writes })) }
+          typeof spec.at === 'string'
+            ? { head: every(spec.at === 'tip' ? tips : heads) }
+            : { due: every(dueEvery(g, spec.level, { everyMs: spec.at.everyMs, heads, writes })) };
         g.effect(sourceId, {
           requests,
           samples: { ...spec.samples, [KERNEL_STATE_SAMPLE]: state },
           results: writes,
           lane: lane(sourceId, { concurrency: 1, queue: spec.queue }),
-          latestOnly: spec.at === 'head',
+          latestOnly: typeof spec.at === 'string',
           handle: async ({ from, value: head }, context) => {
-            const startedAt = context.now()
-            const current = context.samples[KERNEL_STATE_SAMPLE]().head
+            const startedAt = context.now();
+            const current = context.samples[KERNEL_STATE_SAMPLE]().head;
             if (from === 'head' && (current?.number !== head.number || current.hash !== head.hash))
-              return
+              return;
             const samples = Object.fromEntries(
-              Object.entries(context.samples).filter(([name]) => name !== KERNEL_STATE_SAMPLE)
-            ) as Samples<S>
-            const at = from === 'head' ? head : (current ?? head)
-            const write = await spec.read(at, context.now, samples)
+              Object.entries(context.samples).filter(([name]) => name !== KERNEL_STATE_SAMPLE),
+            ) as Samples<S>;
+            const at = from === 'head' ? head : (current ?? head);
+            const write = await spec.read(at, context.now, samples);
             spec.logger.info('source.read', {
               source: sourceId,
               block: at.number,
               durationMs: context.now() - startedAt,
-              coverage: write.coverage
-            })
-            context.write(expiringBy(write, startedAt + spec.validForMs))
-          }
-        })
-        return { writes, level }
+              coverage: write.coverage,
+            });
+            context.write(expiringBy(write, startedAt + spec.validForMs));
+          },
+        });
+        return { writes, level };
       },
       fact: (factId, parameters) => domain.fact(keyedMap(g, factId, parameters)),
       derive: (deriveId, parameters) => keyedMap(g, deriveId, parameters),
       sink: (sinkId, spec) => {
         const on = Object.fromEntries(
-          Object.entries(spec.on).map(([name, node]) => [name, every(node)])
-        )
+          Object.entries(spec.on).map(([name, node]) => [name, every(node)]),
+        );
         g.effect(sinkId, {
           requests: on,
           ...(spec.samples && { samples: spec.samples }),
           ...(spec.finishOnStop && { finishOnStop: true }),
-          handle: (event, context) => spec.handle(event as never, context.samples as never)
-        })
-      }
-    }
-    checks.set(b, own)
-    const result = declare(b, options)
+          handle: (event, context) => spec.handle(event as never, context.samples as never),
+        });
+      },
+    };
+    checks.set(b, own);
+    const result = declare(b, options);
     host?.attach({
       requests: [...(family ? [family] : []), ...otherRequests],
-      facts: domain.facts()
-    })
-    attached = true
-    const graph = build()
-    for (const check of own) check(graph)
-    return { ...result, graph }
-  }
+      facts: domain.facts(),
+    });
+    attached = true;
+    const graph = build();
+    for (const check of own) check(graph);
+    return { ...result, graph };
+  };

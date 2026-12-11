@@ -100,17 +100,17 @@ Assumptions and posture:
 
 ## Configuration
 
-In-container env vars are unsuffixed. The `_<chainId>` suffix is an operator-side convention used by
-docker-compose, and it covers every per-chain input: `RPC_URL_<id>`,
-`RPC_URL_FALLBACK_<id>`, `VAULT_WHITELIST_<id>`, `MAX_FEE_GWEI_<id>`, `KERNEL_ENROLLMENT_<id>`,
-`STRATEGY_<id>`, `DRY_RUN_<id>`,
-`BETTERSTACK_HEARTBEAT_URL_<id>`, and the four tuning knobs `REALLOCATION_INTERVAL_MS_<id>`,
-`MIN_APY_DELTA_BIPS_<id>`, `MIN_UTILIZATION_DELTA_BIPS_<id>`, `ALLOW_IDLE_REALLOCATION_<id>` — so chains can be tuned independently. `REALLOCATOR_PRIVATE_KEY` is shared, unsuffixed.
+In-container env vars are unsuffixed. Docker Compose suffixes every per-chain input with
+`_<chainId>`. This includes every [RPC source setting](../../packages/kit/RPC-SOURCES.md), plus
+`VAULT_WHITELIST_<id>`, `FINALITY_<id>`, `MAX_FEE_GWEI_<id>`, `KERNEL_ENROLLMENT_<id>`,
+`STRATEGY_<id>`, `DRY_RUN_<id>`, and `BETTERSTACK_HEARTBEAT_URL_<id>`. The four tuning knobs are also per-chain:
+`REALLOCATION_INTERVAL_MS_<id>`, `MIN_APY_DELTA_BIPS_<id>`, `MIN_UTILIZATION_DELTA_BIPS_<id>`, and
+`ALLOW_IDLE_REALLOCATION_<id>`. `REALLOCATOR_PRIVATE_KEY` is shared and unsuffixed.
 
 | Var                                                       | Required | Default     | Notes                                                                                                                                             |
 | --------------------------------------------------------- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `CHAIN_ID`                                                | yes      | —           | 1 or 8453                                                                                                                                         |
-| `RPC_URL`                                                 | yes      | —           | reads, simulation, sends                                                                                                                          |
+| `RPC_URL`                                                 | cond.    | —           | reads, simulation, sends; required unless [`RPC_PROVIDERS`](../../packages/kit/RPC-SOURCES.md) selects named sources                              |
 | `RPC_URL_FALLBACK`                                        | no       | —           | failover endpoint                                                                                                                                 |
 | `REALLOCATOR_PRIVATE_KEY`                                 | yes      | —           | allocator EOA                                                                                                                                     |
 | `VAULT_WHITELIST`                                         | yes      | —           | comma-separated vault addresses; deduplicated, non-empty                                                                                          |

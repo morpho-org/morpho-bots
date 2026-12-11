@@ -1,21 +1,21 @@
-import type { Data } from '@repo/engine'
+import type { Data } from '@repo/engine';
 
-import { decode, encode } from '@repo/engine'
-import { TRANSACTION_KERNEL_RESERVATIONS } from '@repo/kit'
-import { tryCatch } from '@repo/utils'
-import { getAddress, parseEther, parseGwei } from 'viem'
-import { describe, expect, it } from 'vitest'
+import { decode, encode } from '@repo/engine';
+import { TRANSACTION_KERNEL_RESERVATIONS } from '@repo/kit';
+import { tryCatch } from '@repo/utils';
+import { getAddress, parseEther, parseGwei } from 'viem';
+import { describe, expect, it } from 'vitest';
 
-import { loadConfig } from '../src/config'
+import { loadConfig } from '../src/config';
 import {
   LISTED_MARKETS_MAX_AGE_MS,
   TOKEN_PRICES_REFRESH_MS,
-  TOKEN_PRICES_VALID_MS
-} from '../src/constants'
-import { InvalidSettingsError } from '../src/errors'
-import { liquidatorAccount } from '../src/kernel'
-import { liquidatorSettings, parseLiquidatorSettings } from '../src/settings'
-import { testSettings } from './scenario/bot'
+  TOKEN_PRICES_VALID_MS,
+} from '../src/constants';
+import { InvalidSettingsError } from '../src/errors';
+import { liquidatorAccount } from '../src/kernel';
+import { liquidatorSettings, parseLiquidatorSettings } from '../src/settings';
+import { testSettings } from './scenario/bot';
 
 const config = loadConfig({
   CHAIN_ID: '8453',
@@ -40,13 +40,13 @@ const config = loadConfig({
   BACKOFF_BASE_BLOCKS: '3',
   BACKOFF_MAX_BLOCKS: '96',
   ZEROX_API_KEY: 'zx-key',
-  ONEINCH_API_KEY: '1inch-key'
-})
-const account = liquidatorAccount(config).address
+  ONEINCH_API_KEY: '1inch-key',
+});
+const account = liquidatorAccount(config).address;
 
 describe('liquidatorSettings', () => {
   it('records what the live run builds its graph from, and survives the journal codec', () => {
-    const settings = liquidatorSettings(config, { account, runId: 'lq7f-0a1b2c3d' })
+    const settings = liquidatorSettings(config, { account, runId: 'lq7f-0a1b2c3d' });
     expect(settings).toStrictEqual({
       runId: 'lq7f-0a1b2c3d',
       chainId: 8453,
@@ -59,7 +59,7 @@ describe('liquidatorSettings', () => {
         maxSpendWei: parseEther('0.4'),
         maxGasLimit: 12_000_000n,
         finality: { depth: 12 },
-        enrollment: 'enrolled'
+        enrollment: 'enrolled',
       },
       worldValidMs: config.worldValidMs,
       sendLifeMs: config.sendLifeMs,
@@ -70,34 +70,34 @@ describe('liquidatorSettings', () => {
       venues: config.venues.enabled,
       venue: { concurrency: 4, budget: { calls: 7, perMs: 1_000 } },
       maxReservations: TRANSACTION_KERNEL_RESERVATIONS,
-      backoff: { baseBlocks: 3, maxBlocks: 96 }
-    })
-    expect(settings.venues).toStrictEqual(expect.arrayContaining(['0x', '1inch']))
-    expect(parseLiquidatorSettings(decode(encode(settings as Data)))).toStrictEqual(settings)
-  })
-})
+      backoff: { baseBlocks: 3, maxBlocks: 96 },
+    });
+    expect(settings.venues).toStrictEqual(expect.arrayContaining(['0x', '1inch']));
+    expect(parseLiquidatorSettings(decode(encode(settings as Data)))).toStrictEqual(settings);
+  });
+});
 
 describe('parseLiquidatorSettings', () => {
   it('accepts rialto as a venue', () => {
     expect(parseLiquidatorSettings({ ...testSettings(), venues: ['rialto'] }).venues).toEqual([
-      'rialto'
-    ])
-  })
+      'rialto',
+    ]);
+  });
 
   it('refuses unknown fields, at any depth, by name', () => {
-    const settings = testSettings()
+    const settings = testSettings();
     expect(() =>
       parseLiquidatorSettings({
         ...settings,
         privateKey: 'secret',
         kernel: { ...settings.kernel, rpcUrl: 'secret' },
-        sizing: { ...settings.sizing, apiKey: 'secret' }
-      })
-    ).toThrow(new InvalidSettingsError(['kernel.rpcUrl', 'sizing.apiKey', 'privateKey']))
-  })
+        sizing: { ...settings.sizing, apiKey: 'secret' },
+      }),
+    ).toThrow(new InvalidSettingsError(['kernel.rpcUrl', 'sizing.apiKey', 'privateKey']));
+  });
 
   it('refuses missing and malformed fields, naming each and echoing no value', () => {
-    const { sendLifeMs: _, ...settings } = testSettings()
+    const { sendLifeMs: _, ...settings } = testSettings();
     const { error } = tryCatch(() =>
       parseLiquidatorSettings({
         ...settings,
@@ -106,9 +106,9 @@ describe('parseLiquidatorSettings', () => {
         kernel: { ...settings.kernel, maxSpendWei: 0n },
         venues: ['0x', 'uniswap-v3'],
         minSurplusBps: 10_001,
-        backoff: { baseBlocks: 1, maxBlocks: Number(2n ** 60n) }
-      })
-    )
+        backoff: { baseBlocks: 1, maxBlocks: Number(2n ** 60n) },
+      }),
+    );
     expect(error).toStrictEqual(
       new InvalidSettingsError([
         'runId',
@@ -117,9 +117,9 @@ describe('parseLiquidatorSettings', () => {
         'sendLifeMs',
         'minSurplusBps',
         'venues.1',
-        'backoff.maxBlocks'
-      ])
-    )
-    expect(error?.message).not.toMatch(/secret|0x|uniswap/)
-  })
-})
+        'backoff.maxBlocks',
+      ]),
+    );
+    expect(error?.message).not.toMatch(/secret|0x|uniswap/);
+  });
+});

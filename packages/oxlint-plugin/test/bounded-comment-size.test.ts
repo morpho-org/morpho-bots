@@ -1,8 +1,8 @@
-import { boundedCommentSize } from '../src/bounded-comment-size'
-import { ruleTester } from './rule-tester'
+import { boundedCommentSize } from '../src/bounded-comment-size';
+import { ruleTester } from './rule-tester';
 
 const block = (lines: number, opening = '/*') =>
-  [opening, ...Array.from({ length: lines }, () => ' * Text here.'), ' */'].join('\n')
+  [opening, ...Array.from({ length: lines }, () => ' * Text here.'), ' */'].join('\n');
 
 ruleTester.run('bounded-comment-size', boundedCommentSize, {
   valid: [
@@ -26,49 +26,49 @@ ruleTester.run('bounded-comment-size', boundedCommentSize, {
       ' * @returns The result without modification.',
       ' * @throws When the read fails or times out.',
       ' */',
-      'export const load = (config, read) => read(config)'
-    ].join('\n')
+      'export const load = (config, read) => read(config)',
+    ].join('\n'),
   ],
   invalid: [
     {
       code: '// First\n// Second\n// Third\n// * @ts-expect-error: not a directive',
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }],
     },
-    ...['global allocation can go stale', 'oxlint does not type check this file'].map(first => ({
+    ...['global allocation can go stale', 'oxlint does not type check this file'].map((first) => ({
       code: `// ${first}\n// Second\n// Third\n// Fourth`,
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }],
     })),
     {
       code: '/* Copyright notices are written by the upstream project.\n * Second\n * Third\n * Fourth */',
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }],
     },
     {
       code: '// First\n  // Second\n\t// Third\n// Fourth',
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }],
     },
     {
       code: '// First\r\n// Second\r\n// Third\r\n// Fourth\r\nconst x = 1',
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }],
     },
     {
       code: '// First\n// Second\n//\n// Still one group',
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }],
     },
     {
       code: '// @generated\n// First\n// Second\n// Third\n// Fourth',
-      errors: [{ messageId: 'tooLong', line: 2, endLine: 5 }]
+      errors: [{ messageId: 'tooLong', line: 2, endLine: 5 }],
     },
     {
       code: '// First\n// Second\n// Third\n// Fourth\n// oxlint-disable-next-line no-undef\nmissing()',
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 4 }],
     },
     {
       code: block(4),
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 6 }]
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 6 }],
     },
     {
       code: block(46, '/**'),
-      errors: [{ messageId: 'tooLong', line: 1, endLine: 48 }]
-    }
-  ]
-})
+      errors: [{ messageId: 'tooLong', line: 1, endLine: 48 }],
+    },
+  ],
+});

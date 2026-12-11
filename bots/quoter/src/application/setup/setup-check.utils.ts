@@ -1,9 +1,9 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import { isAddress, isAddressEqual } from 'viem'
+import { isAddress, isAddressEqual } from 'viem';
 
-import type { LadderDebtConfig } from '../../domain/debt-ceiling'
-import type { SafeProviderFailure } from '../../errors'
+import type { LadderDebtConfig } from '../../domain/debt-ceiling';
+import type { SafeProviderFailure } from '../../errors';
 import type {
   BlueCallbackConfig,
   BookSetup,
@@ -12,13 +12,13 @@ import type {
   SetupCheck,
   SetupCheckConfig,
   SetupCheckReport,
-  SetupRemediation
-} from './setup-check.service'
+  SetupRemediation,
+} from './setup-check.service';
 
-import { isSupportedChainId } from '../../config/supported-chains.utils'
-import { debtCeilingUnits } from '../../domain/debt-ceiling'
-import { sellOnlyFromLeavesOfferLife } from '../../domain/ladder'
-import { SafeProviderError } from '../../errors'
+import { isSupportedChainId } from '../../config/supported-chains.utils';
+import { debtCeilingUnits } from '../../domain/debt-ceiling';
+import { sellOnlyFromLeavesOfferLife } from '../../domain/ladder';
+import { SafeProviderError } from '../../errors';
 
 const SAFE_ERROR_NAMES = new Set([
   'Error',
@@ -28,8 +28,8 @@ const SAFE_ERROR_NAMES = new Set([
   'TimeoutError',
   'NetworkError',
   'HttpError',
-  'ProviderError'
-])
+  'ProviderError',
+]);
 const SAFE_ERROR_CODES = new Set([
   'ECONNREFUSED',
   'ECONNRESET',
@@ -37,9 +37,9 @@ const SAFE_ERROR_CODES = new Set([
   'ETIMEDOUT',
   'ABORT_ERR',
   'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT'
-])
-const SAFE_PROVIDER_IDS = new Set(['provider', 'rpc', 'archive-rpc', 'morpho-api', 'router-api'])
+  'UND_ERR_HEADERS_TIMEOUT',
+]);
+const SAFE_PROVIDER_IDS = new Set(['provider', 'rpc', 'archive-rpc', 'morpho-api', 'router-api']);
 const TRANSIENT_PROVIDER_CODES = new Set([
   'REQUEST_TIMEOUT',
   'ECONNREFUSED',
@@ -48,102 +48,107 @@ const TRANSIENT_PROVIDER_CODES = new Set([
   'ETIMEDOUT',
   'ABORT_ERR',
   'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT'
-])
-const TRANSIENT_PROVIDER_NAMES = new Set(['AbortError', 'TimeoutError', 'NetworkError'])
-const TRANSIENT_PROVIDER_STATUSES = new Set([408, 425, 429])
-const SERVER_ERROR_STATUS_MINIMUM = 500
-const SERVER_ERROR_STATUS_MAXIMUM = 599
+  'UND_ERR_HEADERS_TIMEOUT',
+]);
+const TRANSIENT_PROVIDER_NAMES = new Set(['AbortError', 'TimeoutError', 'NetworkError']);
+const TRANSIENT_PROVIDER_STATUSES = new Set([408, 425, 429]);
+const SERVER_ERROR_STATUS_MINIMUM = 500;
+const SERVER_ERROR_STATUS_MAXIMUM = 599;
 const TRANSIENT_JSON_RPC_CODES = new Set([
   -32_005, // Limit exceeded.
-  -32_002 // Resource unavailable.
-])
+  -32_002, // Resource unavailable.
+]);
 
 const isTransientRpcCode = (value: unknown): value is number =>
-  typeof value === 'number' && TRANSIENT_JSON_RPC_CODES.has(value)
+  typeof value === 'number' && TRANSIENT_JSON_RPC_CODES.has(value);
 
 /** Fulfilled provider value or sanitized provider failure captured without short-circuiting peers. */
-type Captured<T> = { ok: true; value: T } | { ok: false; error: SafeProviderFailure }
+type Captured<T> = { ok: true; value: T } | { ok: false; error: SafeProviderFailure };
 
 type SafeSignerFailure = {
-  kind: 'signer-error'
-  operation: 'signer-address' | 'keystore-read' | 'keystore-decrypt' | 'kms-public-key' | 'kms-sign'
-}
+  kind: 'signer-error';
+  operation:
+    | 'signer-address'
+    | 'keystore-read'
+    | 'keystore-decrypt'
+    | 'kms-public-key'
+    | 'kms-sign';
+};
 
 const SAFE_SIGNER_OPERATIONS = new Set<SafeSignerFailure['operation']>([
   'signer-address',
   'keystore-read',
   'keystore-decrypt',
   'kms-public-key',
-  'kms-sign'
-])
+  'kms-sign',
+]);
 
 // oxlint-disable-next-line complexity
 const safeProviderFailure = (
   error: unknown,
-  provider: SafeProviderFailure['provider']
+  provider: SafeProviderFailure['provider'],
 ): SafeProviderFailure => {
   const errorRecord =
-    typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : undefined
+    typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : undefined;
   const typedFailure =
     error instanceof SafeProviderError
       ? error.failure
       : typeof errorRecord?.failure === 'object' && errorRecord.failure !== null
         ? (errorRecord.failure as Record<string, unknown>)
-        : undefined
+        : undefined;
   if (typedFailure) {
     const safeProvider =
       typeof typedFailure.provider === 'string' && SAFE_PROVIDER_IDS.has(typedFailure.provider)
         ? (typedFailure.provider as SafeProviderFailure['provider'])
-        : provider
+        : provider;
     const name =
       typeof typedFailure.name === 'string' && SAFE_ERROR_NAMES.has(typedFailure.name)
         ? typedFailure.name
-        : 'ProviderError'
+        : 'ProviderError';
     const code =
       typedFailure.code === 'REQUEST_TIMEOUT' ||
       (typeof typedFailure.code === 'string' && SAFE_ERROR_CODES.has(typedFailure.code)) ||
       isTransientRpcCode(typedFailure.code)
         ? typedFailure.code
-        : undefined
+        : undefined;
     const status = Number.isSafeInteger(typedFailure.status)
       ? (typedFailure.status as number)
-      : undefined
+      : undefined;
     const context =
       typedFailure.context === 'request' || typedFailure.context === 'read'
         ? typedFailure.context
-        : undefined
+        : undefined;
     return {
       kind: 'provider-error',
       provider: safeProvider,
       name,
       ...(code ? { code } : {}),
       ...(status ? { status } : {}),
-      ...(context ? { context } : {})
-    }
+      ...(context ? { context } : {}),
+    };
   }
-  const candidate = errorRecord
+  const candidate = errorRecord;
   const name =
     typeof candidate?.name === 'string' && SAFE_ERROR_NAMES.has(candidate.name)
       ? candidate.name
-      : 'ProviderError'
+      : 'ProviderError';
   const code =
     typeof candidate?.code === 'string' && SAFE_ERROR_CODES.has(candidate.code)
       ? candidate.code
-      : undefined
+      : undefined;
   const status =
     typeof candidate?.status === 'number' && Number.isSafeInteger(candidate.status)
       ? candidate.status
-      : undefined
+      : undefined;
   return {
     kind: 'provider-error',
     provider,
     name,
     ...(code ? { code } : {}),
     ...(status ? { status } : {}),
-    context: 'read'
-  }
-}
+    context: 'read',
+  };
+};
 
 /**
  * Captures one provider read as a sanitized success/failure union.
@@ -154,14 +159,14 @@ const safeProviderFailure = (
  */
 export const capture = async <T>(
   read: () => Promise<T>,
-  provider: SafeProviderFailure['provider'] = 'rpc'
+  provider: SafeProviderFailure['provider'] = 'rpc',
 ): Promise<Captured<T>> => {
   try {
-    return { ok: true, value: await read() }
+    return { ok: true, value: await read() };
   } catch (error) {
-    return { ok: false, error: safeProviderFailure(error, provider) }
+    return { ok: false, error: safeProviderFailure(error, provider) };
   }
-}
+};
 
 /**
  * Captures signer derivation while preserving only an allowlisted signer operation.
@@ -171,15 +176,15 @@ export const capture = async <T>(
  * @throws Never; synchronous throws and promise rejections are converted to failure values.
  */
 export const captureSigner = async <T>(
-  read: () => Promise<T>
+  read: () => Promise<T>,
 ): Promise<
   { ok: true; value: T } | { ok: false; error: SafeSignerFailure | SafeProviderFailure }
 > => {
   try {
-    return { ok: true, value: await read() }
+    return { ok: true, value: await read() };
   } catch (error) {
     const candidate =
-      typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : undefined
+      typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : undefined;
     if (
       candidate?.name === 'SignerAccountError' &&
       typeof candidate.operation === 'string' &&
@@ -189,13 +194,13 @@ export const captureSigner = async <T>(
         ok: false,
         error: {
           kind: 'signer-error',
-          operation: candidate.operation as SafeSignerFailure['operation']
-        }
-      }
+          operation: candidate.operation as SafeSignerFailure['operation'],
+        },
+      };
     }
-    return { ok: false, error: safeProviderFailure(error, 'rpc') }
+    return { ok: false, error: safeProviderFailure(error, 'rpc') };
   }
-}
+};
 
 /**
  * Compares two validated-or-untrusted address strings with viem checksum semantics.
@@ -204,7 +209,7 @@ export const captureSigner = async <T>(
  * @returns Whether both values are valid EVM addresses representing the same account.
  */
 export const sameAddress = (left: string, right: string) =>
-  isAddress(left) && isAddress(right) && isAddressEqual(left, right)
+  isAddress(left) && isAddress(right) && isAddressEqual(left, right);
 
 /**
  * Builds one setup-check result with a sanitized observed value and remediation only for failures.
@@ -218,15 +223,15 @@ export const setupResult = (
   {
     observed,
     required,
-    remediation
-  }: { observed: unknown; required: unknown; remediation?: SetupRemediation }
+    remediation,
+  }: { observed: unknown; required: unknown; remediation?: SetupRemediation },
 ): SetupCheck => ({
   name,
   status: passed ? 'passed' : 'failed',
   observed,
   required,
-  ...(passed || !remediation ? {} : { remediation })
-})
+  ...(passed || !remediation ? {} : { remediation }),
+});
 
 /**
  * Grades inspected maker offers, separating unsafe books from unattributable groups.
@@ -240,13 +245,13 @@ export const setupResult = (
  * `infrastructure/exposure/exposure-snapshot.utils.ts`.
  */
 export const unsafeOffersStatus = (offers: {
-  unknownNamespaces: readonly string[]
-  unknownMarketIds: readonly Hex[]
-  invertedMarketIds: readonly Hex[]
+  unknownNamespaces: readonly string[];
+  unknownMarketIds: readonly Hex[];
+  invertedMarketIds: readonly Hex[];
 }): SetupCheck['status'] => {
-  if (offers.unknownMarketIds.length > 0 || offers.invertedMarketIds.length > 0) return 'failed'
-  return offers.unknownNamespaces.length > 0 ? 'warning' : 'passed'
-}
+  if (offers.unknownMarketIds.length > 0 || offers.invertedMarketIds.length > 0) return 'failed';
+  return offers.unknownNamespaces.length > 0 ? 'warning' : 'passed';
+};
 
 /**
  * Builds a failed check from sanitized provider metadata.
@@ -258,8 +263,8 @@ export const unsafeOffersStatus = (offers: {
 export const providerFailure = (
   name: SetupCheck['name'],
   error: SafeProviderFailure,
-  required: unknown
-) => setupResult(name, false, { observed: { error }, required })
+  required: unknown,
+) => setupResult(name, false, { observed: { error }, required });
 
 /**
  * Builds the signer-identity check skipped by address-only read-only operation.
@@ -270,41 +275,41 @@ export const readOnlySignerCheck = (): SetupCheck => ({
   name: 'signer',
   status: 'not-required',
   observed: 'configured',
-  required: 'maker address retained outside operator output'
-})
+  required: 'maker address retained outside operator output',
+});
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isTransientProviderFailure = (value: unknown) => {
-  if (!isRecord(value) || value.kind !== 'provider-error') return false
+  if (!isRecord(value) || value.kind !== 'provider-error') return false;
 
   const transientCode =
     (typeof value.code === 'string' && TRANSIENT_PROVIDER_CODES.has(value.code)) ||
-    isTransientRpcCode(value.code)
-  const transientName = typeof value.name === 'string' && TRANSIENT_PROVIDER_NAMES.has(value.name)
+    isTransientRpcCode(value.code);
+  const transientName = typeof value.name === 'string' && TRANSIENT_PROVIDER_NAMES.has(value.name);
   const transientStatus =
     typeof value.status === 'number' &&
     (TRANSIENT_PROVIDER_STATUSES.has(value.status) ||
-      (value.status >= SERVER_ERROR_STATUS_MINIMUM && value.status <= SERVER_ERROR_STATUS_MAXIMUM))
+      (value.status >= SERVER_ERROR_STATUS_MINIMUM && value.status <= SERVER_ERROR_STATUS_MAXIMUM));
 
-  return transientCode || transientName || transientStatus
-}
+  return transientCode || transientName || transientStatus;
+};
 
 const isTransientFailedCheck = (check: SetupCheck) => {
-  if (check.status !== 'failed') return true
+  if (check.status !== 'failed') return true;
 
   if (check.name === 'chain') {
-    if (!isRecord(check.observed) || !Array.isArray(check.observed.errors)) return false
-    const configured = check.observed.configured
-    const configuredMatches = typeof configured === 'number' && isSupportedChainId(configured)
+    if (!isRecord(check.observed) || !Array.isArray(check.observed.errors)) return false;
+    const configured = check.observed.configured;
+    const configuredMatches = typeof configured === 'number' && isSupportedChainId(configured);
     const connectedMatches =
-      check.observed.connected === undefined || check.observed.connected === configured
+      check.observed.connected === undefined || check.observed.connected === configured;
     const referenceMatches =
       check.observed.referenceConnected === undefined ||
-      check.observed.referenceConnected === configured
+      check.observed.referenceConnected === configured;
     const deploymentMatches =
-      check.observed.midnightCode === undefined || check.observed.midnightCode === 'deployed'
+      check.observed.midnightCode === undefined || check.observed.midnightCode === 'deployed';
     return (
       configuredMatches &&
       connectedMatches &&
@@ -312,7 +317,7 @@ const isTransientFailedCheck = (check: SetupCheck) => {
       deploymentMatches &&
       check.observed.errors.length > 0 &&
       check.observed.errors.every(isTransientProviderFailure)
-    )
+    );
   }
 
   // Compound checks can mask a successful peer read that already proved invariant drift, so they
@@ -324,11 +329,11 @@ const isTransientFailedCheck = (check: SetupCheck) => {
     check.name === 'offers' ||
     check.name === 'books'
   ) {
-    return false
+    return false;
   }
 
-  return isRecord(check.observed) && isTransientProviderFailure(check.observed.error)
-}
+  return isRecord(check.observed) && isTransientProviderFailure(check.observed.error);
+};
 
 /**
  * Identifies a failed readiness report caused exclusively by explicitly transient provider errors.
@@ -337,7 +342,7 @@ const isTransientFailedCheck = (check: SetupCheck) => {
  * @remarks Unknown provider failures and mixed provider/invariant failures remain fail-closed.
  */
 export const hasOnlyTransientProviderFailures = (report: SetupCheckReport) =>
-  !report.ready && report.checks.every(isTransientFailedCheck)
+  !report.ready && report.checks.every(isTransientFailedCheck);
 
 /**
  * Consecutive transient-only unready cycles tolerated before the monitor halts.
@@ -345,7 +350,7 @@ export const hasOnlyTransientProviderFailures = (report: SetupCheckReport) =>
  * not cost the whole book. Ten cycles is ten minutes at the default interval. Invariant failures
  * ignore this budget and halt on the first cycle.
  */
-const SETUP_CHECK_TRANSIENT_CYCLES = 10
+const SETUP_CHECK_TRANSIENT_CYCLES = 10;
 
 /**
  * Whether a monitoring cycle's report halts the quoter, given how many transient-only cycles came
@@ -355,29 +360,29 @@ const SETUP_CHECK_TRANSIENT_CYCLES = 10
  * @returns The count including this cycle, and whether this report halts.
  */
 export const readinessVerdict = (transientCycles: number, report: SetupCheckReport) => {
-  const transientOnly = hasOnlyTransientProviderFailures(report)
-  const counted = transientOnly ? transientCycles + 1 : 0
+  const transientOnly = hasOnlyTransientProviderFailures(report);
+  const counted = transientOnly ? transientCycles + 1 : 0;
   return {
     transientCycles: counted,
-    halting: !report.ready && (!transientOnly || counted >= SETUP_CHECK_TRANSIENT_CYCLES)
-  }
-}
+    halting: !report.ready && (!transientOnly || counted >= SETUP_CHECK_TRANSIENT_CYCLES),
+  };
+};
 
 const bookProblems = (requestedId: Hex, book: BookSetup, config: SetupCheckConfig) => {
-  const reasons: unknown[] = []
-  if (book.id !== requestedId) reasons.push(`provider returned ${book.id}`)
-  if (!book.allowlisted) reasons.push('not allowlisted')
-  if (!book.active) reasons.push('inactive')
+  const reasons: unknown[] = [];
+  if (book.id !== requestedId) reasons.push(`provider returned ${book.id}`);
+  if (!book.allowlisted) reasons.push('not allowlisted');
+  if (!book.active) reasons.push('inactive');
   if (!sameAddress(book.loanAsset, config.loanAsset)) {
-    reasons.push(`unexpected loan asset ${book.loanAsset}`)
+    reasons.push(`unexpected loan asset ${book.loanAsset}`);
   }
-  if (book.tickSpacing <= 0) reasons.push('tick spacing is inaccessible')
-  const sellOnlyFrom = config.sellOnlyFrom?.get(requestedId)
+  if (book.tickSpacing <= 0) reasons.push('tick spacing is inaccessible');
+  const sellOnlyFrom = config.sellOnlyFrom?.get(requestedId);
   if (sellOnlyFrom !== undefined && !sellOnlyFromLeavesOfferLife(sellOnlyFrom, book.maturity)) {
-    reasons.push('sellOnlyFrom is less than 300 seconds before maturity')
+    reasons.push('sellOnlyFrom is less than 300 seconds before maturity');
   }
-  return { id: requestedId, reasons }
-}
+  return { id: requestedId, reasons };
+};
 
 /**
  * Evaluates chain identity and Midnight deployment bytecode without performing writes.
@@ -392,25 +397,25 @@ export const chainCheck = (
   chainId: Captured<number>,
   {
     midnightCode,
-    referenceChainId
-  }: { midnightCode: Captured<Hex | undefined>; referenceChainId?: Captured<number> }
+    referenceChainId,
+  }: { midnightCode: Captured<Hex | undefined>; referenceChainId?: Captured<number> },
 ) => {
-  const required = { chainId: config.chainId, midnightCode: 'deployed' }
+  const required = { chainId: config.chainId, midnightCode: 'deployed' };
   const deployed = midnightCode.ok
     ? midnightCode.value !== undefined && midnightCode.value !== '0x'
-    : undefined
+    : undefined;
   const errors = [
     ...(!chainId.ok ? [chainId.error] : []),
     ...(referenceChainId !== undefined && !referenceChainId.ok ? [referenceChainId.error] : []),
-    ...(!midnightCode.ok ? [midnightCode.error] : [])
-  ]
+    ...(!midnightCode.ok ? [midnightCode.error] : []),
+  ];
   const observed = {
     configured: config.chainId,
     ...(chainId.ok ? { connected: chainId.value } : {}),
     ...(referenceChainId?.ok ? { referenceConnected: referenceChainId.value } : {}),
     ...(deployed === undefined ? {} : { midnightCode: deployed ? 'deployed' : 'missing' }),
-    ...(errors.length === 0 ? {} : { errors })
-  }
+    ...(errors.length === 0 ? {} : { errors }),
+  };
   const ready =
     errors.length === 0 &&
     isSupportedChainId(config.chainId) &&
@@ -418,9 +423,9 @@ export const chainCheck = (
     chainId.value === config.chainId &&
     (referenceChainId === undefined ||
       (referenceChainId.ok && referenceChainId.value === config.chainId)) &&
-    deployed === true
-  return setupResult('chain', ready, { observed, required })
-}
+    deployed === true;
+  return setupResult('chain', ready, { observed, required });
+};
 
 /**
  * Evaluates all configured books from already-concurrent captured reads without writes.
@@ -430,24 +435,24 @@ export const chainCheck = (
  */
 export const booksCheck = (
   config: SetupCheckConfig,
-  books: readonly { requestedId: Hex; response: Captured<BookSetup> }[]
+  books: readonly { requestedId: Hex; response: Captured<BookSetup> }[],
 ) => {
-  const required = 'all configured books valid'
+  const required = 'all configured books valid';
   if (config.marketIds.length === 0) {
     return setupResult('books', false, {
       observed: [{ id: '(none)', reasons: ['no markets configured'] }],
-      required
-    })
+      required,
+    });
   }
   const invalidBooks = books.flatMap(({ requestedId, response }) => {
     const problem = !response.ok
       ? { id: requestedId, reasons: [{ providerError: response.error }] as unknown[] }
-      : bookProblems(requestedId, response.value, config)
+      : bookProblems(requestedId, response.value, config);
 
-    return problem.reasons.length === 0 ? [] : [problem]
-  })
-  return setupResult('books', invalidBooks.length === 0, { observed: invalidBooks, required })
-}
+    return problem.reasons.length === 0 ? [] : [problem];
+  });
+  return setupResult('books', invalidBooks.length === 0, { observed: invalidBooks, required });
+};
 
 type CallbackFinding =
   | 'not-registered'
@@ -456,19 +461,19 @@ type CallbackFinding =
   | 'midnight'
   | 'blue'
   | 'loan-asset'
-  | 'empty-market'
+  | 'empty-market';
 
 const CALLBACK_IDENTITY_FINDINGS: ReadonlySet<CallbackFinding> = new Set([
   'not-registered',
   'not-pinned-build',
   'owner',
   'midnight',
-  'blue'
-])
+  'blue',
+]);
 
 const callbackFindings = (
   setup: CallbackSetup,
-  { callback, loanAsset }: Pick<SetupCheckConfig, 'loanAsset'> & { callback: BlueCallbackConfig }
+  { callback, loanAsset }: Pick<SetupCheckConfig, 'loanAsset'> & { callback: BlueCallbackConfig },
 ): CallbackFinding[] => [
   ...(setup.registered ? [] : ['not-registered' as const]),
   ...(setup.pinnedBuild ? [] : ['not-pinned-build' as const]),
@@ -476,8 +481,10 @@ const callbackFindings = (
   ...(setup.pinnedBuild && !setup.midnightMatches ? ['midnight' as const] : []),
   ...(setup.pinnedBuild && !setup.blueMatches ? ['blue' as const] : []),
   ...(sameAddress(callback.marketParams.loanToken, loanAsset) ? [] : ['loan-asset' as const]),
-  ...(setup.totalSupplyAssets > 0n && setup.totalSupplyShares > 0n ? [] : ['empty-market' as const])
-]
+  ...(setup.totalSupplyAssets > 0n && setup.totalSupplyShares > 0n
+    ? []
+    : ['empty-market' as const]),
+];
 
 /**
  * Grades the configured Blue callback and its market.
@@ -494,42 +501,42 @@ const callbackFindings = (
 export const callbackCheck = (
   config: Pick<SetupCheckConfig, 'callback' | 'loanAsset'>,
   read: Captured<CallbackSetup> | undefined,
-  startup: boolean
+  startup: boolean,
 ): SetupCheck => {
-  const { callback } = config
+  const { callback } = config;
   if (callback === undefined || read === undefined) {
     return {
       name: 'callback',
       status: 'not-required',
       observed: { reason: 'no callback is configured' },
-      required: 'only with a configured callback'
-    }
+      required: 'only with a configured callback',
+    };
   }
   const required =
-    "a callback the chain's BlueBuyCallbackFactory created for the maker, on a Blue Market that lends the loan asset and holds supply"
-  if (!read.ok) return providerFailure('callback', read.error, required)
-  const findings = callbackFindings(read.value, { callback, loanAsset: config.loanAsset })
+    "a callback the chain's BlueBuyCallbackFactory created for the maker, on a Blue Market that lends the loan asset and holds supply";
+  if (!read.ok) return providerFailure('callback', read.error, required);
+  const findings = callbackFindings(read.value, { callback, loanAsset: config.loanAsset });
   const observed = {
     findings,
     totalSupplyAssets: read.value.totalSupplyAssets,
-    totalSupplyShares: read.value.totalSupplyShares
-  }
+    totalSupplyShares: read.value.totalSupplyShares,
+  };
   const failed =
-    findings.some(finding => finding !== 'empty-market') ||
-    (startup && findings.includes('empty-market'))
-  if (findings.length === 0) return { name: 'callback', status: 'passed', observed, required }
+    findings.some((finding) => finding !== 'empty-market') ||
+    (startup && findings.includes('empty-market'));
+  if (findings.length === 0) return { name: 'callback', status: 'passed', observed, required };
   return {
     name: 'callback',
     status: failed ? 'failed' : 'warning',
     observed,
     required,
-    remediation: findings.some(finding => CALLBACK_IDENTITY_FINDINGS.has(finding))
+    remediation: findings.some((finding) => CALLBACK_IDENTITY_FINDINGS.has(finding))
       ? "create the callback for the maker with the chain's BlueBuyCallbackFactory and configure its address"
       : findings.includes('loan-asset')
         ? 'configure a Blue Market whose loan token is the loan asset'
-        : 'configure a Blue Market that already holds supply'
-  }
-}
+        : 'configure a Blue Market that already holds supply',
+  };
+};
 
 /**
  * Reports what the signer does with the inflows sells and redemptions pay it. It reads nothing:
@@ -541,11 +548,11 @@ export const callbackCheck = (
  * the mode's minimum.
  */
 export const topUpCheck = (
-  config: Pick<SetupCheckConfig, 'funding' | 'signerMode'>
+  config: Pick<SetupCheckConfig, 'funding' | 'signerMode'>,
 ): SetupCheck => {
-  const { funding, signerMode } = config
-  const required = 'only with callback.minimumSupplyAssets or returnInflows'
-  const local = signerMode !== 'aws'
+  const { funding, signerMode } = config;
+  const required = 'only with callback.minimumSupplyAssets or returnInflows';
+  const local = signerMode !== 'aws';
   if (funding === undefined || signerMode === 'read-only' || (funding.mode === 'return' && local))
     return {
       name: 'top-up',
@@ -557,10 +564,10 @@ export const topUpCheck = (
             ? 'sells and redemptions pay the maker'
             : signerMode === 'read-only'
               ? 'read-only: no signer, so funding acts are logged as the maker would make them'
-              : 'a local signer is the maker, which already receives every inflow'
+              : 'a local signer is the maker, which already receives every inflow',
       },
-      required
-    }
+      required,
+    };
   return {
     name: 'top-up',
     status: 'passed',
@@ -570,7 +577,7 @@ export const topUpCheck = (
             mode: 'return',
             receiver: 'maker',
             returns: "the signer's whole loan-asset balance",
-            minimumReturnAssets: funding.minimumReturnAssets
+            minimumReturnAssets: funding.minimumReturnAssets,
           }
         : {
             mode: 'supply',
@@ -578,12 +585,12 @@ export const topUpCheck = (
             minimumSupplyAssets: funding.minimumSupplyAssets,
             ...(local && {
               reason:
-                "a local signer is the maker: its own balance is supplied once an earlier run's offers are cancelled for good"
-            })
+                "a local signer is the maker: its own balance is supplied once an earlier run's offers are cancelled for good",
+            }),
           },
-    required
-  }
-}
+    required,
+  };
+};
 
 /**
  * Runtime hash of the only oracle a loan-asset collateral may borrow against: a Morpho Chainlink
@@ -592,13 +599,13 @@ export const topUpCheck = (
  * the oracle of every listed loan-asset slot as of 2026-10-07; both chains deploy identical code.
  */
 const CONSTANT_LOAN_COLLATERAL_ORACLE_RUNTIME_HASH =
-  '0x6c5b423bbd32a1bc423d3992fe58a905f055fd2173a97b69f0468bc3ce51e2df'
+  '0x6c5b423bbd32a1bc423d3992fe58a905f055fd2173a97b69f0468bc3ce51e2df';
 
 type DebtPositionRead = {
-  requestedId: Hex
-  debt: Captured<bigint>
-  loanCollateral?: Captured<LoanCollateralSetup | undefined>
-}
+  requestedId: Hex;
+  debt: Captured<bigint>;
+  loanCollateral?: Captured<LoanCollateralSetup | undefined>;
+};
 
 type DebtPositionFinding =
   | 'debt-not-configured'
@@ -606,33 +613,33 @@ type DebtPositionFinding =
   | 'loan-collateral-oracle'
   | 'enter-gate-closed'
   | 'debt-over-maximum'
-  | 'matured-with-debt'
+  | 'matured-with-debt';
 
 const BLOCKING_DEBT_FINDINGS: ReadonlySet<DebtPositionFinding> = new Set([
   'debt-not-configured',
   'loan-collateral-missing',
   'loan-collateral-oracle',
-  'enter-gate-closed'
-])
+  'enter-gate-closed',
+]);
 
 const debtPositionFindings = (
   debt: bigint,
   limits: LadderDebtConfig | undefined,
-  loanCollateral: DebtPositionRead['loanCollateral']
+  loanCollateral: DebtPositionRead['loanCollateral'],
 ): DebtPositionFinding[] => {
-  if (limits === undefined) return debt > 0n ? ['debt-not-configured'] : []
-  if (!loanCollateral?.ok) return []
-  const slot = loanCollateral.value
-  if (slot === undefined) return ['loan-collateral-missing']
+  if (limits === undefined) return debt > 0n ? ['debt-not-configured'] : [];
+  if (!loanCollateral?.ok) return [];
+  const slot = loanCollateral.value;
+  if (slot === undefined) return ['loan-collateral-missing'];
   return [
     ...(slot.oracleRuntimeHash === CONSTANT_LOAN_COLLATERAL_ORACLE_RUNTIME_HASH
       ? []
       : ['loan-collateral-oracle' as const]),
     ...(slot.enterGateOpen ? [] : ['enter-gate-closed' as const]),
     ...(debt > limits.maximumDebtUnits ? ['debt-over-maximum' as const] : []),
-    ...(slot.matured && debt > 0n ? ['matured-with-debt' as const] : [])
-  ]
-}
+    ...(slot.matured && debt > 0n ? ['matured-with-debt' as const] : []),
+  ];
+};
 
 /**
  * Grades the maker's debt across every allowlisted market against its ladder `debt` configuration.
@@ -647,16 +654,16 @@ const debtPositionFindings = (
  */
 export const positionHealthCheck = (
   config: Pick<SetupCheckConfig, 'debt'>,
-  reads: readonly DebtPositionRead[]
+  reads: readonly DebtPositionRead[],
 ): SetupCheck => {
   const required =
-    'debt only in markets configuring ladder debt, each listing its loan asset as collateral behind the pinned constant 1e36 oracle with an open enter gate'
-  const observed = reads.flatMap(read => {
-    if (!read.debt.ok) return []
-    const limits = config.debt?.get(read.requestedId)
-    const findings = debtPositionFindings(read.debt.value, limits, read.loanCollateral)
-    const slot = read.loanCollateral?.ok ? read.loanCollateral.value : undefined
-    if (findings.length === 0 && limits === undefined) return []
+    'debt only in markets configuring ladder debt, each listing its loan asset as collateral behind the pinned constant 1e36 oracle with an open enter gate';
+  const observed = reads.flatMap((read) => {
+    if (!read.debt.ok) return [];
+    const limits = config.debt?.get(read.requestedId);
+    const findings = debtPositionFindings(read.debt.value, limits, read.loanCollateral);
+    const slot = read.loanCollateral?.ok ? read.loanCollateral.value : undefined;
+    if (findings.length === 0 && limits === undefined) return [];
     return [
       {
         id: read.requestedId,
@@ -665,15 +672,15 @@ export const positionHealthCheck = (
           ? {}
           : {
               maximumDebtUnits: limits.maximumDebtUnits,
-              debtCeilingUnits: debtCeilingUnits(limits, slot)
+              debtCeilingUnits: debtCeilingUnits(limits, slot),
             }),
         ...(slot === undefined ? {} : { loanCollateral: slot }),
-        findings
-      }
-    ]
-  })
-  const findings = new Set(observed.flatMap(item => item.findings))
-  if ([...findings].some(finding => BLOCKING_DEBT_FINDINGS.has(finding))) {
+        findings,
+      },
+    ];
+  });
+  const findings = new Set(observed.flatMap((item) => item.findings));
+  if ([...findings].some((finding) => BLOCKING_DEBT_FINDINGS.has(finding))) {
     return {
       name: 'position-health',
       status: 'failed',
@@ -681,16 +688,16 @@ export const positionHealthCheck = (
       required,
       remediation: findings.has('debt-not-configured')
         ? 'configure ladder debt for every market carrying debt, or repay that debt before removing it'
-        : 'borrow only on markets listing the loan asset as collateral behind the pinned constant 1e36 oracle whose enter gate admits the maker'
-    }
+        : 'borrow only on markets listing the loan asset as collateral behind the pinned constant 1e36 oracle whose enter gate admits the maker',
+    };
   }
-  const failure = reads.flatMap(read => [
+  const failure = reads.flatMap((read) => [
     ...(read.debt.ok ? [] : [read.debt.error]),
     ...(read.loanCollateral === undefined || read.loanCollateral.ok
       ? []
-      : [read.loanCollateral.error])
-  ])[0]
-  if (failure) return providerFailure('position-health', failure, required)
+      : [read.loanCollateral.error]),
+  ])[0];
+  if (failure) return providerFailure('position-health', failure, required);
   if (findings.size > 0) {
     return {
       name: 'position-health',
@@ -699,16 +706,16 @@ export const positionHealthCheck = (
       required,
       remediation: findings.has('matured-with-debt')
         ? 'after maturity, repay the debt and withdraw the loan-asset collateral; nothing settles it otherwise'
-        : 'debt above maximumDebtUnits: sells stop borrowing until buys repay it below the cap'
-    }
+        : 'debt above maximumDebtUnits: sells stop borrowing until buys repay it below the cap',
+    };
   }
   return {
     name: 'position-health',
     status: observed.length === 0 ? 'not-required' : 'passed',
     observed,
-    required
-  }
-}
+    required,
+  };
+};
 
 /**
  * Grades the maker's loan-token approval to Midnight.
@@ -723,19 +730,19 @@ export const positionHealthCheck = (
 export const loanAllowanceCheck = (
   allowance: { spender: Address; amount: bigint },
   config: Pick<SetupCheckConfig, 'midnight' | 'requiredAllowance'>,
-  startup: boolean
+  startup: boolean,
 ): SetupCheck => {
-  const requiresApproval = startup && config.requiredAllowance > 0n
+  const requiresApproval = startup && config.requiredAllowance > 0n;
   const required = requiresApproval
     ? { spender: config.midnight, minimum: 1n, fullDeployment: config.requiredAllowance }
-    : { spender: config.midnight, fullDeployment: config.requiredAllowance }
+    : { spender: config.midnight, fullDeployment: config.requiredAllowance };
   const status = !sameAddress(allowance.spender, config.midnight)
     ? 'failed'
     : requiresApproval && allowance.amount === 0n
       ? 'failed'
       : allowance.amount < config.requiredAllowance
         ? 'warning'
-        : 'passed'
+        : 'passed';
   return {
     name: 'loan-allowance',
     status,
@@ -744,7 +751,7 @@ export const loanAllowanceCheck = (
     ...(status === 'passed'
       ? {}
       : {
-          remediation: `approve Midnight to spend the loan asset; buys shrink to the remaining allowance, ${config.requiredAllowance} funds one full deployment of the configured buy exposure, and every buy fill, including rebuys after sells, draws a finite approval down`
-        })
-  }
-}
+          remediation: `approve Midnight to spend the loan asset; buys shrink to the remaining allowance, ${config.requiredAllowance} funds one full deployment of the configured buy exposure, and every buy fill, including rebuys after sells, draws a finite approval down`,
+        }),
+  };
+};

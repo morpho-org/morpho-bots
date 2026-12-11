@@ -1,6 +1,6 @@
-import type { PushMetricExporter } from '@opentelemetry/sdk-metrics'
+import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
-import { AggregationTemporality, InstrumentType } from '@opentelemetry/sdk-metrics'
+import { AggregationTemporality, InstrumentType } from '@opentelemetry/sdk-metrics';
 
 /**
  * Wraps a metric exporter so observable gauges use delta temporality.
@@ -16,9 +16,9 @@ export const withDeltaObservableGauges = (exporter: PushMetricExporter): PushMet
   export: (metrics, resultCallback) => exporter.export(metrics, resultCallback),
   forceFlush: () => exporter.forceFlush(),
   shutdown: () => exporter.shutdown(),
-  selectAggregationTemporality: instrumentType =>
+  selectAggregationTemporality: (instrumentType) =>
     instrumentType === InstrumentType.OBSERVABLE_GAUGE
       ? AggregationTemporality.DELTA
       : (exporter.selectAggregationTemporality?.(instrumentType) ??
-        AggregationTemporality.CUMULATIVE)
-})
+        AggregationTemporality.CUMULATIVE),
+});

@@ -1,6 +1,7 @@
-export type { Data } from './data'
-export { decode, encode, freezeData } from './data'
+export type { Data } from './data';
+export { decode, encode, freezeData } from './data';
 export {
+  BufferBoundError,
   CycleBoundError,
   FrameworkInvariantError,
   GraphDefinitionError,
@@ -15,10 +16,10 @@ export {
   ReentrantPushError,
   RequestRefusedError,
   RunnerFinalizationError,
-  WriteRefusedError
-} from './errors'
-export type { DerivedWrite, NodeRecord } from './core'
-export { digestOf } from './core'
+  WriteRefusedError,
+} from './errors';
+export type { DerivedWrite, NodeRecord } from './core';
+export { digestOf } from './core';
 export type {
   Budget,
   Delivery,
@@ -49,20 +50,20 @@ export type {
   State,
   Stream,
   Watch,
-  Written
-} from './graph'
-export { createGraph, emitTo, every, lane, latest, sample, sourceWrite, watch } from './graph'
+  Written,
+} from './graph';
+export { createGraph, emitTo, every, lane, latest, sample, sourceWrite, watch } from './graph';
 export type {
   Keyed,
   KeyedMapOptions,
   KeyedMapParameters,
   KeyedWrite,
   KeyRead,
-  KeyRecord
-} from './keyed'
-export { isKeyed, keyedLevel, keyedMap, keyRecord, UNREAD } from './keyed'
-export { reachable } from './reach'
-export { required } from './required'
+  KeyRecord,
+} from './keyed';
+export { isKeyed, keyedLevel, keyedMap, keyRecord, UNREAD } from './keyed';
+export { reachable } from './reach';
+export { required } from './required';
 export type {
   EffectDescription,
   EffectPolicy,
@@ -72,16 +73,16 @@ export type {
   NodeProducer,
   OperatorDescription,
   ReadDescription,
-  ReadMode
-} from './describe'
-export { describeGraph, GRAPH_DESCRIPTION_FORMAT } from './describe'
+  ReadMode,
+} from './describe';
+export { describeGraph, GRAPH_DESCRIPTION_FORMAT } from './describe';
 export type {
   JournalAppendCost,
   JournalDeltaShapeState,
   JournalEntry,
   JournalSink,
-  JournalWrite
-} from './journal'
-export { advanceJournalWriteShape, expandJournalWrite, JOURNAL_FORMAT } from './journal'
-export type { ObservedStep, Runner, RunnerMeter, RunnerOptions, StepObserver } from './runner'
-export { createRunner, DEFAULT_JOURNAL_IO_TIMEOUT_MS, validateJournalLimits } from './runner'
+  JournalWrite,
+} from './journal';
+export { advanceJournalWriteShape, expandJournalWrite, JOURNAL_FORMAT } from './journal';
+export type { ObservedStep, Runner, RunnerMeter, RunnerOptions, StepObserver } from './runner';
+export { createRunner, DEFAULT_JOURNAL_IO_TIMEOUT_MS, validateJournalLimits } from './runner';

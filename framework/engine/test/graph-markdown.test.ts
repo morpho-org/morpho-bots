@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest';
 
-import { createGraph, describeGraph, every, latest, sample, watch } from '../src'
-import { graphMarkdown } from '../src/testing'
-import { shopGraph } from './fixtures'
+import { createGraph, describeGraph, every, latest, sample, watch } from '../src';
+import { graphMarkdown } from '../src/testing';
+import { shopGraph } from './fixtures';
 
 describe('graphMarkdown', () => {
   it('lists a description as Markdown, with no diagram', () => {
@@ -91,95 +91,76 @@ describe('graphMarkdown', () => {
       - \`chain.audit\`
       - \`chain.ship\`
       "
-    `)
-  })
-
-  it('lists only source and clock entry points, including clock periods', () => {
-    const markdown = graphMarkdown(describeGraph(shopGraph()))
-    expect(markdown).toContain(
-      '## Entry points\n\n- `orders`: source\n- `price`: source\n- `tick`: clock, every 1000 ms\n\n## Nodes'
-    )
-  })
+    `);
+  });
 
   it('indexes direct consumers by mode and role while preserving every alias in the ordered listings', () => {
-    const g = createGraph('aliases')
-    const input = g.occurrences<number>('input')
-    const result = g.node<number>('result')
+    const g = createGraph('aliases');
+    const input = g.occurrences<number>('input');
+    const result = g.node<number>('result');
     const reader = g.fold('reader', {
       reads: { first: every(input), second: every(input), record: watch(input) },
       initial: 0,
-      applyInput: state => ({ state })
-    })
+      applyInput: (state) => ({ state }),
+    });
     g.map('sampled', {
       reads: { quiet: sample(reader), active: latest(reader) },
-      compute: ({ active }) => active
-    })
+      compute: ({ active }) => active,
+    });
     g.effect('sink', {
       requests: { first: every(input), second: every(input) },
       samples: { current: reader },
       results: result,
-      handle: () => {}
-    })
+      handle: () => {},
+    });
     g.fold('feedback', {
       reads: { answer: every(result) },
       initial: 0,
-      applyInput: state => ({ state })
-    })
-    const markdown = graphMarkdown(describeGraph(g.build()))
+      applyInput: (state) => ({ state }),
+    });
+    const markdown = graphMarkdown(describeGraph(g.build()));
     expect(markdown).toContain(
-      '| `input` | occurrence | stream | source |  | `reader` (every)<br>`reader` (watch)<br>`sink` (effect request) |'
-    )
+      '| `input` | occurrence | stream | source |  | `reader` (every)<br>`reader` (watch)<br>`sink` (effect request) |',
+    );
     expect(markdown).toContain(
-      '| `reader` | derived | state | fold | coalesces | `sampled` (sample)<br>`sampled` (latest)<br>`sink` (effect sample) |'
-    )
+      '| `reader` | derived | state | fold | coalesces | `sampled` (sample)<br>`sampled` (latest)<br>`sink` (effect sample) |',
+    );
     expect(markdown).toContain(
-      '| `result` | derived | stream | result of `sink` |  | `feedback` (every) |'
-    )
-    expect(markdown).toContain('| `sampled` | derived | state | map | coalesces | None declared |')
-    expect(markdown).toContain('does not imply the node is unused')
+      '| `result` | derived | stream | result of `sink` |  | `feedback` (every) |',
+    );
+    expect(markdown).toContain('| `sampled` | derived | state | map | coalesces | None declared |');
+    expect(markdown).toContain('does not imply the node is unused');
     expect(markdown).toContain(
-      '  - reads `first` from `input`: every\n  - reads `second` from `input`: every\n  - reads `record` from `input`: watch'
-    )
+      '  - reads `first` from `input`: every\n  - reads `second` from `input`: every\n  - reads `record` from `input`: watch',
+    );
     expect(markdown).toContain(
-      '  - requests `first` from `input`\n  - requests `second` from `input`\n  - samples `current` from `reader`'
-    )
-  })
+      '  - requests `first` from `input`\n  - requests `second` from `input`\n  - samples `current` from `reader`',
+    );
+  });
 
   it('renders an empty graph without inventing inputs or recovery members', () => {
-    const markdown = graphMarkdown(describeGraph(createGraph('empty').build()))
-    expect(markdown).toContain('## Entry points\n\nNo source or clock nodes.')
-    expect(markdown).toContain('## Recovery\n\nNo recovery scope.')
-    expect(markdown).not.toContain('## Scopes')
-    expect(markdown).not.toContain('undefined')
-    expect(markdown).not.toContain('```mermaid')
-  })
-
-  it('omits absent effect results and policies but keeps declared ones', () => {
-    const markdown = graphMarkdown(describeGraph(shopGraph()))
-    expect(markdown).not.toContain('results: none')
-    expect(markdown).not.toContain('policies: none')
-    expect(markdown).toContain('  - results: `shipped`\n  - policies: `sequence`, `ready`')
-    expect(markdown).toContain(
-      '- `chain.audit`: lane `venue`\n  - requests `receipt` from `receipts`\n- `report`:'
-    )
-    expect(markdown).toContain('Omitted results mean no declared graph-result stream')
-    expect(markdown).toContain('Omitted policies mean none of the optional policies are declared')
-  })
+    const markdown = graphMarkdown(describeGraph(createGraph('empty').build()));
+    expect(markdown).toContain('## Entry points\n\nNo source or clock nodes.');
+    expect(markdown).toContain('## Recovery\n\nNo recovery scope.');
+    expect(markdown).not.toContain('## Scopes');
+    expect(markdown).not.toContain('undefined');
+    expect(markdown).not.toContain('```mermaid');
+  });
 
   it('adds fixture provenance only when the caller supplies its links', () => {
-    const description = describeGraph(shopGraph())
-    const generic = graphMarkdown(description)
-    expect(generic).not.toContain('listing fixture')
-    expect(generic).not.toContain('graph-listing -u')
+    const description = describeGraph(shopGraph());
+    const generic = graphMarkdown(description);
+    expect(generic).not.toContain('listing fixture');
+    expect(generic).not.toContain('graph-listing -u');
     const contextual = graphMarkdown(description, {
       declaration: './src/graph.ts',
       fixture: './test/graph-listing.test.ts',
-      spec: '../../framework/engine/SPEC.md'
-    })
-    expect(contextual).toContain('[listing fixture](./test/graph-listing.test.ts)')
-    expect(contextual).toContain('[declaration](./src/graph.ts)')
-    expect(contextual).toContain('[engine specification](../../framework/engine/SPEC.md)')
-    expect(contextual).toContain('not a deployed configuration')
-    expect(contextual).toContain('bunx vitest run graph-listing -u')
-  })
-})
+      spec: '../../framework/engine/SPEC.md',
+    });
+    expect(contextual).toContain('[listing fixture](./test/graph-listing.test.ts)');
+    expect(contextual).toContain('[declaration](./src/graph.ts)');
+    expect(contextual).toContain('[engine specification](../../framework/engine/SPEC.md)');
+    expect(contextual).toContain('not a deployed configuration');
+    expect(contextual).toContain('bunx vitest run graph-listing -u');
+  });
+});

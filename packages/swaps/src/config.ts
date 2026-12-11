@@ -1,6 +1,6 @@
-import { addressSchema } from '@repo/utils'
-import { isAddress } from 'viem'
-import { z } from 'zod'
+import { addressSchema } from '@repo/utils';
+import { isAddress } from 'viem';
+import { z } from 'zod';
 
 // Operator tooling reads a chain-to-collateral routing map; the live bots infer venues
 // from their environment. Keep API keys in environment variables, never in this map.
@@ -8,35 +8,35 @@ import { z } from 'zod'
 // Optional: the live quote path derives the min-out allowance from break-even
 // (`QuoteRequest.minAcceptableAmountOut`), so no venue reads this. Accepted so a routing map that
 // still carries it parses under `.strict()`.
-const slippageBps = z.number().int().min(0).max(10_000).optional()
+const slippageBps = z.number().int().min(0).max(10_000).optional();
 
 const uniswapV3Venue = z
   .object({
     venue: z.literal('uniswap-v3'),
     router: addressSchema,
     fee: z.number().int().positive(),
-    slippageBps
+    slippageBps,
   })
-  .strict()
+  .strict();
 const zeroxVenue = z
   .object({ venue: z.literal('0x'), baseUrl: z.string().url().optional(), slippageBps })
-  .strict()
+  .strict();
 const oneInchVenue = z
   .object({ venue: z.literal('1inch'), baseUrl: z.string().url().optional(), slippageBps })
-  .strict()
+  .strict();
 const lifiVenue = z
   .object({ venue: z.literal('lifi'), baseUrl: z.string().url().optional(), slippageBps })
-  .strict()
+  .strict();
 const liquidSwapVenue = z
   .object({ venue: z.literal('liquidswap'), baseUrl: z.string().url().optional(), slippageBps })
-  .strict()
+  .strict();
 const rialtoVenue = z
   .object({ venue: z.literal('rialto'), baseUrl: z.string().url().optional(), slippageBps })
-  .strict()
+  .strict();
 
 // An entry with no `venue` ({ router, fee, slippageBps }) parses as uniswap-v3.
 const swapParamsSchema = z.preprocess(
-  value =>
+  (value) =>
     value && typeof value === 'object' && !Array.isArray(value) && !('venue' in value)
       ? { venue: 'uniswap-v3', ...value }
       : value,
@@ -46,30 +46,30 @@ const swapParamsSchema = z.preprocess(
     oneInchVenue,
     lifiVenue,
     liquidSwapVenue,
-    rialtoVenue
-  ])
-)
+    rialtoVenue,
+  ]),
+);
 
 /** One collateral's parsed venue entry — the discriminated union the adapters dispatch on. */
-export type SwapConfigEntry = z.infer<typeof swapParamsSchema>
+export type SwapConfigEntry = z.infer<typeof swapParamsSchema>;
 
 const swapConfigSchema = z.record(
   z.string().regex(/^\d+$/, 'Swap config keys must be numeric chain ids'),
   z.record(
     z
       .string()
-      .refine(value => isAddress(value, { strict: false }), 'Invalid collateral token address'),
-    swapParamsSchema
-  )
-)
+      .refine((value) => isAddress(value, { strict: false }), 'Invalid collateral token address'),
+    swapParamsSchema,
+  ),
+);
 
 /** The full parsed swap-routing file: chainId → collateral address → venue entry. */
-export type SwapConfig = z.infer<typeof swapConfigSchema>
+export type SwapConfig = z.infer<typeof swapConfigSchema>;
 
 /**
  * Parses (and validates) the raw JSON swap-routing config. Throws a `ZodError` on any malformed
  * entry — a present-but-invalid file is operator error and must fail loud.
  */
 export function parseSwapConfig(raw: unknown): SwapConfig {
-  return swapConfigSchema.parse(raw)
+  return swapConfigSchema.parse(raw);
 }

@@ -15,8 +15,15 @@ services:
         BUILD_REVISION: ${BUILD_REVISION:?set BUILD_REVISION=$(git rev-parse HEAD)}
     environment:
       CHAIN_ID: ${CHAIN_ID:-8453}
-      RPC_URL: ${RPC_URL:?set RPC_URL}
+      RPC_URL: ${RPC_URL:-}
+      RPC_PROVIDERS: ${RPC_PROVIDERS:-}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL:-}
+      ERPC_POOL: ${ERPC_POOL:-}
+      ERPC_SECRET: ${ERPC_SECRET:-}
       REFERENCE_RPC_URL: ${REFERENCE_RPC_URL:-}
+      REFERENCE_RPC_PROVIDERS: ${REFERENCE_RPC_PROVIDERS:-}
+      REFERENCE_ERPC_POOL: ${REFERENCE_ERPC_POOL:-}
       KEY_STORAGE_METHOD: ${KEY_STORAGE_METHOD:-}
       MAKER_PRIVATE_KEY: ${MAKER_PRIVATE_KEY:-}
       KEYSTORE_PATH: ${KEYSTORE_PATH:-}
@@ -72,7 +79,7 @@ services:
       - quoter-bot-state:/state
 
   otel-lgtm:
-    image: grafana/otel-lgtm:0.32.1
+    image: grafana/otel-lgtm:0.41.2
     profiles:
       - otel
     ports:

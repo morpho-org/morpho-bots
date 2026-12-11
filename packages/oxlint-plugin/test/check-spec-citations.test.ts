@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest';
 
-import { specFindings } from '../src/check-spec-citations'
+import { specFindings } from '../src/check-spec-citations';
 
 const testDir = [
   `
@@ -46,81 +46,81 @@ check(\`replays \${'a'} journal\`, () => {})
   `
 const it = (title: string, body: () => void) => body()
 it('a locally defined it', () => {})
-`
-]
+`,
+];
 
 const spec = (body: string) =>
-  `# Package: specification\n\nStatus: an unmarked preamble.\n\n${body}`
+  `# Package: specification\n\nStatus: an unmarked preamble.\n\n${body}`;
 
 const unresolved = (body: string) =>
-  specFindings(spec(body), testDir).unresolved.map(({ quote }) => quote)
+  specFindings(spec(body), testDir).unresolved.map(({ quote }) => quote);
 
 describe('specFindings citations', () => {
   it('resolves a quote that equals or starts a title, several to a parenthesis', () => {
     expect(
       unresolved(
-        '## 1. Rules\n\nRestarts hold ("a restart", "does not extend an unaffirmed offer past its\nstale bound" and "refuses a fact").'
-      )
-    ).toStrictEqual([])
-  })
+        '## 1. Rules\n\nRestarts hold ("a restart", "does not extend an unaffirmed offer past its\nstale bound" and "refuses a fact").',
+      ),
+    ).toStrictEqual([]);
+  });
 
   it('reports a quote that names no title, at the line it opens on', () => {
     const { unresolved: findings } = specFindings(
       spec('## 1. Rules\n\nFirst line\n("refuses a fact", "a restart extends")'),
-      testDir
-    )
+      testDir,
+    );
 
-    expect(findings).toStrictEqual([{ line: 8, quote: 'a restart extends' }])
-  })
+    expect(findings).toStrictEqual([{ line: 8, quote: 'a restart extends' }]);
+  });
 
   it('matches an each title only by its literal text before the first placeholder', () => {
     expect(
-      unresolved('## 1. Rules\n\n- ("keeps a") ("keeps a complete read its own expiry") ("a")')
-    ).toStrictEqual(['keeps a complete read its own expiry'])
-  })
+      unresolved('## 1. Rules\n\n- ("keeps a") ("keeps a complete read its own expiry") ("a")'),
+    ).toStrictEqual(['keeps a complete read its own expiry']);
+  });
 
   it('stops a template title at its first substitution', () => {
     expect(unresolved('## 1. Rules\n\n("replays ") ("replays a journal")')).toStrictEqual([
-      'replays a journal'
-    ])
-  })
+      'replays a journal',
+    ]);
+  });
 
   it('reads titles only from calls of it, test or describe imported from vitest, renamed or not', () => {
     expect(
       unresolved(
-        '## 1. Rules\n\n("a commented-out test") ("not a title") ("a regex title") ("not a vitest call") ("a locally defined it") ("replays ")'
-      )
+        '## 1. Rules\n\n("a commented-out test") ("not a title") ("a regex title") ("not a vitest call") ("a locally defined it") ("replays ")',
+      ),
     ).toStrictEqual([
       'a commented-out test',
       'not a title',
       'a regex title',
       'not a vitest call',
-      'a locally defined it'
-    ])
-  })
+      'a locally defined it',
+    ]);
+  });
 
   it('counts a focused or conditional title, never a skipped or todo one', () => {
     expect(
       unresolved(
-        '## 1. Rules\n\n("a focused test") ("a conditional block") ("a skipped test") ("a todo test") ("a skipped block") ("a test in a skipped block")'
-      )
+        '## 1. Rules\n\n("a focused test") ("a conditional block") ("a skipped test") ("a todo test") ("a skipped block") ("a test in a skipped block")',
+      ),
     ).toStrictEqual([
       'a skipped test',
       'a todo test',
       'a skipped block',
-      'a test in a skipped block'
-    ])
-  })
+      'a test in a skipped block',
+    ]);
+  });
 
   it('resolves no empty citation', () => {
-    expect(unresolved('## 1. Rules\n\n("") ("…") ("...")')).toStrictEqual(['', '', ''])
-  })
+    expect(unresolved('## 1. Rules\n\n("") ("…") ("...")')).toStrictEqual(['', '', '']);
+  });
 
   it('resolves a describe joined to a title only when the title is nested in it', () => {
     expect(
-      unresolved('## 1. Rules\n\n("a restart": "does not extend") ("a restart": "refuses a fact")')
-    ).toStrictEqual(['a restart: refuses a fact'])
-  })
+      unresolved('## 1. Rules\n\n("a restart": "does not extend") ("a restart": "refuses a fact")'),
+    ).toStrictEqual(['a restart: refuses a fact']);
+  });
 
   it('resolves case names to the keys of a named table, never to other literals in its file', () => {
     expect(
@@ -131,11 +131,11 @@ describe('specFindings citations', () => {
           '- ("is journaled" for each of "a step that throws", "an effect that rejects")',
           '- ("is journaled" cases: "a step that throws"; "refuses a fact")',
           '- ("is journaled" for each of "disk full")',
-          '- ("keeps a" cases: "an effect that rejects")'
-        ].join('\n')
-      )
-    ).toStrictEqual(['disk full', 'an effect that rejects'])
-  })
+          '- ("keeps a" cases: "an effect that rejects")',
+        ].join('\n'),
+      ),
+    ).toStrictEqual(['disk full', 'an effect that rejects']);
+  });
 
   it('refuses a case name a scenario table of nested builders does not hold', () => {
     const runner = `
@@ -161,16 +161,16 @@ describe('a failure that stops or degrades the runner', () => {
     async (_, scenario) => {}
   )
 })
-`
+`;
     const findings = specFindings(
       spec(
-        '## 1. Rules\n\n("is journaled" for each of "a step that throws inside the recovery scope", "disk full")'
+        '## 1. Rules\n\n("is journaled" for each of "a step that throws inside the recovery scope", "disk full")',
       ),
-      [runner]
-    )
+      [runner],
+    );
 
-    expect(findings.unresolved.map(({ quote }) => quote)).toStrictEqual(['disk full'])
-  })
+    expect(findings.unresolved.map(({ quote }) => quote)).toStrictEqual(['disk full']);
+  });
 
   it('resolves a case name only from a column or field its title renders', () => {
     expect(
@@ -179,11 +179,11 @@ describe('a failure that stops or degrades the runner', () => {
           '## 1. Rules',
           '',
           '- ("refuses a payload that is %s" for each of "not hex", "odd length", "0xzz")',
-          '- ("reads $name" for each of "a named row", "an unrendered field")'
-        ].join('\n')
-      )
-    ).toStrictEqual(['0xzz', 'an unrendered field'])
-  })
+          '- ("reads $name" for each of "a named row", "an unrendered field")',
+        ].join('\n'),
+      ),
+    ).toStrictEqual(['0xzz', 'an unrendered field']);
+  });
 
   it('resolves an each title quoted raw, and its case names only from its own table', () => {
     expect(
@@ -193,11 +193,11 @@ describe('a failure that stops or degrades the runner', () => {
           '',
           '- ("keeps a %s read its own expiry" for each of "complete", "carried")',
           '- ("keeps a %s read its own expiry" for each of "refuses a fact registered after the seal")',
-          '- ("keeps a %s read")'
-        ].join('\n')
-      )
-    ).toStrictEqual(['refuses a fact registered after the seal', 'keeps a %s read'])
-  })
+          '- ("keeps a %s read")',
+        ].join('\n'),
+      ),
+    ).toStrictEqual(['refuses a fact registered after the seal', 'keeps a %s read']);
+  });
 
   it('reads a quote as a citation inside parentheses or in a sentence led by trace', () => {
     expect(
@@ -206,26 +206,26 @@ describe('a failure that stops or degrades the runner', () => {
           '## 1. Rules',
           '',
           'A "literal value" is not cited. Traces: "a restart", and the matrix "no such trace".',
-          'The trace "unknown title" checks this. Then "another literal".'
-        ].join('\n')
-      )
-    ).toStrictEqual(['no such trace', 'unknown title'])
-  })
+          'The trace "unknown title" checks this. Then "another literal".',
+        ].join('\n'),
+      ),
+    ).toStrictEqual(['no such trace', 'unknown title']);
+  });
 
   it('skips a quote that follows a section or decision reference, and a trailing ellipsis', () => {
     expect(
       unresolved(
-        '## 1. Rules\n\nCapped (§6, "Fees") per (ADR-2026-09-30, "A key") ("does not extend an…")'
-      )
-    ).toStrictEqual([])
-  })
+        '## 1. Rules\n\nCapped (§6, "Fees") per (ADR-2026-09-30, "A key") ("does not extend an…")',
+      ),
+    ).toStrictEqual([]);
+  });
 
   it('ignores quotes in code spans and fences', () => {
     expect(
-      unresolved('## 1. Rules\n\nRun `("nothing")` (untested).\n\n```\n("nothing")\n```')
-    ).toStrictEqual([])
-  })
-})
+      unresolved('## 1. Rules\n\nRun `("nothing")` (untested).\n\n```\n("nothing")\n```'),
+    ).toStrictEqual([]);
+  });
+});
 
 describe('specFindings evidence', () => {
   it('flags each normative bullet and paragraph without a resolving citation or marker', () => {
@@ -250,17 +250,17 @@ describe('specFindings evidence', () => {
       '',
       '### 1.1 Sub',
       '',
-      'Another unmarked paragraph.'
-    ].join('\n')
+      'Another unmarked paragraph.',
+    ].join('\n');
 
     expect(specFindings(spec(body), testDir).unevidenced).toStrictEqual([
       { line: 7 },
       { line: 13 },
       { line: 15 },
       { line: 16 },
-      { line: 25 }
-    ])
-  })
+      { line: 25 },
+    ]);
+  });
 
   it('exempts the preamble and the sections left out, risks and traces, with their subsections', () => {
     const body = [
@@ -282,9 +282,9 @@ describe('specFindings evidence', () => {
       '',
       '## 16. Rules',
       '',
-      'Unmarked.'
-    ].join('\n')
+      'Unmarked.',
+    ].join('\n');
 
-    expect(specFindings(spec(body), testDir).unevidenced).toStrictEqual([{ line: 23 }])
-  })
-})
+    expect(specFindings(spec(body), testDir).unevidenced).toStrictEqual([{ line: 23 }]);
+  });
+});

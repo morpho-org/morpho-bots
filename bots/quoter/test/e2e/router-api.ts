@@ -1,31 +1,31 @@
-import type { Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import type { Address, Hex } from 'viem'
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Address, Hex } from 'viem';
 
-import { EcrecoverRatifierUtils, midnightAbi, OfferUtils, Payload } from '@morpho-org/midnight-sdk'
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { createServer } from 'node:http'
-import { createPublicClient, getAddress, http, isAddressEqual } from 'viem'
-import { base } from 'viem/chains'
+import { EcrecoverRatifierUtils, midnightAbi, OfferUtils, Payload } from '@morpho-org/midnight-sdk';
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { createServer } from 'node:http';
+import { createPublicClient, getAddress, http, isAddressEqual } from 'viem';
+import { base } from 'viem/chains';
 
-import { ECRECOVER_RATIFIER, MARKET, MARKET_ID, MIDNIGHT } from './constants'
+import { ECRECOVER_RATIFIER, MARKET, MARKET_ID, MIDNIGHT } from './constants';
 
-const BASE_FORK_BLOCK = 48_900_000n
+const BASE_FORK_BLOCK = 48_900_000n;
 
-const json = (body: unknown, status = 200) => Response.json(body, { status })
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 type IndexedOffer = {
-  offer: Awaited<ReturnType<typeof Payload.decode>>[number]['offer']
-  ratifierData: Hex
-}
+  offer: Awaited<ReturnType<typeof Payload.decode>>[number]['offer'];
+  ratifierData: Hex;
+};
 
 type RouterOffer = {
-  maker: Address
-  buy: boolean
-  tick: bigint
-  continuousFeeCap: bigint
-  market: { maturity: bigint }
-}
+  maker: Address;
+  buy: boolean;
+  tick: bigint;
+  continuousFeeCap: bigint;
+  market: { maturity: bigint };
+};
 
 /**
  * Serializes an SDK offer into the Router offer-group response shape consumed by production readers.
@@ -39,34 +39,34 @@ const routerOfferDto = (marketId: Hex, offer: RouterOffer) => ({
   buy: offer.buy,
   tick: Number(offer.tick),
   continuous_fee_cap: String(offer.continuousFeeCap),
-  market: { maturity: Number(offer.market.maturity) }
-})
+  market: { maturity: Number(offer.market.maturity) },
+});
 
 /** Stateful HTTP fixture that indexes real mempool payload transactions from the Anvil fork. */
 export type RouterApiHandle = {
-  baseUrl: string
-  server: Server
+  baseUrl: string;
+  server: Server;
   /** Reads active offers after indexing all newly mined fork blocks. @returns Current unconsumed offers. */
-  activeOffers(): Promise<readonly IndexedOffer[]>
-}
+  activeOffers(): Promise<readonly IndexedOffer[]>;
+};
 
 /** The one market a fixture serves, in the Router API's terms. */
 type RouterMarket = Readonly<{
-  id: Hex
-  chainId: number
-  midnight: Address
-  loanToken: Address
+  id: Hex;
+  chainId: number;
+  midnight: Address;
+  loanToken: Address;
   collaterals: readonly Readonly<{
-    token: Address
-    lltv: string
-    liquidation_cursor: string
-    oracle: Address
-  }>[]
-  maturity: number
-  rcfThreshold: string
-  enterGate: Address
-  liquidatorGate: Address
-}>
+    token: Address;
+    lltv: string;
+    liquidation_cursor: string;
+    oracle: Address;
+  }>[];
+  maturity: number;
+  rcfThreshold: string;
+  enterGate: Address;
+  liquidatorGate: Address;
+}>;
 
 /**
  * Starts a Router/Morpho HTTP boundary backed by the real Anvil fork transaction and consumption state.
@@ -81,101 +81,101 @@ export const startRouterApi = async (
   rpcUrl: string,
   {
     indexedAfter = BASE_FORK_BLOCK,
-    market = { id: MARKET_ID, ...MARKET }
-  }: Readonly<{ indexedAfter?: bigint; market?: RouterMarket }> = {}
+    market = { id: MARKET_ID, ...MARKET },
+  }: Readonly<{ indexedAfter?: bigint; market?: RouterMarket }> = {},
 ): Promise<RouterApiHandle> => {
-  const client = createPublicClient({ chain: base, transport: http(rpcUrl) })
-  const mempool = getAddress(getChainAddress(base.id, 'midnightMempool'))
-  const indexed = new Map<string, IndexedOffer & { blockNumber: bigint }>()
-  let scannedThrough = indexedAfter
-  let scannedHash: Hex | undefined
+  const client = createPublicClient({ chain: base, transport: http(rpcUrl) });
+  const mempool = getAddress(getChainAddress(base.id, 'midnightMempool'));
+  const indexed = new Map<string, IndexedOffer & { blockNumber: bigint }>();
+  let scannedThrough = indexedAfter;
+  let scannedHash: Hex | undefined;
 
   const scan = async () => {
-    const latest = await client.getBlockNumber({ cacheTime: 0 })
-    let reset = latest < scannedThrough
+    const latest = await client.getBlockNumber({ cacheTime: 0 });
+    let reset = latest < scannedThrough;
     if (!reset && scannedHash && scannedThrough > indexedAfter) {
-      const canonical = await client.getBlock({ blockNumber: scannedThrough })
-      reset = canonical.hash !== scannedHash
+      const canonical = await client.getBlock({ blockNumber: scannedThrough });
+      reset = canonical.hash !== scannedHash;
     }
     if (reset) {
-      indexed.clear()
-      scannedThrough = indexedAfter
-      scannedHash = undefined
+      indexed.clear();
+      scannedThrough = indexedAfter;
+      scannedHash = undefined;
     }
     for (let blockNumber = scannedThrough + 1n; blockNumber <= latest; blockNumber += 1n) {
-      const block = await client.getBlock({ blockNumber, includeTransactions: true })
+      const block = await client.getBlock({ blockNumber, includeTransactions: true });
       for (const transaction of block.transactions) {
-        if (!transaction.to || !isAddressEqual(transaction.to, mempool)) continue
-        const items = await Payload.decode(transaction.input)
+        if (!transaction.to || !isAddressEqual(transaction.to, mempool)) continue;
+        const items = await Payload.decode(transaction.input);
         for (const item of items) {
-          const offer = OfferUtils.toStruct({ offer: item.offer })
+          const offer = OfferUtils.toStruct({ offer: item.offer });
           indexed.set(`${offer.group}:${OfferUtils.hashStruct(offer)}`, {
             offer: item.offer,
             ratifierData: item.ratifierData,
-            blockNumber
-          })
+            blockNumber,
+          });
         }
       }
     }
-    scannedThrough = latest
+    scannedThrough = latest;
     scannedHash =
-      latest > indexedAfter ? (await client.getBlock({ blockNumber: latest })).hash : undefined
-  }
+      latest > indexedAfter ? (await client.getBlock({ blockNumber: latest })).hash : undefined;
+  };
 
   const activeOffers = async () => {
-    await scan()
-    const active: IndexedOffer[] = []
+    await scan();
+    const active: IndexedOffer[] = [];
     for (const item of indexed.values()) {
-      const offer = OfferUtils.toStruct({ offer: item.offer })
+      const offer = OfferUtils.toStruct({ offer: item.offer });
       const consumed = await client.readContract({
         address: MIDNIGHT,
         abi: midnightAbi,
         functionName: 'consumed',
-        args: [offer.maker, offer.group]
-      })
-      const maximum = offer.maxAssets === 0n ? offer.maxUnits : offer.maxAssets
-      if (consumed < maximum) active.push(item)
+        args: [offer.maker, offer.group],
+      });
+      const maximum = offer.maxAssets === 0n ? offer.maxUnits : offer.maxAssets;
+      if (consumed < maximum) active.push(item);
     }
-    return active
-  }
+    return active;
+  };
 
   const route = async (request: Request) => {
-    const { pathname } = new URL(request.url)
+    const { pathname } = new URL(request.url);
 
     if (request.method === 'POST' && pathname === '/v0/midnight/mempool/validate') {
-      const body = (await request.json()) as { chain_id?: unknown; payload?: unknown }
+      const body = (await request.json()) as { chain_id?: unknown; payload?: unknown };
       if (body.chain_id !== base.id || typeof body.payload !== 'string') {
-        return json({ message: 'invalid validation request' }, 400)
+        return json({ message: 'invalid validation request' }, 400);
       }
-      const items = await Payload.decode(body.payload as Hex)
+      const items = await Payload.decode(body.payload as Hex);
       for (const item of items) {
-        const offer = OfferUtils.toStruct({ offer: item.offer })
+        const offer = OfferUtils.toStruct({ offer: item.offer });
         if (!isAddressEqual(offer.ratifier, ECRECOVER_RATIFIER)) {
-          throw new TypeError('Unsupported ratifier')
+          throw new TypeError('Unsupported ratifier');
         }
         if (item.ratifierData !== '0x') {
           const verified = await EcrecoverRatifierUtils.verifyRatifierData({
             chainId: base.id,
             offer: item.offer,
-            ratifierData: item.ratifierData
-          })
+            ratifierData: item.ratifierData,
+          });
           // oxlint-disable-next-line max-depth
           if (!isAddressEqual(verified.signer, offer.maker)) {
-            throw new TypeError('Ratifier signer does not match maker')
+            throw new TypeError('Ratifier signer does not match maker');
           }
         }
       }
-      return json({ data: { issues: [] } })
+      return json({ data: { issues: [] } });
     }
 
     const takeableMatch = pathname.match(
-      /^\/v0\/midnight\/books\/(0x[0-9a-fA-F]{64})\/(asks|bids)\/takeable-offers$/
-    )
+      /^\/v0\/midnight\/books\/(0x[0-9a-fA-F]{64})\/(asks|bids)\/takeable-offers$/,
+    );
     if (takeableMatch) {
-      const [, requestedMarketId, side] = takeableMatch
-      const data = (await activeOffers()).flatMap(item => {
-        const offer = OfferUtils.toStruct({ offer: item.offer })
-        if (requestedMarketId !== market.id || offer.buy !== (side === 'bids')) return []
+      const [, requestedMarketId, side] = takeableMatch;
+      const data = (await activeOffers()).flatMap((item) => {
+        const offer = OfferUtils.toStruct({ offer: item.offer });
+        if (requestedMarketId !== market.id || offer.buy !== (side === 'bids')) return [];
         return [
           {
             market_id: market.id,
@@ -185,12 +185,12 @@ export const startRouterApi = async (
               maker: offer.maker,
               ratifier: offer.ratifier,
               buy: offer.buy,
-              tick: Number(offer.tick)
-            }
-          }
-        ]
-      })
-      return json({ data })
+              tick: Number(offer.tick),
+            },
+          },
+        ];
+      });
+      return json({ data });
     }
 
     if (pathname === '/v0/midnight/books') {
@@ -209,10 +209,10 @@ export const startRouterApi = async (
             enter_gate: market.enterGate,
             liquidator_gate: market.liquidatorGate,
             asks: [],
-            bids: []
-          }
-        ]
-      })
+            bids: [],
+          },
+        ],
+      });
     }
 
     if (pathname === '/v0/midnight/markets') {
@@ -224,31 +224,31 @@ export const startRouterApi = async (
             market_id: market.id,
             listed: true,
             loan_token: market.loanToken,
-            maturity: market.maturity
-          }
-        ]
-      })
+            maturity: market.maturity,
+          },
+        ],
+      });
     }
 
     if (pathname.startsWith('/v0/midnight/users/') && pathname.endsWith('/offer-groups')) {
-      const maker = getAddress(pathname.split('/').at(-2) as Address)
-      const offers = (await activeOffers()).filter(item =>
-        isAddressEqual(OfferUtils.toStruct({ offer: item.offer }).maker, maker)
-      )
-      const groups = new Map<Hex, IndexedOffer[]>()
+      const maker = getAddress(pathname.split('/').at(-2) as Address);
+      const offers = (await activeOffers()).filter((item) =>
+        isAddressEqual(OfferUtils.toStruct({ offer: item.offer }).maker, maker),
+      );
+      const groups = new Map<Hex, IndexedOffer[]>();
       for (const item of offers) {
-        const group = OfferUtils.toStruct({ offer: item.offer }).group
-        groups.set(group, [...(groups.get(group) ?? []), item])
+        const group = OfferUtils.toStruct({ offer: item.offer }).group;
+        groups.set(group, [...(groups.get(group) ?? []), item]);
       }
       const data = await Promise.all(
         [...groups].map(async ([id, items]) => {
-          const structs = items.map(item => OfferUtils.toStruct({ offer: item.offer }))
+          const structs = items.map((item) => OfferUtils.toStruct({ offer: item.offer }));
           const consumed = await client.readContract({
             address: MIDNIGHT,
             abi: midnightAbi,
             functionName: 'consumed',
-            args: [maker, id]
-          })
+            args: [maker, id],
+          });
           return {
             id,
             chain_id: base.id,
@@ -256,22 +256,22 @@ export const startRouterApi = async (
             max_assets: String(
               structs.reduce(
                 (maximum, offer) => (offer.maxAssets > maximum ? offer.maxAssets : maximum),
-                0n
-              )
+                0n,
+              ),
             ),
             max_units: String(
               structs.reduce(
                 (maximum, offer) => (offer.maxUnits > maximum ? offer.maxUnits : maximum),
-                0n
-              )
+                0n,
+              ),
             ),
-            offers: items.map(item =>
-              routerOfferDto(market.id, OfferUtils.toStruct({ offer: item.offer }))
-            )
-          }
-        })
-      )
-      return json({ cursor: null, data })
+            offers: items.map((item) =>
+              routerOfferDto(market.id, OfferUtils.toStruct({ offer: item.offer })),
+            ),
+          };
+        }),
+      );
+      return json({ cursor: null, data });
     }
 
     if (pathname === '/v0/config/contracts') {
@@ -281,52 +281,52 @@ export const startRouterApi = async (
           {
             chain_id: market.chainId,
             address: ECRECOVER_RATIFIER,
-            name: 'ecrecoverRatifier'
-          }
-        ]
-      })
+            name: 'ecrecoverRatifier',
+          },
+        ],
+      });
     }
 
-    return json({ message: 'unsupported e2e fixture route' }, 404)
-  }
+    return json({ message: 'unsupported e2e fixture route' }, 404);
+  };
 
   const server = createServer((incoming, outgoing): void => {
     void (async () => {
-      const url = `http://${incoming.headers.host ?? '127.0.0.1'}${incoming.url ?? '/'}`
-      const headers = new Headers()
+      const url = `http://${incoming.headers.host ?? '127.0.0.1'}${incoming.url ?? '/'}`;
+      const headers = new Headers();
       for (const [key, value] of Object.entries(incoming.headers)) {
-        if (typeof value === 'string') headers.set(key, value)
-        else if (Array.isArray(value)) for (const item of value) headers.append(key, item)
+        if (typeof value === 'string') headers.set(key, value);
+        else if (Array.isArray(value)) for (const item of value) headers.append(key, item);
       }
-      const method = incoming.method ?? 'GET'
+      const method = incoming.method ?? 'GET';
       const body =
         method === 'GET' || method === 'HEAD'
           ? undefined
-          : await new Promise<Buffer>(resolve => {
-              const chunks: Buffer[] = []
-              incoming.on('data', chunk => chunks.push(chunk as Buffer))
-              incoming.on('end', () => resolve(Buffer.concat(chunks)))
-            })
+          : await new Promise<Buffer>((resolve) => {
+              const chunks: Buffer[] = [];
+              incoming.on('data', (chunk) => chunks.push(chunk as Buffer));
+              incoming.on('end', () => resolve(Buffer.concat(chunks)));
+            });
       const response = await route(
-        new Request(url, { method, headers, body: body ? new Uint8Array(body) : undefined })
-      )
-      outgoing.writeHead(response.status, Object.fromEntries(response.headers))
-      outgoing.end(Buffer.from(await response.arrayBuffer()))
+        new Request(url, { method, headers, body: body ? new Uint8Array(body) : undefined }),
+      );
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+      outgoing.end(Buffer.from(await response.arrayBuffer()));
     })().catch(() => {
-      if (!outgoing.headersSent) outgoing.writeHead(500)
-      outgoing.end()
-    })
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  return { baseUrl: `http://127.0.0.1:${port}`, server, activeOffers }
-}
+      if (!outgoing.headersSent) outgoing.writeHead(500);
+      outgoing.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return { baseUrl: `http://127.0.0.1:${port}`, server, activeOffers };
+};
 
 /** Stops the stateful Router API fixture. @param handle - Running fixture handle. @returns Completion after connections close. */
 export const stopRouterApi = async (handle: RouterApiHandle | undefined) => {
-  if (!handle) return
-  handle.server.closeAllConnections()
+  if (!handle) return;
+  handle.server.closeAllConnections();
   await new Promise<void>((resolve, reject) => {
-    handle.server.close(error => (error ? reject(error) : resolve()))
-  })
-}
+    handle.server.close((error) => (error ? reject(error) : resolve()));
+  });
+};

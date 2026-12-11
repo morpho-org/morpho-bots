@@ -16,7 +16,7 @@ real kernel (see [Testing](#testing)).
 The bot is one graph on the bot framework (`docs/framework/AUTHORING.md`). Its `src/` root is the
 framework skeleton: `graph.ts` declares the graph, `run.ts` starts it, `kernel.ts` loads the
 liquidator's key and builds its kernel, `report.ts` writes the operator log, `sources.ts` reads the
-world at each head and quotes each liquidatable position, and `prepare.ts` encodes and simulates one
+world at each tip and quotes each liquidatable position, and `prepare.ts` encodes and simulates one
 liquidation. Around them:
 
 - `discovery/` — candidate borrowers from the Morpho API.
@@ -46,7 +46,7 @@ Env vars (fail-loud on a missing required var, an unknown chain, or a malformed 
 | Var                                                                 | Required | Default         | Purpose                                                                                                                                                                                                                                                                                                                                          |
 | ------------------------------------------------------------------- | -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `CHAIN_ID`                                                          | yes      | —               | Must be in the chain map (`8453`, `4663`)                                                                                                                                                                                                                                                                                                        |
-| `RPC_URL`                                                           | yes      | —               | Primary RPC (reads, simulation, sends)                                                                                                                                                                                                                                                                                                           |
+| `RPC_URL`                                                           | cond.    | —               | Primary RPC (reads, simulation, sends); required unless [`RPC_PROVIDERS`](../../packages/kit/RPC-SOURCES.md) selects named sources                                                                                                                                                                                                               |
 | `RPC_URL_FALLBACK`                                                  | no       | —               | Optional failover RPC for reads, simulation, and transaction preparation; in the deployless read client, each viem-dlc `failover` branch states its own `eth_call` gas cap. A signed transaction is broadcast through `RPC_URL` alone                                                                                                            |
 | `LIQUIDATOR_PRIVATE_KEY`                                            | yes      | —               | EOA hex key (`0x` + 32-byte hex)                                                                                                                                                                                                                                                                                                                 |
 | `EXECUTOOOR_ADDRESS`                                                | no       | derived         | Override; default is the derived CREATE2 address                                                                                                                                                                                                                                                                                                 |
@@ -77,9 +77,10 @@ The bot also reads the kernel settings, all required but the last: `MAX_FEE_GWEI
 15,000,000 gas. `BUILD_REVISION` and `BUILD_IMAGE_TAG` also stamp every logger record as `revision`
 and `imageTag`. [Release values](#release-values) has each chain's values.
 
-For Compose, operator-facing RPC env vars are chain-id suffixed: `RPC_URL_8453`,
-`RPC_URL_4663`, and optional distinct `BETTERSTACK_HEARTBEAT_URL_<chainId>` values. Inside each bot
-container the runtime env remains unsuffixed because each service runs exactly one chain.
+For Compose, operator-facing RPC env vars are chain-id suffixed, including named-source settings:
+`RPC_URL_8453`, `RPC_PROVIDERS_8453`, and their `4663` counterparts. Heartbeat URLs can also differ
+by chain through `BETTERSTACK_HEARTBEAT_URL_<chainId>`. Inside each bot container the runtime env
+remains unsuffixed because each service runs exactly one chain.
 
 ### Venues
 
@@ -131,6 +132,7 @@ indexer or database to run.
 ```sh
 cd bots/blue-liquidation
 export RPC_URL_8453=https://…
+export RPC_URL_4663=https://rpc.mainnet.chain.robinhood.com
 export LIQUIDATOR_PRIVATE_KEY=0x…
 export ZEROX_API_KEY=…
 export MORPHO_API_KEY=…
@@ -140,8 +142,7 @@ BUILD_REVISION=$(git rev-parse HEAD) docker compose up --build
 ```
 
 Brings up one bot per chain (`bot-base`, `bot-robinhood`), each with its own state volume — nothing
-else. `RPC_URL_4663` is optional
-locally because Compose defaults Robinhood to its public RPC. Robinhood defaults to detection-only
+else. Each chain needs its suffixed URL or named-provider inputs. Robinhood defaults to detection-only
 (`ALLOW_DETECTION_ONLY_4663` defaults true) and takes chainId-suffixed venue inputs
 (`ZEROX_API_KEY_4663` etc.) so arming Base never silently arms it. The build context is the repo
 root so the Bun workspace resolves.
@@ -220,9 +221,10 @@ the key. The kernel refuses to start on an unexplained nonce, a ledger for anoth
 [`GRAPH.md`](./GRAPH.md) lists every node, read and effect in the graph, generated from its listing
 fixture.
 
-[src/graph.ts](./src/graph.ts): each head the kernel's chain delivers starts a world
-read ([src/sources.ts](./src/sources.ts)) — discovery, then the lens for exactly those pairs
-pinned to that head by its hash — that writes every liquidatable position as a keyed level. Only a
+[src/graph.ts](./src/graph.ts): each tip the kernel's chain links, the head a poll's walk ended
+on rather than every block it walked through, starts a world read
+([src/sources.ts](./src/sources.ts)) — discovery, then the lens for exactly those pairs pinned to
+that head by its hash — that writes every liquidatable position as a keyed level. Only a
 discovery that walked its whole scope and a lens that validly read every pair vouch that a missing
 position is gone; a failed read changes no position, a pair the lens could not read is failed, and a
 read cut short carries just what it read.

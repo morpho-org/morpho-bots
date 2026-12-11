@@ -1,68 +1,68 @@
-import type { ChildProcess } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process';
 
-import { spawn } from 'node:child_process'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { createTestClient, http, publicActions } from 'viem'
-import { base } from 'viem/chains'
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createTestClient, http, publicActions } from 'viem';
+import { base } from 'viem/chains';
 
-import { AnvilStartupError } from './errors'
+import { AnvilStartupError } from './errors';
 
-const BASE_FORK_BLOCK = 48_900_000n
+const BASE_FORK_BLOCK = 48_900_000n;
 // See docs/CONVENTIONS.md#anvil-ports.
-const DEFAULT_ANVIL_PORT = 8546
-const STARTUP_POLL_INTERVAL_MS = 100
-const STARTUP_TIMEOUT_MS = 10_000
+const DEFAULT_ANVIL_PORT = 8546;
+const STARTUP_POLL_INTERVAL_MS = 100;
+const STARTUP_TIMEOUT_MS = 10_000;
 /** Anvil writes its fork cache (`~/.foundry/cache/rpc`) only when it shuts down gracefully. */
-const CACHE_FLUSH_GRACE_MS = 5_000
+const CACHE_FLUSH_GRACE_MS = 5_000;
 
 const createAnvilClient = (rpcUrl: string) =>
   createTestClient({
     chain: base,
     mode: 'anvil',
-    transport: http(rpcUrl, { retryCount: 0 })
-  }).extend(publicActions)
+    transport: http(rpcUrl, { retryCount: 0 }),
+  }).extend(publicActions);
 
 const requireForkUrl = () => {
-  const forkUrl = process.env.RPC_URL_8453?.trim()
+  const forkUrl = process.env.RPC_URL_8453?.trim();
   if (!forkUrl) {
     throw new AnvilStartupError(
-      'RPC_URL_8453 is required to start the pinned Base fork for quoter-bot e2e tests'
-    )
+      'RPC_URL_8453 is required to start the pinned Base fork for quoter-bot e2e tests',
+    );
   }
-  return forkUrl
-}
+  return forkUrl;
+};
 
 export type AnvilHandle = {
-  client: ReturnType<typeof createAnvilClient>
-  process: ChildProcess
-  rpcUrl: string
+  client: ReturnType<typeof createAnvilClient>;
+  process: ChildProcess;
+  rpcUrl: string;
   /** Resolves once the child has actually exited. Node has no `.exited`, so it is built at spawn. */
-  exited: Promise<void>
-}
+  exited: Promise<void>;
+};
 
 const waitForAnvil = async (handle: AnvilHandle) => {
-  const deadline = performance.now() + STARTUP_TIMEOUT_MS
-  let cause: unknown
+  const deadline = performance.now() + STARTUP_TIMEOUT_MS;
+  let cause: unknown;
 
   while (performance.now() < deadline) {
     if (handle.process.exitCode !== null) {
       throw new AnvilStartupError(
-        `Anvil exited before readiness with code ${handle.process.exitCode}`
-      )
+        `Anvil exited before readiness with code ${handle.process.exitCode}`,
+      );
     }
 
     try {
-      await handle.client.getChainId()
-      return
+      await handle.client.getChainId();
+      return;
     } catch (error) {
-      cause = error
+      cause = error;
     }
 
-    await sleep(STARTUP_POLL_INTERVAL_MS)
+    await sleep(STARTUP_POLL_INTERVAL_MS);
   }
 
-  throw new AnvilStartupError(`Anvil was not ready within ${STARTUP_TIMEOUT_MS}ms`, { cause })
-}
+  throw new AnvilStartupError(`Anvil was not ready within ${STARTUP_TIMEOUT_MS}ms`, { cause });
+};
 
 /**
  * Terminates an e2e Anvil process and waits until its port is released.
@@ -72,13 +72,13 @@ const waitForAnvil = async (handle: AnvilHandle) => {
  * @remarks Kills Anvil after {@link CACHE_FLUSH_GRACE_MS}, so failed tests cannot leave an orphan.
  */
 export const stopAnvil = async (handle: AnvilHandle | undefined) => {
-  if (!handle) return
+  if (!handle) return;
 
-  const fallback = setTimeout(() => handle.process.kill('SIGKILL'), CACHE_FLUSH_GRACE_MS)
-  if (handle.process.exitCode === null) handle.process.kill('SIGTERM')
-  await handle.exited
-  clearTimeout(fallback)
-}
+  const fallback = setTimeout(() => handle.process.kill('SIGKILL'), CACHE_FLUSH_GRACE_MS);
+  if (handle.process.exitCode === null) handle.process.kill('SIGTERM');
+  await handle.exited;
+  clearTimeout(fallback);
+};
 
 /**
  * Starts an Anvil node forked from a pinned historical Base block.
@@ -93,9 +93,9 @@ export const stopAnvil = async (handle: AnvilHandle | undefined) => {
  */
 export const startAnvil = async (
   port = DEFAULT_ANVIL_PORT,
-  forkBlock = BASE_FORK_BLOCK
+  forkBlock = BASE_FORK_BLOCK,
 ): Promise<AnvilHandle> => {
-  const forkUrl = requireForkUrl()
+  const forkUrl = requireForkUrl();
   const child = spawn(
     'anvil',
     [
@@ -110,22 +110,22 @@ export const startAnvil = async (
       '--chain-id',
       String(base.id),
       '--hardfork',
-      'base:Azul'
+      'base:Azul',
     ],
-    { stdio: 'ignore' }
-  )
-  const rpcUrl = `http://127.0.0.1:${port}`
+    { stdio: 'ignore' },
+  );
+  const rpcUrl = `http://127.0.0.1:${port}`;
   // Attach the exit listener before anything can await it, so a fast failure is never missed.
-  const exited = new Promise<void>(resolve => {
-    child.once('exit', () => resolve())
-  })
-  const handle = { client: createAnvilClient(rpcUrl), process: child, rpcUrl, exited }
+  const exited = new Promise<void>((resolve) => {
+    child.once('exit', () => resolve());
+  });
+  const handle = { client: createAnvilClient(rpcUrl), process: child, rpcUrl, exited };
 
   try {
-    await waitForAnvil(handle)
-    return handle
+    await waitForAnvil(handle);
+    return handle;
   } catch (error) {
-    await stopAnvil(handle)
-    throw error
+    await stopAnvil(handle);
+    throw error;
   }
-}
+};

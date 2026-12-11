@@ -3,7 +3,7 @@
  * @remarks A bootstrap buy crossing the book reprices this far above the highest-rate sell, and a
  * ladder sell that would cross the own bootstrap buy quotes this far below the bootstrap rate.
  */
-export const CROSS_BOOK_CLEARANCE_BPS = 10n
+export const CROSS_BOOK_CLEARANCE_BPS = 10n;
 
 /**
  * Clamps a derived quote rate into the configured inclusive hard range.
@@ -14,7 +14,7 @@ export const CROSS_BOOK_CLEARANCE_BPS = 10n
  * @remarks Pure saturation with no validation: callers validate `minimumRateBps <= maximumRateBps`.
  */
 export const clampRateBps = (rateBps: bigint, minimumRateBps: bigint, maximumRateBps: bigint) => {
-  if (rateBps < minimumRateBps) return minimumRateBps
-  if (rateBps > maximumRateBps) return maximumRateBps
-  return rateBps
-}
+  if (rateBps < minimumRateBps) return minimumRateBps;
+  if (rateBps > maximumRateBps) return maximumRateBps;
+  return rateBps;
+};

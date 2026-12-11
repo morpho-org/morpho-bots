@@ -1,18 +1,18 @@
-import type { Candidate, Entry, KernelConfig, KernelState, NonceRecord, Plan } from '@repo/kernel'
+import type { Candidate, Entry, KernelConfig, KernelState, NonceRecord, Plan } from '@repo/kernel';
 
-import { createKernel, holds } from '@repo/kernel'
-import { describe, expect, it } from 'vitest'
+import { createKernel, holds } from '@repo/kernel';
+import { describe, expect, it } from 'vitest';
 
-import { isBusy } from '../src'
-import { healthOf, viewOf } from '../src/view'
-import { configFor } from './fixtures'
+import { isBusy } from '../src';
+import { healthOf, viewOf } from '../src/view';
+import { configFor } from './fixtures';
 
-const config: KernelConfig = { ...configFor(undefined as never, {}), validators: [] }
+const config: KernelConfig = { ...configFor(undefined as never, {}), validators: [] };
 
 const entry = (
   id: string,
   intentId: string,
-  { state, adopted = false }: { state: Entry['state']; adopted?: boolean }
+  { state, adopted = false }: { state: Entry['state']; adopted?: boolean },
 ): Entry => ({
   spec: {
     id,
@@ -20,7 +20,7 @@ const entry = (
     resources: { 'loan:0xusdc': 100n },
     expiry: 0n,
     cap: 100n,
-    neutralizer: { kind: 'tx', to: '0x', data: '0x', value: 0n }
+    neutralizer: { kind: 'tx', to: '0x', data: '0x', value: 0n },
   },
   state,
   intentId,
@@ -32,8 +32,8 @@ const entry = (
   exhausted: false,
   compensate: false,
   affirmedAt: 0,
-  ...(adopted && { adopted: true as const })
-})
+  ...(adopted && { adopted: true as const }),
+});
 
 describe('the kernel view', () => {
   it('holds a key busy on every entry that carries risk, revoking and adopted ones included', () => {
@@ -44,24 +44,24 @@ describe('the kernel view', () => {
         live: entry('live', 'l#run.0', { state: 'live' }),
         revoking: entry('revoking', 'v#run.0', { state: 'revoking' }),
         adopted: entry('adopted', 'a#earlier.3', { state: 'live', adopted: true }),
-        retired: entry('retired', 'r#run.0', { state: 'retired' })
-      }
-    }
-    const view = viewOf(state)
+        retired: entry('retired', 'r#run.0', { state: 'retired' }),
+      },
+    };
+    const view = viewOf(state);
     expect(
-      ['l', 'v', 'a', 'r', 'unseen', 'constructor'].map(key => isBusy(view, key))
-    ).toStrictEqual([true, true, true, false, false, false])
-  })
+      ['l', 'v', 'a', 'r', 'unseen', 'constructor'].map((key) => isBusy(view, key)),
+    ).toStrictEqual([true, true, true, false, false, false]);
+  });
 
   const sent = (intentId: string, status: Candidate['sent'] = 'accepted') =>
-    ({ intentId, step: 0, sent: status, consumes: {} }) as Candidate
+    ({ intentId, step: 0, sent: status, consumes: {} }) as Candidate;
   const record = (nonce: number, candidate: Candidate, resolved = false): NonceRecord => ({
     nonce,
     candidates: [candidate],
     lastActionHead: 1,
     openedAt: 0,
-    ...(resolved && { resolution: {} as NonceRecord['resolution'] })
-  })
+    ...(resolved && { resolution: {} as NonceRecord['resolution'] }),
+  });
   const plan = (intentId: string, status: Plan['status'] = 'executing', nonce?: number) =>
     ({
       intentId,
@@ -70,13 +70,13 @@ describe('the kernel view', () => {
       steps: [{ kind: 'tx' }],
       envelope: { consumes: {} },
       committedConsumes: {},
-      ...(nonce !== undefined && { terms: { nonce } })
-    }) as Plan
+      ...(nonce !== undefined && { terms: { nonce } }),
+    }) as Plan;
   const running = (overrides: Partial<KernelState>): KernelState => ({
     ...createKernel(config).initialState(),
     lifecycle: { kind: 'running' },
-    ...overrides
-  })
+    ...overrides,
+  });
 
   it('holds a key busy on a send until its record is pruned, or an executing plan, and reserves each once', () => {
     const view = viewOf(
@@ -85,27 +85,27 @@ describe('the kernel view', () => {
           0: record(0, sent('n#run.1')),
           1: record(1, sent('k#run.2'), true),
           2: record(2, sent('recovery')),
-          3: record(3, sent('m#run.5'))
+          3: record(3, sent('m#run.5')),
         },
         plans: {
           'm#run.5': plan('m#run.5', 'executing', 3),
           'p#run.3': plan('p#run.3'),
           'q#run.4': plan('q#run.4', 'settled'),
-          recovery: plan('recovery', 'executing', 2)
-        }
-      })
-    )
-    expect(['n', 'k', 'm', 'p', 'q'].map(key => isBusy(view, key))).toStrictEqual([
+          recovery: plan('recovery', 'executing', 2),
+        },
+      }),
+    );
+    expect(['n', 'k', 'm', 'p', 'q'].map((key) => isBusy(view, key))).toStrictEqual([
       true,
       true,
       true,
       true,
-      false
-    ])
-    expect(view.busy).not.toContain('recovery')
-    expect(view.numReservations).toBe(4)
-    expect(view.acceptingNewWork).toBe(true)
-  })
+      false,
+    ]);
+    expect(view.busy).not.toContain('recovery');
+    expect(view.numReservations).toBe(4);
+    expect(view.acceptingNewWork).toBe(true);
+  });
 
   it('reserves a recovery plan bidding at a recorded nonce only through that nonce', () => {
     const recovering = (targetNonce: number) =>
@@ -113,28 +113,28 @@ describe('the kernel view', () => {
         ...plan('recovery:fill'),
         recovery: { kind: 'fill' },
         terms: { nonce: targetNonce, generation: 0 },
-        cursor: 0
-      }) as Plan
+        cursor: 0,
+      }) as Plan;
     const view = (targetNonce: number) =>
       viewOf(
         running({
           nonces: { 0: record(0, sent('n#run.1')) },
-          plans: { 'recovery:fill': recovering(targetNonce) }
-        })
-      ).numReservations
-    expect(view(0)).toBe(1)
-    expect(view(5)).toBe(2)
-  })
+          plans: { 'recovery:fill': recovering(targetNonce) },
+        }),
+      ).numReservations;
+    expect(view(0)).toBe(1);
+    expect(view(5)).toBe(2);
+  });
 
   it("reserves what the kernel's capacity check holds at each step of a two-transaction plan and a sign-only one", () => {
-    const steps: Plan['steps'] = [{ kind: 'tx' }, { kind: 'tx' }]
+    const steps: Plan['steps'] = [{ kind: 'tx' }, { kind: 'tx' }];
     const twoTx = (cursor: number, nonces: KernelState['nonces'], nonce?: number) =>
       running({
         nonces,
-        plans: { 'a#run.1': { ...plan('a#run.1', 'executing', nonce), cursor, steps } }
-      })
-    const first = sent('a#run.1')
-    const second = { ...sent('a#run.1'), step: 1 }
+        plans: { 'a#run.1': { ...plan('a#run.1', 'executing', nonce), cursor, steps } },
+      });
+    const first = sent('a#run.1');
+    const second = { ...sent('a#run.1'), step: 1 };
     const states = [
       twoTx(0, {}),
       twoTx(0, { 0: record(0, first) }, 0),
@@ -143,55 +143,55 @@ describe('the kernel view', () => {
       twoTx(1, { 0: record(0, first, true), 1: record(1, second) }, 1),
       running({
         nonces: { 1: record(1, second, true) },
-        plans: { 'a#run.1': { ...plan('a#run.1', 'settled'), cursor: 2, steps } }
+        plans: { 'a#run.1': { ...plan('a#run.1', 'settled'), cursor: 2, steps } },
       }),
       running({ plans: { 's#run.2': { ...plan('s#run.2'), steps: [{ kind: 'sign' }] } } }),
-      running({})
-    ]
-    const reserved = states.map(state => viewOf(state).numReservations)
-    expect(reserved).toStrictEqual([2, 2, 1, 1, 1, 0, 0, 0])
-    expect(states.map(state => holds(config, state).native)).toStrictEqual(
-      reserved.map(count => config.feeReserve * BigInt(count))
-    )
-  })
+      running({}),
+    ];
+    const reserved = states.map((state) => viewOf(state).numReservations);
+    expect(reserved).toStrictEqual([2, 2, 1, 1, 1, 0, 0, 0]);
+    expect(states.map((state) => holds(config, state).native)).toStrictEqual(
+      reserved.map((count) => config.feeReserve * BigInt(count)),
+    );
+  });
 
   it('reports how long the oldest nonce has waited, and the fee a nonce at the ceiling signed', () => {
     const bid = (
       hash: string,
       fee: bigint,
-      { kind, sent }: { kind: Candidate['kind']; sent: Candidate['sent'] }
-    ) => ({ intentId: 'recovery:fill:0:1', hash, kind, sent, maxFeePerGas: fee }) as Candidate
+      { kind, sent }: { kind: Candidate['kind']; sent: Candidate['sent'] },
+    ) => ({ intentId: 'recovery:fill:0:1', hash, kind, sent, maxFeePerGas: fee }) as Candidate;
     const waiting: NonceRecord = {
       ...record(4, bid('0xa', 5n, { kind: 'step', sent: 'accepted' })),
-      openedAt: 1_000
-    }
+      openedAt: 1_000,
+    };
     waiting.candidates.push(
       bid('0xb', 9n, { kind: 'fill', sent: 'rejected' }),
-      bid('0xc', 12n, { kind: 'fill', sent: 'withheld' })
-    )
+      bid('0xc', 12n, { kind: 'fill', sent: 'withheld' }),
+    );
     const capped = (cap: boolean) =>
       ({
         ...plan('recovery:fill:0:1'),
         recovery: { kind: 'fill' },
-        terms: { nonce: 4, generation: 0, ...(cap && { capped: true }) }
-      }) as Plan
+        terms: { nonce: 4, generation: 0, ...(cap && { capped: true }) },
+      }) as Plan;
     const view = (cap: boolean) =>
       viewOf(
         running({
           now: 5_000,
           nonces: { 4: waiting, 5: { ...record(5, sent('m#run.1')), openedAt: 3_000 } },
-          plans: { 'recovery:fill:0:1': capped(cap) }
-        })
-      )
+          plans: { 'recovery:fill:0:1': capped(cap) },
+        }),
+      );
     expect(view(true)).toMatchObject({
       oldestPendingMs: 4_000,
       pendingAtCeiling: 1,
-      waitingMaxFeePerGas: 9n
-    })
-    expect(view(false)).toMatchObject({ pendingAtCeiling: 0 })
-    expect(view(false)).not.toHaveProperty('waitingMaxFeePerGas')
-    expect(viewOf(running({}))).toMatchObject({ oldestPendingMs: 0, pendingAtCeiling: 0 })
-  })
+      waitingMaxFeePerGas: 9n,
+    });
+    expect(view(false)).toMatchObject({ pendingAtCeiling: 0 });
+    expect(view(false)).not.toHaveProperty('waitingMaxFeePerGas');
+    expect(viewOf(running({}))).toMatchObject({ oldestPendingMs: 0, pendingAtCeiling: 0 });
+  });
 
   it('gives a kernel health of instants and statuses, never an age or a reason', () => {
     const state = running({
@@ -201,10 +201,10 @@ describe('the kernel view', () => {
       nonces: {
         4: { ...record(4, sent('n#run.1')), openedAt: 1_000 },
         5: { ...record(5, sent('m#run.2')), openedAt: 3_000 },
-        3: record(3, sent('k#run.3'), true)
+        3: record(3, sent('k#run.3'), true),
       },
-      plans: { 'p#run.4': plan('p#run.4') }
-    })
+      plans: { 'p#run.4': plan('p#run.4') },
+    });
     expect(healthOf(state, 8453)).toStrictEqual({
       chainId: 8453,
       lifecycle: 'running',
@@ -214,12 +214,12 @@ describe('the kernel view', () => {
       oldestPendingSince: 1_000,
       pendingAtCeiling: 0,
       chainNonce: 4,
-      nextNonce: 6
-    })
-    expect(healthOf({ ...state, now: 60_000 }, 8453)).toStrictEqual(healthOf(state, 8453))
+      nextNonce: 6,
+    });
+    expect(healthOf({ ...state, now: 60_000 }, 8453)).toStrictEqual(healthOf(state, 8453));
     const stopped = running({
-      lifecycle: { kind: 'stopped', outcome: 'unsafe', reason: 'executor failed: 0xdeadbeef' }
-    })
+      lifecycle: { kind: 'stopped', outcome: 'unsafe', reason: 'executor failed: 0xdeadbeef' },
+    });
     expect(healthOf(stopped, 1)).toStrictEqual({
       chainId: 1,
       lifecycle: 'stopped',
@@ -227,18 +227,18 @@ describe('the kernel view', () => {
       acceptingNewWork: false,
       numReservations: 0,
       unresolvedNonces: 0,
-      pendingAtCeiling: 0
-    })
-  })
+      pendingAtCeiling: 0,
+    });
+  });
 
   it('accepts new work only while running and not latched on an unresolved send', () => {
     expect(
-      viewOf(running({ nonces: { 0: record(0, sent('m#run.1', 'unknown')) } })).acceptingNewWork
-    ).toBe(false)
+      viewOf(running({ nonces: { 0: record(0, sent('m#run.1', 'unknown')) } })).acceptingNewWork,
+    ).toBe(false);
     expect(
       viewOf(running({ nonces: { 0: record(0, sent('m#run.1', 'unknown'), true) } }))
-        .acceptingNewWork
-    ).toBe(true)
-    expect(viewOf(running({ lifecycle: { kind: 'idle' } })).acceptingNewWork).toBe(false)
-  })
-})
+        .acceptingNewWork,
+    ).toBe(true);
+    expect(viewOf(running({ lifecycle: { kind: 'idle' } })).acceptingNewWork).toBe(false);
+  });
+});

@@ -1,12 +1,12 @@
-import type { Address, Client } from 'viem'
+import type { Address, Client } from 'viem';
 
-import { encodeFunctionData, isAddressEqual, zeroAddress } from 'viem'
-import { readContract } from 'viem/actions'
+import { encodeFunctionData, isAddressEqual, zeroAddress } from 'viem';
+import { readContract } from 'viem/actions';
 
-import type { QuoteLogger } from '../quoting'
-import type { Unwrapper } from './resolve'
+import type { QuoteLogger } from '../quoting';
+import type { Unwrapper } from './resolve';
 
-import { isContractLevelFailure } from './contract-failure.utils'
+import { isContractLevelFailure } from './contract-failure.utils';
 
 const erc4626Abi = [
   {
@@ -14,14 +14,14 @@ const erc4626Abi = [
     name: 'asset',
     stateMutability: 'view',
     inputs: [],
-    outputs: [{ type: 'address' }]
+    outputs: [{ type: 'address' }],
   },
   {
     type: 'function',
     name: 'previewRedeem',
     stateMutability: 'view',
     inputs: [{ name: 'shares', type: 'uint256' }],
-    outputs: [{ type: 'uint256' }]
+    outputs: [{ type: 'uint256' }],
   },
   {
     type: 'function',
@@ -30,16 +30,16 @@ const erc4626Abi = [
     inputs: [
       { name: 'shares', type: 'uint256' },
       { name: 'receiver', type: 'address' },
-      { name: 'owner', type: 'address' }
+      { name: 'owner', type: 'address' },
     ],
-    outputs: [{ type: 'uint256' }]
-  }
-] as const
+    outputs: [{ type: 'uint256' }],
+  },
+] as const;
 
 // The first `redeem` word after the selector is shares. Splice in the live Executor balance
 // to burn the actual seized shares, including when Midnight derives seizure onchain or the
 // singleton receives a donation.
-export const ERC4626_SHARES_OFFSET = 4n
+export const ERC4626_SHARES_OFFSET = 4n;
 
 /**
  * Detects ERC-4626 vault shares and converts them into a balance-spliced
@@ -51,30 +51,31 @@ export const ERC4626_SHARES_OFFSET = 4n
  * amount can only leave skimmable surplus, never a shortfall.
  */
 export function createErc4626Unwrapper(deps: { client: Client; logger: QuoteLogger }): Unwrapper {
-  const { client, logger } = deps
+  const { client, logger } = deps;
   // Process-lifetime probe memo (null = confirmed not a vault). Closure state, deliberately not
   // module state — each op run constructs its own unwrapper, mirroring the venue selector.
-  const underlyingByToken = new Map<Address, Address | null>()
+  const underlyingByToken = new Map<Address, Address | null>();
 
   async function underlyingFor(token: Address): Promise<Address | null> {
-    const cached = underlyingByToken.get(token)
-    if (cached !== undefined) return cached
+    const cached = underlyingByToken.get(token);
+    if (cached !== undefined) return cached;
 
-    let underlying: Address | null
+    let underlying: Address | null;
     try {
       const asset = await readContract(client, {
         address: token,
         abi: erc4626Abi,
-        functionName: 'asset'
-      })
+        functionName: 'asset',
+      });
       // A self-referential or zero `asset()` is not a redeemable vault.
-      underlying = isAddressEqual(asset, zeroAddress) || isAddressEqual(asset, token) ? null : asset
+      underlying =
+        isAddressEqual(asset, zeroAddress) || isAddressEqual(asset, token) ? null : asset;
     } catch (error) {
-      if (!isContractLevelFailure(error)) throw error
-      underlying = null
+      if (!isContractLevelFailure(error)) throw error;
+      underlying = null;
     }
-    underlyingByToken.set(token, underlying)
-    return underlying
+    underlyingByToken.set(token, underlying);
+    return underlying;
   }
 
   return {
@@ -84,28 +85,28 @@ export function createErc4626Unwrapper(deps: { client: Client; logger: QuoteLogg
     // probe would want anyway.
     previewTokenOut: underlyingFor,
     async resolve({ token, amountIn, executor, correlation }) {
-      const underlying = await underlyingFor(token)
-      if (underlying === null) return null
+      const underlying = await underlyingFor(token);
+      if (underlying === null) return null;
 
       // Amount-dependent, so never cached. A contract-level revert here means "interface-compliant
       // but not redeemable this way" (ERC-7540 async vaults, garbage asset() collisions) — treat as
       // not-a-vault and let the raw token route to a venue directly.
-      let previewed: bigint
+      let previewed: bigint;
       try {
         previewed = await readContract(client, {
           address: token,
           abi: erc4626Abi,
           functionName: 'previewRedeem',
-          args: [amountIn]
-        })
+          args: [amountIn],
+        });
       } catch (error) {
-        if (!isContractLevelFailure(error)) throw error
-        logger.warn('unwrap.preview_reverted', { ...correlation, unwrapper: 'erc4626', token })
-        return null
+        if (!isContractLevelFailure(error)) throw error;
+        logger.warn('unwrap.preview_reverted', { ...correlation, unwrapper: 'erc4626', token });
+        return null;
       }
       if (previewed === 0n) {
-        logger.warn('unwrap.preview_zero', { ...correlation, unwrapper: 'erc4626', token })
-        return null
+        logger.warn('unwrap.preview_zero', { ...correlation, unwrapper: 'erc4626', token });
+        return null;
       }
 
       return {
@@ -117,13 +118,13 @@ export function createErc4626Unwrapper(deps: { client: Client; logger: QuoteLogg
           callData: encodeFunctionData({
             abi: erc4626Abi,
             functionName: 'redeem',
-            args: [amountIn, executor, executor]
+            args: [amountIn, executor, executor],
           }),
-          amountIn: { source: 'balance', offset: ERC4626_SHARES_OFFSET }
+          amountIn: { source: 'balance', offset: ERC4626_SHARES_OFFSET },
         },
         expectedAmountOut: previewed,
-        amountOutMinimum: previewed
-      }
-    }
-  }
+        amountOutMinimum: previewed,
+      };
+    },
+  };
 }

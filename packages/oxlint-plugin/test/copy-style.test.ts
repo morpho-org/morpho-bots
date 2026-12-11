@@ -1,5 +1,5 @@
-import { copyStyle } from '../src/copy-style'
-import { ruleTester } from './rule-tester'
+import { copyStyle } from '../src/copy-style';
+import { ruleTester } from './rule-tester';
 
 ruleTester.run('copy-style', copyStyle, {
   valid: [
@@ -11,7 +11,7 @@ ruleTester.run('copy-style', copyStyle, {
     '// An ERC-4626 vault on a Blue Market with an APY cap\nconst a = 1',
     "const Lens = sol('Lens')`// reads on-chain state of the Blue market`",
     '// Vault V1 and Vault V2 on Morpho Blue, via the `MetaMorpho` ABI\nconst a = 1',
-    "import type { TakeableOffer } from './order-book'"
+    "import type { TakeableOffer } from './order-book'",
   ],
   invalid: [
     { code: '// reads on-chain state\nconst a = 1', errors: 1 },
@@ -28,6 +28,6 @@ ruleTester.run('copy-style', copyStyle, {
     { code: '// set by the V1 guardian\nconst a = 1', errors: 1 },
     { code: "const text = 'Resolves crossed order books'", errors: 1 },
     { code: '// whitelisted MetaMorpho vault\nconst a = 1', errors: 1 },
-    { code: '// a quick sanity check\nconst a = 1', errors: 1 }
-  ]
-})
+    { code: '// a quick sanity check\nconst a = 1', errors: 1 },
+  ],
+});

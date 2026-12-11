@@ -1,28 +1,28 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import type { LendHalt } from '../../domain/loss-factor'
-import type { MarketReport } from '../engine/market-report'
-import type { LadderConsumptionBaselines } from './ladder-monitoring.utils'
-import type { MonitoringEvent } from './monitoring-event'
+import type { LendHalt } from '../../domain/loss-factor';
+import type { MarketReport } from '../engine/market-report';
+import type { LadderConsumptionBaselines } from './ladder-monitoring.utils';
+import type { MonitoringEvent } from './monitoring-event';
 
-import { incrementalLossBps } from '../../domain/loss-factor'
-import { bootstrapFactEvents } from './bootstrap-monitoring.utils'
-import { ladderConsumptionEvents, ladderFactEvents } from './ladder-monitoring.utils'
+import { incrementalLossBps } from '../../domain/loss-factor';
+import { bootstrapFactEvents } from './bootstrap-monitoring.utils';
+import { ladderConsumptionEvents, ladderFactEvents } from './ladder-monitoring.utils';
 
 /** Polls a continuing, unchanged lend halt stays silent between repeated `guardrail.lend-halted` records. */
-export const LEND_HALTED_REPEAT_POLLS = 10
+export const LEND_HALTED_REPEAT_POLLS = 10;
 
 type WithheldReason = Extract<
   MonitoringEvent,
   { event: 'guardrail.publication-withheld' }
->['reason']
+>['reason'];
 
 const WITHHELD_REASONS = new Set([
   'loss-factor-mismatch',
   'price-changed',
   'below-minimum-offer',
-  'rate-out-of-range'
-])
+  'rate-out-of-range',
+]);
 
 /**
  * The liveness record: the one field set the shipped monitoring contract guarantees.
@@ -49,10 +49,10 @@ export const cycleCompleted = (report: MarketReport): MonitoringEvent => ({
     : {
         bindingMarketId: report.bindingMarketId,
         ...(report.bindingCapacityAssets !== undefined && {
-          bindingCapacityAssets: report.bindingCapacityAssets
-        })
-      })
-})
+          bindingCapacityAssets: report.bindingCapacityAssets,
+        }),
+      }),
+});
 
 const publicationWithheld = (report: MarketReport): readonly MonitoringEvent[] => {
   const reason =
@@ -62,7 +62,7 @@ const publicationWithheld = (report: MarketReport): readonly MonitoringEvent[] =
         : ('capacity-changed' as const)
       : report.status === 'failed' && report.adapterOperation === 'snapshot-unavailable'
         ? ('snapshot-unavailable' as const)
-        : undefined
+        : undefined;
   return reason === undefined
     ? []
     : [
@@ -73,10 +73,10 @@ const publicationWithheld = (report: MarketReport): readonly MonitoringEvent[] =
           reason,
           ...(reason === 'below-minimum-offer' && report.minimumAssets !== undefined
             ? { minimumAssets: report.minimumAssets }
-            : {})
-        }
-      ]
-}
+            : {}),
+        },
+      ];
+};
 
 /**
  * Names each fill's desk. A shared buy group's consumption is one count across its members, so its
@@ -84,24 +84,26 @@ const publicationWithheld = (report: MarketReport): readonly MonitoringEvent[] =
  */
 const ownedFills = (reports: readonly MarketReport[], events: readonly MonitoringEvent[]) => {
   const desks = new Map(
-    reports.flatMap(report =>
-      Object.values(report.memberFacts ?? {}).flatMap(facts =>
-        (facts.groupConsumption ?? []).map(group => [group.groupId, report.deskId] as const)
-      )
-    )
-  )
-  return events.map(event => {
-    const deskId = event.event === 'offer.consumed' ? desks.get(event.groupId) : undefined
-    return deskId === undefined ? event : { ...event, deskId }
-  })
-}
+    reports.flatMap((report) =>
+      Object.values(report.memberFacts ?? {}).flatMap((facts) =>
+        (facts.groupConsumption ?? []).map((group) => [group.groupId, report.deskId] as const),
+      ),
+    ),
+  );
+  return events.map((event) => {
+    const deskId = event.event === 'offer.consumed' ? desks.get(event.groupId) : undefined;
+    return deskId === undefined ? event : { ...event, deskId };
+  });
+};
 
 /** A shared desk's records name it; an ordinary market's are unchanged. */
 const owned = (report: MarketReport, events: readonly MonitoringEvent[]) =>
-  report.deskId === undefined ? events : events.map(event => ({ ...event, deskId: report.deskId }))
+  report.deskId === undefined
+    ? events
+    : events.map((event) => ({ ...event, deskId: report.deskId }));
 
 const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
-  const { workflow, marketId } = report
+  const { workflow, marketId } = report;
   return owned(report, [
     ...(report.status === 'halted'
       ? [
@@ -117,8 +119,8 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
               : { failedMarketId: report.failedMarketId }),
             ...(report.adapterOperation === undefined
               ? {}
-              : { adapterOperation: report.adapterOperation })
-          } satisfies MonitoringEvent
+              : { adapterOperation: report.adapterOperation }),
+          } satisfies MonitoringEvent,
         ]
       : []),
     ...(workflow === 'bootstrap' && report.adapterOperation === 'negative-spread'
@@ -130,7 +132,7 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
           event: 'guardrail.side-withdrawn',
           workflow,
           marketId,
-          side
+          side,
         }))
       : []),
     ...(report.facts === undefined
@@ -139,15 +141,15 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
         ? ladderFactEvents(marketId, report.facts)
         : bootstrapFactEvents(marketId, report.facts)),
     ...Object.entries(report.memberFacts ?? {}).flatMap(([member, facts]) =>
-      ladderFactEvents(member as Hex, facts)
+      ladderFactEvents(member as Hex, facts),
     ),
     ...Object.entries(report.memberWithdrawnSides ?? {}).flatMap(([member, sides]) =>
       sides.map((side): MonitoringEvent => ({
         event: 'guardrail.side-withdrawn',
         workflow,
         marketId: member as Hex,
-        side
-      }))
+        side,
+      })),
     ),
     ...(report.transactions ?? []).flatMap((transaction): MonitoringEvent[] => [
       {
@@ -155,7 +157,7 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
         workflow,
         marketId,
         operation: transaction.operation,
-        txHash: transaction.txHash
+        txHash: transaction.txHash,
       },
       ...(transaction.operation === 'redeem' && report.redeemedUnits !== undefined
         ? [
@@ -164,13 +166,13 @@ const classifiedEvents = (report: MarketReport): readonly MonitoringEvent[] => {
               workflow,
               marketId,
               redeemedUnits: report.redeemedUnits,
-              txHash: transaction.txHash
-            } satisfies MonitoringEvent
+              txHash: transaction.txHash,
+            } satisfies MonitoringEvent,
           ]
-        : [])
-    ])
-  ])
-}
+        : []),
+    ]),
+  ]);
+};
 
 const lendHaltOf = (report: MarketReport): LendHalt | undefined =>
   report.lossFactor !== undefined &&
@@ -178,7 +180,7 @@ const lendHaltOf = (report: MarketReport): LendHalt | undefined =>
   report.defaulted !== undefined &&
   report.direction !== undefined
     ? (report as LendHalt)
-    : undefined
+    : undefined;
 
 /**
  * Projects each poll's market reports into flat monitoring records.
@@ -190,38 +192,38 @@ const lendHaltOf = (report: MarketReport): LendHalt | undefined =>
  * market's halt; a market absent from a poll keeps it.
  */
 export const createMarketProjection = () => {
-  const baselines: LadderConsumptionBaselines = { groups: new Map(), poll: 0 }
-  const halts = new Map<string, { values: string; polls: number }>()
+  const baselines: LadderConsumptionBaselines = { groups: new Map(), poll: 0 };
+  const halts = new Map<string, { values: string; polls: number }>();
 
   const lendHalted = (report: MarketReport): readonly MonitoringEvent[] => {
     if (report.memberFacts !== undefined)
       return owned(
         report,
-        Object.keys(report.memberFacts).flatMap(member =>
+        Object.keys(report.memberFacts).flatMap((member) =>
           marketHalted(
             { workflow: report.workflow, marketId: member as Hex },
-            report.memberHalts?.[member as Hex]
-          )
-        )
-      )
-    return marketHalted(report, lendHaltOf(report))
-  }
+            report.memberHalts?.[member as Hex],
+          ),
+        ),
+      );
+    return marketHalted(report, lendHaltOf(report));
+  };
 
   const marketHalted = (
     report: Pick<MarketReport, 'workflow' | 'marketId'>,
-    halt: LendHalt | undefined
+    halt: LendHalt | undefined,
   ): readonly MonitoringEvent[] => {
-    const key = `${report.workflow}:${report.marketId}`
+    const key = `${report.workflow}:${report.marketId}`;
     if (!halt) {
-      halts.delete(key)
-      return []
+      halts.delete(key);
+      return [];
     }
-    const values = `${halt.lossFactor}:${halt.acceptedLossFactor}`
-    const previous = halts.get(key)
-    const repeated = previous?.values === values && previous.polls + 1 < LEND_HALTED_REPEAT_POLLS
-    halts.set(key, { values, polls: repeated ? previous.polls + 1 : 0 })
-    if (repeated) return []
-    const lossBps = incrementalLossBps(halt)
+    const values = `${halt.lossFactor}:${halt.acceptedLossFactor}`;
+    const previous = halts.get(key);
+    const repeated = previous?.values === values && previous.polls + 1 < LEND_HALTED_REPEAT_POLLS;
+    halts.set(key, { values, polls: repeated ? previous.polls + 1 : 0 });
+    if (repeated) return [];
+    const lossBps = incrementalLossBps(halt);
     return [
       {
         event: 'guardrail.lend-halted',
@@ -231,32 +233,32 @@ export const createMarketProjection = () => {
         acceptedLossFactor: halt.acceptedLossFactor,
         defaulted: halt.defaulted,
         direction: halt.direction,
-        ...(lossBps === undefined ? {} : { incrementalLossBps: lossBps })
-      }
-    ]
-  }
+        ...(lossBps === undefined ? {} : { incrementalLossBps: lossBps }),
+      },
+    ];
+  };
 
   return (reports: readonly MarketReport[]): readonly MonitoringEvent[] => [
-    ...reports.flatMap(report => [
+    ...reports.flatMap((report) => [
       cycleCompleted(report),
       ...classifiedEvents(report),
-      ...lendHalted(report)
+      ...lendHalted(report),
     ]),
     ...ownedFills(
       reports,
       ladderConsumptionEvents(
-        reports.flatMap(report =>
+        reports.flatMap((report) =>
           report.workflow === 'ladder'
             ? [
                 ...(report.facts?.groupConsumption ?? []),
                 ...Object.values(report.memberFacts ?? {}).flatMap(
-                  facts => facts.groupConsumption ?? []
-                )
+                  (facts) => facts.groupConsumption ?? [],
+                ),
               ]
-            : []
+            : [],
         ),
-        baselines
-      )
-    )
-  ]
-}
+        baselines,
+      ),
+    ),
+  ];
+};

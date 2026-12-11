@@ -36,6 +36,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `kernel.start` | occurrence | stream | source |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
 | `kernel.state` | derived | state | fold | coalesces | `kernel.view` (latest)<br>`kernel.health` (latest)<br>`kernel.executor` (effect sample)<br>`kernel.chain` (effect sample)<br>`world` (effect sample) |
 | `kernel.tick` | clock | stream | clock, every 2000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
+| `kernel.tips` | derived | stream | emitted by `kernel.merge` |  | None declared |
 | `kernel.view` | derived | state | map | coalesces | `reallocations` (watch)<br>`reallocations.log` (effect sample) |
 | `reallocations` | derived | state | fold | coalesces | `reallocations.projection` (sample) |
 | `reallocations.backoff` | derived | state | fold | coalesces | `reallocations` (watch) |
@@ -126,6 +127,7 @@ In evaluation order. A fold's `afterInputs` runs once after that evaluation's in
   - reads `tick` from `kernel.tick`: every
   - emits `kernel.heads`
   - emits `kernel.in`
+  - emits `kernel.tips`
 - `kernel.state`: fold
   - reads `event` from `kernel.in`: every
   - emits `kernel.activity`

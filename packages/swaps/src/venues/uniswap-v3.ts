@@ -1,12 +1,12 @@
-import type { Address } from 'viem'
+import type { Address } from 'viem';
 
-import { encodeFunctionData } from 'viem'
+import { encodeFunctionData } from 'viem';
 
-import type { QuoteParameters, Swap } from '../types'
+import type { QuoteParameters, Swap } from '../types';
 
-import { BPS } from '../constants'
+import { BPS } from '../constants';
 
-type UniswapV3Entry = { router: Address; fee: number }
+type UniswapV3Entry = { router: Address; fee: number };
 
 // Uniswap `SwapRouter02` (`IV3SwapRouter`) `exactInputSingle`. NOTE: SwapRouter02 dropped the
 // `deadline` field present in the original `SwapRouter`. Every field is static, so the params tuple
@@ -27,16 +27,16 @@ const EXACT_INPUT_SINGLE_ABI = [
           { name: 'recipient', type: 'address' },
           { name: 'amountIn', type: 'uint256' },
           { name: 'amountOutMinimum', type: 'uint256' },
-          { name: 'sqrtPriceLimitX96', type: 'uint160' }
-        ]
-      }
+          { name: 'sqrtPriceLimitX96', type: 'uint160' },
+        ],
+      },
     ],
-    outputs: [{ name: 'amountOut', type: 'uint256' }]
-  }
-] as const
+    outputs: [{ name: 'amountOut', type: 'uint256' }],
+  },
+] as const;
 
 /** Byte offset of `amountIn` (field index 4) within the inline `exactInputSingle` params tuple. */
-export const SWAP_AMOUNT_IN_OFFSET = 132n
+export const SWAP_AMOUNT_IN_OFFSET = 132n;
 
 /**
  * Builds the Uniswap-V3 single-hop {@link Swap} locally — no API, no key. `amountIn` is left at `0n`
@@ -47,7 +47,7 @@ export const SWAP_AMOUNT_IN_OFFSET = 132n
  * transaction fees).
  */
 export function quoteUniswapV3(entry: UniswapV3Entry, params: QuoteParameters): Swap {
-  const amountOutMinimum = (params.referenceAmountOut * (BPS - BigInt(params.slippageBps))) / BPS
+  const amountOutMinimum = (params.referenceAmountOut * (BPS - BigInt(params.slippageBps))) / BPS;
   const callData = encodeFunctionData({
     abi: EXACT_INPUT_SINGLE_ABI,
     functionName: 'exactInputSingle',
@@ -59,10 +59,10 @@ export function quoteUniswapV3(entry: UniswapV3Entry, params: QuoteParameters): 
         recipient: params.executor,
         amountIn: 0n, // overwritten with the Executor's live collateral balance by the placeholder
         amountOutMinimum,
-        sqrtPriceLimitX96: 0n
-      }
-    ]
-  })
+        sqrtPriceLimitX96: 0n,
+      },
+    ],
+  });
   return {
     spender: entry.router,
     target: entry.router,
@@ -72,6 +72,6 @@ export function quoteUniswapV3(entry: UniswapV3Entry, params: QuoteParameters): 
     expectedAmountOut: params.referenceAmountOut,
     amountOutMinimum,
     // We encode the calldata here, so this IS the onchain bound.
-    minOutSource: 'venue'
-  }
+    minOutSource: 'venue',
+  };
 }

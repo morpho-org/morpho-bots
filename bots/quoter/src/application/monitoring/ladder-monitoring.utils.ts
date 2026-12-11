@@ -1,23 +1,23 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk'
+import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk';
 
-import type { LadderQuoteSet, LadderRung, LadderSideDiagnostics } from '../../domain/ladder'
-import type { LadderFacts } from '../engine/market-report'
-import type { LadderGroupConsumption } from '../ladder/ladder-verbose'
-import type { MonitoringEvent, MonitoringSide } from './monitoring-event'
+import type { LadderQuoteSet, LadderRung, LadderSideDiagnostics } from '../../domain/ladder';
+import type { LadderFacts } from '../engine/market-report';
+import type { LadderGroupConsumption } from '../ladder/ladder-verbose';
+import type { MonitoringEvent, MonitoringSide } from './monitoring-event';
 
-const SIDES: readonly MonitoringSide[] = ['lower', 'higher']
+const SIDES: readonly MonitoringSide[] = ['lower', 'higher'];
 
 const defined = <Key extends string>(key: Key, value: bigint | undefined) =>
-  value === undefined ? {} : ({ [key]: value } as Record<Key, bigint>)
+  value === undefined ? {} : ({ [key]: value } as Record<Key, bigint>);
 
 // Emitted for both sides whenever the market was read, including when no quote is active at all:
 // an absent record is indistinguishable from an unshipped one, so "not quoting" needs a positive
 // `state: 'empty'` signal rather than silence.
 const sideBook = (marketId: Hex, side: MonitoringSide, quote?: LadderQuoteSet): MonitoringEvent => {
-  const rungs: readonly LadderRung[] = quote?.[side] ?? []
-  const rates = rungs.map(rung => rung.rateBps)
+  const rungs: readonly LadderRung[] = quote?.[side] ?? [];
+  const rates = rungs.map((rung) => rung.rateBps);
   return {
     event: 'book.observed',
     marketId,
@@ -31,26 +31,26 @@ const sideBook = (marketId: Hex, side: MonitoringSide, quote?: LadderQuoteSet): 
           // The rung nearest the center is the competitive one, and the sides run in opposite
           // directions from it: lower rungs sit below the center, higher rungs above.
           bestRateBps: rates.reduce((best, rate) =>
-            side === 'lower' ? (rate > best ? rate : best) : rate < best ? rate : best
+            side === 'lower' ? (rate > best ? rate : best) : rate < best ? rate : best,
           ),
           worstRateBps: rates.reduce((worst, rate) =>
-            side === 'lower' ? (rate < worst ? rate : worst) : rate > worst ? rate : worst
-          )
+            side === 'lower' ? (rate < worst ? rate : worst) : rate > worst ? rate : worst,
+          ),
         }),
-    ...(quote === undefined ? {} : { centerRateBps: quote.centerRateBps })
-  }
-}
+    ...(quote === undefined ? {} : { centerRateBps: quote.centerRateBps }),
+  };
+};
 
 const rateOmitted = (
   marketId: Hex,
   side: MonitoringSide,
   {
     facts,
-    omission
+    omission,
   }: {
-    facts: LadderFacts
-    omission: { bound: 'minimum' | 'maximum'; rungs: number; assets: bigint; rateBps?: bigint }
-  }
+    facts: LadderFacts;
+    omission: { bound: 'minimum' | 'maximum'; rungs: number; assets: bigint; rateBps?: bigint };
+  },
 ): readonly MonitoringEvent[] =>
   omission.rungs > 0 && omission.rateBps !== undefined
     ? [
@@ -65,15 +65,15 @@ const rateOmitted = (
           outermostRateBps: omission.rateBps,
           ...defined('referenceRateBps', facts.referenceRateBps),
           minimumRateBps: facts.bounds.minimumRateBps,
-          maximumRateBps: facts.bounds.maximumRateBps
-        }
+          maximumRateBps: facts.bounds.maximumRateBps,
+        },
       ]
-    : []
+    : [];
 
 const sideGuardrails = (
   marketId: Hex,
   side: MonitoringSide,
-  { diagnostics, facts }: { diagnostics: LadderSideDiagnostics; facts: LadderFacts }
+  { diagnostics, facts }: { diagnostics: LadderSideDiagnostics; facts: LadderFacts },
 ): readonly MonitoringEvent[] => [
   ...rateOmitted(marketId, side, {
     facts,
@@ -83,8 +83,8 @@ const sideGuardrails = (
       assets: diagnostics.omittedBelowMinimumAssets,
       ...(diagnostics.lowestOmittedRateBps === undefined
         ? {}
-        : { rateBps: diagnostics.lowestOmittedRateBps })
-    }
+        : { rateBps: diagnostics.lowestOmittedRateBps }),
+    },
   }),
   ...rateOmitted(marketId, side, {
     facts,
@@ -94,8 +94,8 @@ const sideGuardrails = (
       assets: diagnostics.omittedAboveMaximumAssets,
       ...(diagnostics.highestOmittedRateBps === undefined
         ? {}
-        : { rateBps: diagnostics.highestOmittedRateBps })
-    }
+        : { rateBps: diagnostics.highestOmittedRateBps }),
+    },
   }),
   ...(diagnostics.clearedRungs > 0
     ? [
@@ -104,8 +104,8 @@ const sideGuardrails = (
           workflow: 'ladder',
           marketId,
           side,
-          clearedRungs: diagnostics.clearedRungs
-        } satisfies MonitoringEvent
+          clearedRungs: diagnostics.clearedRungs,
+        } satisfies MonitoringEvent,
       ]
     : []),
   ...(diagnostics.fundedRungs < diagnostics.configuredRungs
@@ -115,11 +115,11 @@ const sideGuardrails = (
           marketId,
           side,
           configuredRungs: diagnostics.configuredRungs,
-          fundedRungs: diagnostics.fundedRungs
-        } satisfies MonitoringEvent
+          fundedRungs: diagnostics.fundedRungs,
+        } satisfies MonitoringEvent,
       ]
-    : [])
-]
+    : []),
+];
 
 /**
  * Projects what one ladder market observed and derived into its reference, position, book, and
@@ -132,16 +132,16 @@ const sideGuardrails = (
  * @returns The records in emission order; a fact that is absent emits nothing.
  */
 export const ladderFactEvents = (marketId: Hex, facts: LadderFacts): readonly MonitoringEvent[] => {
-  const events: MonitoringEvent[] = []
+  const events: MonitoringEvent[] = [];
   if (facts.referenceRateBps !== undefined)
     events.push({
       event: 'reference.observed',
       workflow: 'ladder',
       marketId,
       referenceRateBps: facts.referenceRateBps,
-      ...defined('targetRateBps', facts.targetRateBps)
-    })
-  const market = facts.market
+      ...defined('targetRateBps', facts.targetRateBps),
+    });
+  const market = facts.market;
   if (market) {
     events.push({
       event: 'position.observed',
@@ -160,23 +160,23 @@ export const ladderFactEvents = (marketId: Hex, facts: LadderFacts): readonly Mo
       ...defined('higherRateCapacityAssets', market.higherRateCapacityAssets),
       ...defined('targetMarketCapacityAssets', market.targetMarketCapacityAssets),
       ...defined('maximumTotalCapacityAssets', market.maximumTotalCapacityAssets),
-      ...(market.sellOnly ? { sellOnly: true as const } : {})
-    })
-    events.push(...SIDES.map(side => sideBook(marketId, side, facts.activeQuote)))
+      ...(market.sellOnly ? { sellOnly: true as const } : {}),
+    });
+    events.push(...SIDES.map((side) => sideBook(marketId, side, facts.activeQuote)));
   }
-  const diagnostics = facts.diagnostics
+  const diagnostics = facts.diagnostics;
   if (diagnostics?.inventorySkew)
     events.push({
       event: 'inventory-skew.observed',
       workflow: 'ladder',
       marketId,
-      ...diagnostics.inventorySkew
-    })
+      ...diagnostics.inventorySkew,
+    });
   if (diagnostics)
     for (const side of SIDES)
-      events.push(...sideGuardrails(marketId, side, { diagnostics: diagnostics[side], facts }))
+      events.push(...sideGuardrails(marketId, side, { diagnostics: diagnostics[side], facts }));
   for (const side of SIDES) {
-    const crossing = facts.bookCrossing?.[side]
+    const crossing = facts.bookCrossing?.[side];
     if (crossing?.crossed)
       events.push({
         event: 'guardrail.book-crossed',
@@ -184,11 +184,11 @@ export const ladderFactEvents = (marketId: Hex, facts: LadderFacts): readonly Mo
         marketId,
         side,
         clearable: crossing.clearable,
-        suppressed: crossing.suppressed
-      })
+        suppressed: crossing.suppressed,
+      });
   }
-  return events
-}
+  return events;
+};
 
 /**
  * Polls a baseline is retained for after a group was last seen in the indexed set.
@@ -196,13 +196,13 @@ export const ladderFactEvents = (marketId: Hex, facts: LadderFacts): readonly Mo
  * never re-baselined, while still bounding memory: reconciliation reserves fresh group IDs on every
  * recenter and resize, so without eviction the set of observed IDs grows for the process lifetime.
  */
-const RETAINED_BASELINE_POLLS = 500
+const RETAINED_BASELINE_POLLS = 500;
 
 /** Per-group fill baselines carried across polls; in-process only, so a restart loses one poll of fills. */
 export type LadderConsumptionBaselines = {
-  groups: Map<Hex, { consumed: bigint; lastSeenPoll: number }>
-  poll: number
-}
+  groups: Map<Hex, { consumed: bigint; lastSeenPoll: number }>;
+  poll: number;
+};
 
 /**
  * Diffs monotonic per-group consumption against the previous poll to derive taker fills.
@@ -218,20 +218,20 @@ export type LadderConsumptionBaselines = {
  */
 export const ladderConsumptionEvents = (
   consumption: readonly LadderGroupConsumption[],
-  baselines: LadderConsumptionBaselines
+  baselines: LadderConsumptionBaselines,
 ): readonly MonitoringEvent[] => {
-  const events: MonitoringEvent[] = []
-  const seen = new Set<Hex>()
-  baselines.poll += 1
+  const events: MonitoringEvent[] = [];
+  const seen = new Set<Hex>();
+  baselines.poll += 1;
   for (const group of consumption) {
-    if (seen.has(group.groupId) || group.consumed === MAX_OFFER_CAP) continue
-    seen.add(group.groupId)
-    const before = baselines.groups.get(group.groupId)?.consumed
+    if (seen.has(group.groupId) || group.consumed === MAX_OFFER_CAP) continue;
+    seen.add(group.groupId);
+    const before = baselines.groups.get(group.groupId)?.consumed;
     baselines.groups.set(group.groupId, {
       consumed: before === undefined || group.consumed > before ? group.consumed : before,
-      lastSeenPoll: baselines.poll
-    })
-    if (before === undefined || group.consumed <= before) continue
+      lastSeenPoll: baselines.poll,
+    });
+    if (before === undefined || group.consumed <= before) continue;
     events.push({
       event: 'offer.consumed',
       marketId: group.marketId,
@@ -239,11 +239,11 @@ export const ladderConsumptionEvents = (
       consumedDeltaUnits: group.consumed - before,
       groupRateBps: group.groupRateBps,
       remainingUnits: group.remainingUnits,
-      groupId: group.groupId
-    })
+      groupId: group.groupId,
+    });
   }
   for (const [groupId, baseline] of baselines.groups)
     if (baselines.poll - baseline.lastSeenPoll > RETAINED_BASELINE_POLLS)
-      baselines.groups.delete(groupId)
-  return events
-}
+      baselines.groups.delete(groupId);
+  return events;
+};

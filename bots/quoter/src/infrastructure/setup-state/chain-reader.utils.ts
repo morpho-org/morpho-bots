@@ -1,5 +1,5 @@
-import type { ReadClient } from '../provider/read-clients'
-import type { ChainReader } from './viem-setup-state.service'
+import type { ReadClient } from '../provider/read-clients';
+import type { ChainReader } from './viem-setup-state.service';
 
 /**
  * Creates the narrow viem-backed chain reader consumed by setup-state checks.
@@ -10,11 +10,11 @@ import type { ChainReader } from './viem-setup-state.service'
  */
 export const createChainReader = (client: ReadClient): ChainReader => ({
   getChainId: () => client.getChainId(),
-  getCode: parameters => client.getCode(parameters),
-  getBalance: parameters => client.getBalance(parameters),
-  getBlock: parameters =>
+  getCode: (parameters) => client.getCode(parameters),
+  getBalance: (parameters) => client.getBalance(parameters),
+  getBlock: (parameters) =>
     parameters.blockNumber === undefined
       ? client.getBlock({ blockTag: 'latest' })
       : client.getBlock({ blockNumber: parameters.blockNumber }),
-  readContract: parameters => client.readContract(parameters as never)
-})
+  readContract: (parameters) => client.readContract(parameters as never),
+});

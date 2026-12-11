@@ -1,7 +1,7 @@
-import { BPS, ORACLE_PRICE_SCALE, WAD } from '../constants'
-import { lifAt } from './lif'
-import { min, mulDivDown, mulDivUp } from './math'
-import { isRcfExempt, maxRepaidNormalMode } from './rcf'
+import { BPS, ORACLE_PRICE_SCALE, WAD } from '../constants';
+import { lifAt } from './lif';
+import { min, mulDivDown, mulDivUp } from './math';
+import { isRcfExempt, maxRepaidNormalMode } from './rcf';
 
 /**
  * Ceiling on the candidates a caller keeps per position. The tick spends one quote plus one simulation
@@ -20,7 +20,7 @@ import { isRcfExempt, maxRepaidNormalMode } from './rcf'
  * it ranks by can discard a candidate that wins once route cost is charged, and that decision is
  * irreversible downstream. The caller applies {@link capCandidates} to its own final ordering instead.
  */
-export const MAX_PLAN_CANDIDATES_PER_POSITION = 4
+export const MAX_PLAN_CANDIDATES_PER_POSITION = 4;
 
 /**
  * Ceiling on the candidates per position whose route is resolved and probed, applied to the GROSS
@@ -36,7 +36,7 @@ export const MAX_PLAN_CANDIDATES_PER_POSITION = 4
  * nothing to work with. Candidates past this bound are dropped rather than left uncosted, since an
  * uncosted candidate fails its whole position open to gross ordering (see `scoreNetOfRouteCost`).
  */
-export const MAX_PROBED_CANDIDATES_PER_POSITION = 2 * MAX_PLAN_CANDIDATES_PER_POSITION
+export const MAX_PROBED_CANDIDATES_PER_POSITION = 2 * MAX_PLAN_CANDIDATES_PER_POSITION;
 
 /**
  * One activated collateral slot, as sizing sees it. `index` is the MARKET-level index into
@@ -47,19 +47,19 @@ export const MAX_PROBED_CANDIDATES_PER_POSITION = 2 * MAX_PLAN_CANDIDATES_PER_PO
  * happens in `planInputFromLens`.
  */
 export type CollateralSlot = {
-  index: number
-  amt: bigint
+  index: number;
+  amt: bigint;
   /** Oracle price in ORACLE_PRICE_SCALE units. */
-  price: bigint
-  maxLif: bigint
-  lltv: bigint
+  price: bigint;
+  maxLif: bigint;
+  lltv: bigint;
   /**
    * This slot's token IS the market's loan token, so seizing it needs no swap: no venue call and no
    * route risk, so no ROUTE cost for the incentive to cover. Gas is untouched by this and remains
    * material — bounding it needs an absolute floor, not {@link PlanOptions.headroomFloorBps}.
    */
-  swapFree: boolean
-}
+  swapFree: boolean;
+};
 
 /**
  * The fresh, lens-derived inputs the sizing decision depends on. Field names mirror the lens
@@ -67,57 +67,57 @@ export type CollateralSlot = {
  * are evaluated against the same block the rest of the reading came from.
  */
 export type PlanInput = {
-  blockTimestamp: bigint
-  maturity: bigint
-  hasDebt: boolean
-  locked: boolean
+  blockTimestamp: bigint;
+  maturity: bigint;
+  hasDebt: boolean;
+  locked: boolean;
   /** `isHealthy`: `maxDebt >= debt` (so `!healthy` ⟺ `debt > maxDebt`). */
-  healthy: boolean
-  debt: bigint
-  badDebt: bigint
-  maxDebt: bigint
+  healthy: boolean;
+  debt: bigint;
+  badDebt: bigint;
+  maxDebt: bigint;
   /** Market-level `rcfThreshold`. */
-  rcfThreshold: bigint
+  rcfThreshold: bigint;
   /**
    * Every activated collateral slot, unranked (the lens emits them in descending market index).
    * Sizing plans each one independently; `maxDebt`/`badDebt` above are already summed across all of
    * them, exactly as `liquidate` computes them.
    */
-  collaterals: readonly CollateralSlot[]
-}
+  collaterals: readonly CollateralSlot[];
+};
 
 export type LiquidationPlan = {
-  collateralIndex: number
+  collateralIndex: number;
   /** The seize `liquidate` is called with, or `0n` when the plan pins `repaidUnits` instead. */
-  seizedAssets: bigint
+  seizedAssets: bigint;
   /** The repay `liquidate` is called with, or `0n` when the plan pins `seizedAssets` instead. */
-  repaidUnits: bigint
-  postMaturityMode: boolean
+  repaidUnits: bigint;
+  postMaturityMode: boolean;
   /**
    * LIF this plan was sized at — {@link lifAt} for `postMaturityMode` at `input.blockTimestamp`.
    * Surfaced rather than recomputed because a matured-and-unhealthy slot yields a plan in BOTH modes
    * at the same instant, so chain time alone does not identify which LIF any one of them used.
    */
-  lif: bigint
+  lif: bigint;
   /**
    * The collateral `liquidate` moves at {@link LiquidationPlan.lif}: `seizedAssets` when pinned, else
    * the seize the contract floor-derives from `repaidUnits`. What a consumer values or sells.
    */
-  impliedSeizedAssets: bigint
+  impliedSeizedAssets: bigint;
   /**
    * The repay `liquidate` pulls at {@link LiquidationPlan.lif}: `repaidUnits` when pinned, else the
    * repay the contract ceil-derives for `seizedAssets` — the swap's break-even output in loan units.
    */
-  impliedRepaidUnits: bigint
+  impliedRepaidUnits: bigint;
   /**
    * Oracle price of the seized slot, in ORACLE_PRICE_SCALE units. Carried so consumers valuing this
    * plan's seize need only the plan — with several slots per position, a price read off the lens
    * output would have to be re-matched to `collateralIndex` at every call site.
    */
-  oraclePrice: bigint
+  oraclePrice: bigint;
   /** {@link CollateralSlot.swapFree} for the seized slot. */
-  swapFree: boolean
-}
+  swapFree: boolean;
+};
 
 /**
  * Why sizing produced no plan. The first three negate {@link isLiquidatable}, so reaching them means
@@ -151,7 +151,7 @@ export type PlanSkipReason =
   | 'nothing_to_seize'
   | 'seize_rounds_to_zero'
   | 'insufficient_headroom'
-  | 'writeoff_below_max_debt'
+  | 'writeoff_below_max_debt';
 
 /**
  * Sizing result: exactly one of `plan` / `reason` is set. A skip carries its reason so the caller can
@@ -163,7 +163,7 @@ export type PlanSkipReason =
  */
 type PlanOutcome =
   | { plan: LiquidationPlan; reason?: undefined; headroom?: undefined }
-  | { plan: null; reason: PlanSkipReason; headroom?: SkippedHeadroom }
+  | { plan: null; reason: PlanSkipReason; headroom?: SkippedHeadroom };
 
 /**
  * The numbers behind an `insufficient_headroom` skip. Carried on the outcome because the gate holds the
@@ -171,7 +171,7 @@ type PlanOutcome =
  * sized in BOTH modes and each is gated separately, so neither `maxLif` nor chain time identifies
  * which LIF this particular rejection applied.
  */
-type SkippedHeadroom = { bps: bigint; lif: bigint; postMaturityMode: boolean }
+type SkippedHeadroom = { bps: bigint; lif: bigint; postMaturityMode: boolean };
 
 /**
  * One candidate {@link planCandidates} could not size, with the slot it belongs to. `collateralIndex`
@@ -180,12 +180,12 @@ type SkippedHeadroom = { bps: bigint; lif: bigint; postMaturityMode: boolean }
  * stand-in index a write-off uses, and equally inert.
  */
 export type PlanSkip = {
-  reason: PlanSkipReason
-  collateralIndex: number
+  reason: PlanSkipReason;
+  collateralIndex: number;
   /** The mode that was sized; absent for a skip that precedes mode selection. */
-  postMaturityMode?: boolean
-  headroom?: SkippedHeadroom
-}
+  postMaturityMode?: boolean;
+  headroom?: SkippedHeadroom;
+};
 
 /**
  * Operator sizing knobs that are NOT lens-derived (so they live here, not on `PlanInput`). Sourced
@@ -199,7 +199,7 @@ type PlanOptions = {
    * cap and revert (RCF check, normal mode; debt underflow, post-maturity). Sizing against
    * `cap·(1 - margin)` keeps headroom for ordinary one-block moves. `0` reproduces the unmargined cap.
    */
-  seizeCapMarginBps?: number
+  seizeCapMarginBps?: number;
   /**
    * A **lower bound** on swap execution cost in bps — the cheapest route the operator would ever
    * expect — NOT a typical-cost estimate. A seize-exact plan's entire margin is `(lif - 1)/lif`, so a
@@ -210,15 +210,15 @@ type PlanOptions = {
    * a pure time gate, suppressing until `headroom(t) >= floor`. `0` disables the gate. It never
    * applies to a swap-free plan, which has no route to pay for — see {@link gateOnHeadroom}.
    */
-  headroomFloorBps?: number
-}
+  headroomFloorBps?: number;
+};
 
 const skip = (reason: PlanSkipReason, headroom?: SkippedHeadroom): PlanOutcome => ({
   plan: null,
   reason,
-  headroom
-})
-const sized = (plan: LiquidationPlan): PlanOutcome => ({ plan })
+  headroom,
+});
+const sized = (plan: LiquidationPlan): PlanOutcome => ({ plan });
 
 /**
  * Whether `plan` is a pure bad-debt write-off: the contract realizes the loss and nothing is traded.
@@ -231,8 +231,8 @@ const sized = (plan: LiquidationPlan): PlanOutcome => ({ plan })
  * wire-verified params need not synthesize the plan's derived fields to ask the question.
  */
 export const isBadDebtRealization = (
-  plan: Pick<LiquidationPlan, 'seizedAssets' | 'repaidUnits'>
-): boolean => plan.seizedAssets === 0n && plan.repaidUnits === 0n
+  plan: Pick<LiquidationPlan, 'seizedAssets' | 'repaidUnits'>,
+): boolean => plan.seizedAssets === 0n && plan.repaidUnits === 0n;
 
 /**
  * Repaid units the contract derives when the caller passes `seizedAssets`
@@ -242,23 +242,23 @@ export const isBadDebtRealization = (
  * rather than recomputing; export this only alongside a consumer that cannot.
  */
 const impliedRepaidUnits = (seizedAssets: bigint, price: bigint, lif: bigint): bigint =>
-  mulDivUp(mulDivUp(seizedAssets, price, ORACLE_PRICE_SCALE), WAD, lif)
+  mulDivUp(mulDivUp(seizedAssets, price, ORACLE_PRICE_SCALE), WAD, lif);
 
 /**
  * The seized slot's oracle value in loan units — `seizedAssets · price / ORACLE_PRICE_SCALE`. Floors,
  * so a dust position can value to zero; callers dividing by it must guard that.
  */
 const seizedValueOf = (seizedAssets: bigint, price: bigint): bigint =>
-  mulDivDown(seizedAssets, price, ORACLE_PRICE_SCALE)
+  mulDivDown(seizedAssets, price, ORACLE_PRICE_SCALE);
 
 // Assembles a seize-exact plan with the derived fields downstream consumers would otherwise
 // recompute: the LIF it was sized at, the repay the chain will derive from it, and the slot's price
 // and swap-free flag (so the plan alone identifies what is being sold and at what price).
 const buildPlan = (args: {
-  slot: CollateralSlot
-  seizedAssets: bigint
-  lif: bigint
-  postMaturityMode: boolean
+  slot: CollateralSlot;
+  seizedAssets: bigint;
+  lif: bigint;
+  postMaturityMode: boolean;
 }): LiquidationPlan => ({
   collateralIndex: args.slot.index,
   seizedAssets: args.seizedAssets,
@@ -268,8 +268,8 @@ const buildPlan = (args: {
   impliedSeizedAssets: args.seizedAssets,
   impliedRepaidUnits: impliedRepaidUnits(args.seizedAssets, args.slot.price, args.lif),
   oraclePrice: args.slot.price,
-  swapFree: args.slot.swapFree
-})
+  swapFree: args.slot.swapFree,
+});
 
 /**
  * The largest seize `S` whose contract-derived repaid (`impliedRepaidUnits(S, price, lif)`) stays
@@ -285,32 +285,32 @@ const buildPlan = (args: {
  * (see `cap_not_positive` in {@link PlanSkipReason}).
  */
 export const maxSeizeForCap = (cap: bigint, price: bigint, lif: bigint): bigint => {
-  if (cap === 0n || price === 0n) return 0n
-  return mulDivDown(mulDivDown(cap, lif, WAD), ORACLE_PRICE_SCALE, price)
-}
+  if (cap === 0n || price === 0n) return 0n;
+  return mulDivDown(mulDivDown(cap, lif, WAD), ORACLE_PRICE_SCALE, price);
+};
 
 // Shave the repay cap for one-block drift and seize only what fits. Skip if this
 // rounds to zero: a (0, 0) plan would look like a bad-debt write-off.
 const capBoundPlan = (args: {
-  slot: CollateralSlot
-  cap: bigint
-  lif: bigint
-  marginBps: number
-  postMaturityMode: boolean
+  slot: CollateralSlot;
+  cap: bigint;
+  lif: bigint;
+  marginBps: number;
+  postMaturityMode: boolean;
 }): PlanOutcome => {
-  const { slot, cap, lif, marginBps, postMaturityMode } = args
-  const capEff = mulDivDown(cap, BPS - BigInt(marginBps), BPS)
-  const seizedAssets = maxSeizeForCap(capEff, slot.price, lif)
-  if (seizedAssets === 0n) return skip('seize_rounds_to_zero')
-  return sized(buildPlan({ slot, seizedAssets, lif, postMaturityMode }))
-}
+  const { slot, cap, lif, marginBps, postMaturityMode } = args;
+  const capEff = mulDivDown(cap, BPS - BigInt(marginBps), BPS);
+  const seizedAssets = maxSeizeForCap(capEff, slot.price, lif);
+  if (seizedAssets === 0n) return skip('seize_rounds_to_zero');
+  return sized(buildPlan({ slot, seizedAssets, lif, postMaturityMode }));
+};
 
 // The whole-slot seize-exact plan in the given mode (the no-cap-binding case for both modes).
 const wholeSlotPlan = (
   slot: CollateralSlot,
   lif: bigint,
-  postMaturityMode: boolean
-): LiquidationPlan => buildPlan({ slot, seizedAssets: slot.amt, lif, postMaturityMode })
+  postMaturityMode: boolean,
+): LiquidationPlan => buildPlan({ slot, seizedAssets: slot.amt, lif, postMaturityMode });
 
 // Pins the repay and lets the chain floor-derive the seize at the inclusion block's LIF, never below
 // `lif` past maturity: the repay is exactly `repaidUnits`, and at the slot's identity price
@@ -318,18 +318,18 @@ const wholeSlotPlan = (
 const repayExactPlan = (
   slot: CollateralSlot,
   repaidUnits: bigint,
-  lif: bigint
+  lif: bigint,
 ): LiquidationPlan => ({
   ...buildPlan({
     slot,
     seizedAssets: maxSeizeForCap(repaidUnits, slot.price, lif),
     lif,
-    postMaturityMode: true
+    postMaturityMode: true,
   }),
   seizedAssets: 0n,
   repaidUnits,
-  impliedRepaidUnits: repaidUnits
-})
+  impliedRepaidUnits: repaidUnits,
+});
 
 // Normal mode uses full `maxLif` once pre-writeoff debt exceeds max debt. Bound repay by
 // both RCF (unless exempt) and post-writeoff debt: the contract reverts instead of clamping.
@@ -339,34 +339,34 @@ const normalModePlan = (input: PlanInput, slot: CollateralSlot, marginBps: numbe
     now: input.blockTimestamp,
     maturity: input.maturity,
     maxLif: slot.maxLif,
-    postMaturityMode: false
-  })
-  const effectiveDebt = input.debt - input.badDebt
+    postMaturityMode: false,
+  });
+  const effectiveDebt = input.debt - input.badDebt;
   // Midnight subtracts maxDebt from post-writeoff debt before checking the RCF exemption
   // (`maxRepaid`), but enters the branch on pre-writeoff debt (`originalDebt > maxDebt`).
   // A write-off crossing below maxDebt reverts even for an exempt slot.
-  if (effectiveDebt < input.maxDebt) return skip('writeoff_below_max_debt')
+  if (effectiveDebt < input.maxDebt) return skip('writeoff_below_max_debt');
   const maxRepaid = maxRepaidNormalMode({
     debt: input.debt,
     badDebt: input.badDebt,
     maxDebt: input.maxDebt,
     lif,
-    lltv: slot.lltv
-  })
-  const wholeSlotRepaid = impliedRepaidUnits(slot.amt, slot.price, lif)
+    lltv: slot.lltv,
+  });
+  const wholeSlotRepaid = impliedRepaidUnits(slot.amt, slot.price, lif);
   const exempt = isRcfExempt({
     collateralAmt: slot.amt,
     price: slot.price,
     lif,
     maxRepaid,
-    rcfThreshold: input.rcfThreshold
-  })
-  const repayCap = exempt ? effectiveDebt : min(maxRepaid, effectiveDebt)
-  if (repayCap <= 0n) return skip('cap_not_positive')
+    rcfThreshold: input.rcfThreshold,
+  });
+  const repayCap = exempt ? effectiveDebt : min(maxRepaid, effectiveDebt);
+  if (repayCap <= 0n) return skip('cap_not_positive');
 
-  if (wholeSlotRepaid <= repayCap) return sized(wholeSlotPlan(slot, lif, false))
-  return capBoundPlan({ slot, cap: repayCap, lif, marginBps, postMaturityMode: false })
-}
+  if (wholeSlotRepaid <= repayCap) return sized(wholeSlotPlan(slot, lif, false));
+  return capBoundPlan({ slot, cap: repayCap, lif, marginBps, postMaturityMode: false });
+};
 
 // After maturity, LIF ramps to maxLif and RCF doesn't apply; repay is capped at post-writeoff debt.
 // A swap-free slot holding the seize its whole debt derives at maxLif goes repay-exact: no LIF can
@@ -374,25 +374,25 @@ const normalModePlan = (input: PlanInput, slot: CollateralSlot, marginBps: numbe
 const postMaturityPlan = (
   input: PlanInput,
   slot: CollateralSlot,
-  marginBps: number
+  marginBps: number,
 ): PlanOutcome => {
   const lif = lifAt({
     now: input.blockTimestamp,
     maturity: input.maturity,
     maxLif: slot.maxLif,
-    postMaturityMode: true
-  })
-  const effectiveDebt = input.debt - input.badDebt
+    postMaturityMode: true,
+  });
+  const effectiveDebt = input.debt - input.badDebt;
   if (
     slot.swapFree &&
     slot.price > 0n &&
     maxSeizeForCap(input.debt, slot.price, slot.maxLif) <= slot.amt
   )
-    return sized(repayExactPlan(slot, effectiveDebt, lif))
-  const wholeSlotRepaid = impliedRepaidUnits(slot.amt, slot.price, lif)
-  if (wholeSlotRepaid <= effectiveDebt) return sized(wholeSlotPlan(slot, lif, true))
-  return capBoundPlan({ slot, cap: effectiveDebt, lif, marginBps, postMaturityMode: true })
-}
+    return sized(repayExactPlan(slot, effectiveDebt, lif));
+  const wholeSlotRepaid = impliedRepaidUnits(slot.amt, slot.price, lif);
+  if (wholeSlotRepaid <= effectiveDebt) return sized(wholeSlotPlan(slot, lif, true));
+  return capBoundPlan({ slot, cap: effectiveDebt, lif, marginBps, postMaturityMode: true });
+};
 
 /**
  * Expected surplus of a sized plan, in loan units: the seized slot's oracle value minus the repay the
@@ -405,7 +405,7 @@ const postMaturityPlan = (
  * viability to the headroom floor and the quoting/simulate layer.
  */
 export const planSurplus = (chosen: LiquidationPlan): bigint =>
-  seizedValueOf(chosen.impliedSeizedAssets, chosen.oraclePrice) - chosen.impliedRepaidUnits
+  seizedValueOf(chosen.impliedSeizedAssets, chosen.oraclePrice) - chosen.impliedRepaidUnits;
 
 /**
  * Incentive headroom of a sized plan, in bps: `(lif - 1) / lif`.
@@ -421,7 +421,7 @@ export const planSurplus = (chosen: LiquidationPlan): bigint =>
  * Being a rate, it is blind to position size — it cannot reject dust, whose surplus is real but
  * smaller than the gas to collect it. That needs an absolute floor, not this.
  */
-const headroomBps = (chosen: LiquidationPlan): bigint => ((chosen.lif - WAD) * BPS) / chosen.lif
+const headroomBps = (chosen: LiquidationPlan): bigint => ((chosen.lif - WAD) * BPS) / chosen.lif;
 
 /**
  * Stand-in slot for a write-off against a position with no activated collateral left. Every field is
@@ -435,19 +435,19 @@ const WRITE_OFF_SLOT: CollateralSlot = {
   price: 0n,
   maxLif: WAD,
   lltv: 0n,
-  swapFree: false
-}
+  swapFree: false,
+};
 
 // Best-first: larger surplus wins; on an exact tie post-maturity wins, because its `now > maturity`
 // gate cannot close between read and exec while normal mode's `unhealthy` can. Written out rather than
 // leaning on sort stability, which would make the tie-break depend on construction order.
 const bySurplusThenPostMaturity = (a: LiquidationPlan, b: LiquidationPlan): number => {
-  const surplusA = planSurplus(a)
-  const surplusB = planSurplus(b)
-  if (surplusA !== surplusB) return surplusA > surplusB ? -1 : 1
-  if (a.postMaturityMode === b.postMaturityMode) return 0
-  return a.postMaturityMode ? -1 : 1
-}
+  const surplusA = planSurplus(a);
+  const surplusB = planSurplus(b);
+  if (surplusA !== surplusB) return surplusA > surplusB ? -1 : 1;
+  if (a.postMaturityMode === b.postMaturityMode) return 0;
+  return a.postMaturityMode ? -1 : 1;
+};
 
 /**
  * Truncates ONE position's ranked candidate list to `limit`, keeping the best swap-free candidate even
@@ -463,15 +463,15 @@ const bySurplusThenPostMaturity = (a: LiquidationPlan, b: LiquidationPlan): numb
 export const capCandidates = <T>(
   ranked: readonly T[],
   isSwapFree: (candidate: T) => boolean,
-  limit: number
+  limit: number,
 ): T[] => {
-  if (ranked.length <= limit) return [...ranked]
-  const kept = ranked.slice(0, limit)
-  if (kept.some(isSwapFree)) return kept
-  const swapFree = ranked.find(isSwapFree)
-  if (swapFree) kept[kept.length - 1] = swapFree
-  return kept
-}
+  if (ranked.length <= limit) return [...ranked];
+  const kept = ranked.slice(0, limit);
+  if (kept.some(isSwapFree)) return kept;
+  const swapFree = ranked.find(isSwapFree);
+  if (swapFree) kept[kept.length - 1] = swapFree;
+  return kept;
+};
 
 /**
  * The single best plan for a position, or a {@link PlanSkipReason} when none could be sized — the
@@ -509,14 +509,14 @@ export const capCandidates = <T>(
  * Side-effect free. Callers must not treat a skip as a failure — see {@link PlanOutcome}.
  */
 export const planWithReason = (input: PlanInput, options: PlanOptions = {}): PlanOutcome => {
-  const { plans, skips } = planCandidates(input, options)
-  const best = plans[0]
-  if (best) return sized(best)
+  const { plans, skips } = planCandidates(input, options);
+  const best = plans[0];
+  if (best) return sized(best);
   // Report the first candidate's reason. With one activated slot in one open mode — every market the
   // bot saw before multi-collateral, and still the common case — that is the only reason there is.
-  const first = skips[0]
-  return first ? skip(first.reason, first.headroom) : skip('nothing_to_seize')
-}
+  const first = skips[0];
+  return first ? skip(first.reason, first.headroom) : skip('nothing_to_seize');
+};
 
 /**
  * The candidate list behind {@link planWithReason}: every `(slot, mode)` this position could be
@@ -546,27 +546,27 @@ export const planWithReason = (input: PlanInput, options: PlanOptions = {}): Pla
  */
 export const planCandidates = (
   input: PlanInput,
-  options: PlanOptions = {}
+  options: PlanOptions = {},
 ): { plans: LiquidationPlan[]; skips: PlanSkip[] } => {
-  const { seizeCapMarginBps = 0, headroomFloorBps = 0 } = options
+  const { seizeCapMarginBps = 0, headroomFloorBps = 0 } = options;
   // The position-level guards below reject before any slot is examined, so they carry the inert
   // stand-in index rather than a real one.
   const none = (reason: PlanSkipReason) => ({
     plans: [],
-    skips: [{ reason, collateralIndex: 0 }]
-  })
+    skips: [{ reason, collateralIndex: 0 }],
+  });
 
-  if (!input.hasDebt) return none('no_debt')
-  if (input.locked) return none('locked')
+  if (!input.hasDebt) return none('no_debt');
+  if (input.locked) return none('locked');
 
-  const matured = input.blockTimestamp > input.maturity
-  if (!matured && input.healthy) return none('healthy_pre_maturity')
+  const matured = input.blockTimestamp > input.maturity;
+  if (!matured && input.healthy) return none('healthy_pre_maturity');
 
   // A pure write-off moves no assets and bypasses the swap headroom gate. For a (0, 0) call,
   // `Midnight.liquidate` skips sizing and transfers zero of the slot's token; slot 0 stands in
   // when no slot remains.
   if (input.badDebt >= input.debt) {
-    const slot = input.collaterals[0] ?? WRITE_OFF_SLOT
+    const slot = input.collaterals[0] ?? WRITE_OFF_SLOT;
     return {
       plans: [
         buildPlan({
@@ -576,46 +576,46 @@ export const planCandidates = (
             now: input.blockTimestamp,
             maturity: input.maturity,
             maxLif: slot.maxLif,
-            postMaturityMode: matured
+            postMaturityMode: matured,
           }),
-          postMaturityMode: matured
-        })
+          postMaturityMode: matured,
+        }),
       ],
-      skips: []
-    }
+      skips: [],
+    };
   }
 
-  const plans: LiquidationPlan[] = []
-  const skips: PlanSkip[] = []
+  const plans: LiquidationPlan[] = [];
+  const skips: PlanSkip[] = [];
   for (const slot of input.collaterals) {
     // Every plan below here seizes collateral, so an empty slot cannot produce one: a whole-slot
     // seize of nothing is the `(0, 0)` shape reserved for bad-debt realization.
     if (slot.amt === 0n) {
-      skips.push({ reason: 'nothing_to_seize', collateralIndex: slot.index })
-      continue
+      skips.push({ reason: 'nothing_to_seize', collateralIndex: slot.index });
+      continue;
     }
     for (const { postMaturityMode, outcome: sizedMode } of openModePlans(
       input,
       slot,
-      seizeCapMarginBps
+      seizeCapMarginBps,
     )) {
-      const outcome = gateOnHeadroom(sizedMode, headroomFloorBps)
+      const outcome = gateOnHeadroom(sizedMode, headroomFloorBps);
       if (outcome.plan === null) {
         skips.push({
           reason: outcome.reason,
           collateralIndex: slot.index,
           postMaturityMode,
-          headroom: outcome.headroom
-        })
-      } else plans.push(outcome.plan)
+          headroom: outcome.headroom,
+        });
+      } else plans.push(outcome.plan);
     }
   }
   if (plans.length === 0 && skips.length === 0) {
-    skips.push({ reason: 'nothing_to_seize', collateralIndex: 0 })
+    skips.push({ reason: 'nothing_to_seize', collateralIndex: 0 });
   }
 
-  return { plans: plans.toSorted(bySurplusThenPostMaturity), skips }
-}
+  return { plans: plans.toSorted(bySurplusThenPostMaturity), skips };
+};
 
 /**
  * Every mode whose onchain gate is open for this slot — the mode policy of `liquidate(...)`, see
@@ -636,19 +636,22 @@ export const planCandidates = (
 const openModePlans = (
   input: PlanInput,
   slot: CollateralSlot,
-  seizeCapMarginBps: number
+  seizeCapMarginBps: number,
 ): { postMaturityMode: boolean; outcome: PlanOutcome }[] => {
   const normal = () => ({
     postMaturityMode: false,
-    outcome: normalModePlan(input, slot, seizeCapMarginBps)
-  })
-  const matured = input.blockTimestamp > input.maturity
-  if (!matured) return [normal()]
+    outcome: normalModePlan(input, slot, seizeCapMarginBps),
+  });
+  const matured = input.blockTimestamp > input.maturity;
+  if (!matured) return [normal()];
 
-  const post = { postMaturityMode: true, outcome: postMaturityPlan(input, slot, seizeCapMarginBps) }
-  if (input.healthy) return [post]
-  return [normal(), post]
-}
+  const post = {
+    postMaturityMode: true,
+    outcome: postMaturityPlan(input, slot, seizeCapMarginBps),
+  };
+  if (input.healthy) return [post];
+  return [normal(), post];
+};
 
 /**
  * Rejects a sized plan whose incentive headroom cannot cover the operator's floor on execution cost.
@@ -668,18 +671,18 @@ const openModePlans = (
  * `liquidate` will pull.
  */
 const gateOnHeadroom = (outcome: PlanOutcome, headroomFloorBps: number): PlanOutcome => {
-  if (headroomFloorBps <= 0 || outcome.plan === null || outcome.plan.swapFree) return outcome
-  const bps = headroomBps(outcome.plan)
-  if (bps >= BigInt(headroomFloorBps)) return outcome
+  if (headroomFloorBps <= 0 || outcome.plan === null || outcome.plan.swapFree) return outcome;
+  const bps = headroomBps(outcome.plan);
+  if (bps >= BigInt(headroomFloorBps)) return outcome;
   return skip('insufficient_headroom', {
     bps,
     lif: outcome.plan.lif,
-    postMaturityMode: outcome.plan.postMaturityMode
-  })
-}
+    postMaturityMode: outcome.plan.postMaturityMode,
+  });
+};
 
 /**
  * {@link planWithReason} projected to just the plan, for callers that do not report the skip reason.
  */
 export const plan = (input: PlanInput, options: PlanOptions = {}): LiquidationPlan | null =>
-  planWithReason(input, options).plan
+  planWithReason(input, options).plan;

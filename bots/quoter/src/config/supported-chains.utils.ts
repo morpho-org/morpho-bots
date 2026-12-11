@@ -1,14 +1,14 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { isAddressEqual } from 'viem'
-import { base, mainnet } from 'viem/chains'
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { base, ethereum } from '@repo/kit';
+import { isAddressEqual } from 'viem';
 
 /** Ethereum mainnet chain ID served by the quoter-bot bot. */
-export const MAINNET_CHAIN_ID = mainnet.id
+export const MAINNET_CHAIN_ID = ethereum.id;
 
 /** Base mainnet chain ID served by the quoter-bot bot. */
-export const BASE_CHAIN_ID = base.id
+export const BASE_CHAIN_ID = base.id;
 
 /**
  * Exact keccak256 runtime-bytecode hashes of each canonical ratifier, keyed by chain and kind.
@@ -20,13 +20,13 @@ export const BASE_CHAIN_ID = base.id
 const RATIFIER_RUNTIME_HASHES = {
   [BASE_CHAIN_ID]: {
     ecrecover: '0xcce1e0dd38ae831e81a9270627af2c24c208409ec03d5654a28a33ead53b1ac1',
-    setter: '0xace63c5b7c1b611d0b9c04df3993ce0cf24a172287c9e0755d18606b7465c235'
+    setter: '0xace63c5b7c1b611d0b9c04df3993ce0cf24a172287c9e0755d18606b7465c235',
   },
   [MAINNET_CHAIN_ID]: {
     ecrecover: '0x857f6c0c206d6be9de3794b8a9c29261f40e8037c4fb7481047303609df880cc',
-    setter: '0x31a04caac779f54e1eaeabc85855e866fb3aa818a4c923c3a38bb0b50e4b3920'
-  }
-} as const
+    setter: '0x31a04caac779f54e1eaeabc85855e866fb3aa818a4c923c3a38bb0b50e4b3920',
+  },
+} as const;
 
 /**
  * The `BlueBuyCallback` runtime the registry's `midnightBlueBuyCallbackFactory` deploys (solc
@@ -40,23 +40,23 @@ const BLUE_BUY_CALLBACK_BUILD = {
   immutableOffsets: {
     owner: [180, 764, 1_922, 3_581, 4_100],
     midnight: [545, 3_523],
-    blue: [259, 613, 1_660, 2_150, 3_934]
-  }
-} as const
+    blue: [259, 613, 1_660, 2_150, 3_934],
+  },
+} as const;
 
 const BLUE_BUY_CALLBACK_BUILDS = {
   [BASE_CHAIN_ID]: BLUE_BUY_CALLBACK_BUILD,
-  [MAINNET_CHAIN_ID]: BLUE_BUY_CALLBACK_BUILD
-} as const
+  [MAINNET_CHAIN_ID]: BLUE_BUY_CALLBACK_BUILD,
+} as const;
 
 /** Viem chain definitions for every chain the quoter-bot bot supports, keyed by chain ID. */
 const SUPPORTED_CHAINS = {
   [BASE_CHAIN_ID]: base,
-  [MAINNET_CHAIN_ID]: mainnet
-} as const
+  [MAINNET_CHAIN_ID]: ethereum,
+} as const;
 
 /** Chain ID of a network the quoter-bot bot supports. */
-export type SupportedChainId = keyof typeof SUPPORTED_CHAINS
+export type SupportedChainId = keyof typeof SUPPORTED_CHAINS;
 
 /**
  * Reads the expected ratifier runtime hash for one chain and ratifier kind.
@@ -67,7 +67,7 @@ export type SupportedChainId = keyof typeof SUPPORTED_CHAINS
  * configured ratifier is not the canonical deployment for that chain and must be rejected.
  */
 export const ratifierRuntimeHash = (chainId: SupportedChainId, type: 'ecrecover' | 'setter'): Hex =>
-  RATIFIER_RUNTIME_HASHES[chainId][type]
+  RATIFIER_RUNTIME_HASHES[chainId][type];
 
 /**
  * The pinned `BlueBuyCallback` build a chain's callback factory deploys.
@@ -76,7 +76,8 @@ export const ratifierRuntimeHash = (chainId: SupportedChainId, type: 'ecrecover'
  * @remarks Owner, Midnight and Blue are immutables, so each callback's code differs in those words
  * only; compare the rest by hash and read the immutables from their offsets.
  */
-export const blueBuyCallbackBuild = (chainId: SupportedChainId) => BLUE_BUY_CALLBACK_BUILDS[chainId]
+export const blueBuyCallbackBuild = (chainId: SupportedChainId) =>
+  BLUE_BUY_CALLBACK_BUILDS[chainId];
 
 /**
  * The kind of `ratifier` when it is that chain's canonical deployment, else `undefined`: ratifier
@@ -87,16 +88,16 @@ export const blueBuyCallbackBuild = (chainId: SupportedChainId) => BLUE_BUY_CALL
  */
 export const ratifierType = (
   ratifier: Address,
-  chainId: SupportedChainId
+  chainId: SupportedChainId,
 ): 'ecrecover' | 'setter' | undefined =>
   isAddressEqual(ratifier, getChainAddress(chainId, 'setterRatifier'))
     ? 'setter'
     : isAddressEqual(ratifier, getChainAddress(chainId, 'ecrecoverRatifier'))
       ? 'ecrecover'
-      : undefined
+      : undefined;
 
 /** Every supported chain ID, ordered for stable operator-facing messages. */
-export const SUPPORTED_CHAIN_IDS: readonly SupportedChainId[] = [MAINNET_CHAIN_ID, BASE_CHAIN_ID]
+export const SUPPORTED_CHAIN_IDS: readonly SupportedChainId[] = [MAINNET_CHAIN_ID, BASE_CHAIN_ID];
 
 /**
  * Narrows an arbitrary chain ID to one the bot supports.
@@ -104,7 +105,7 @@ export const SUPPORTED_CHAIN_IDS: readonly SupportedChainId[] = [MAINNET_CHAIN_I
  * @returns `true` when the bot has a viem chain and Midnight addresses for the value.
  */
 export const isSupportedChainId = (value: number): value is SupportedChainId =>
-  Object.hasOwn(SUPPORTED_CHAINS, value)
+  Object.hasOwn(SUPPORTED_CHAINS, value);
 
 /**
  * Resolves the viem chain definition backing a supported chain ID.
@@ -113,7 +114,7 @@ export const isSupportedChainId = (value: number): value is SupportedChainId =>
  * @remarks Midnight and ratifier addresses come from the pinned Morpho SDK registry, which carries
  * entries for both supported chains; read them with the SDK's `getChainAddress`.
  */
-export const supportedChain = (chainId: SupportedChainId) => SUPPORTED_CHAINS[chainId]
+export const supportedChain = (chainId: SupportedChainId) => SUPPORTED_CHAINS[chainId];
 
 /**
  * Resolves the chain ID used to label observability before configuration is validated.
@@ -124,8 +125,8 @@ export const supportedChain = (chainId: SupportedChainId) => SUPPORTED_CHAINS[ch
  * moments later by configuration parsing, not as an unlabelled crash during logger startup.
  */
 export const observabilityChainId = (environment: Record<string, string | undefined>) => {
-  const raw = environment.CHAIN_ID?.trim()
-  if (raw === undefined || !/^\d+$/.test(raw)) return BASE_CHAIN_ID
-  const parsed = Number(raw)
-  return isSupportedChainId(parsed) ? parsed : BASE_CHAIN_ID
-}
+  const raw = environment.CHAIN_ID?.trim();
+  if (raw === undefined || !/^\d+$/.test(raw)) return BASE_CHAIN_ID;
+  const parsed = Number(raw);
+  return isSupportedChainId(parsed) ? parsed : BASE_CHAIN_ID;
+};

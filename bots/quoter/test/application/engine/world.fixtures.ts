@@ -1,17 +1,17 @@
-import type { MarketParams } from '@morpho-org/midnight-sdk'
-import type { Address, Hex } from 'viem'
+import type { MarketParams } from '@morpho-org/midnight-sdk';
+import type { Address, Hex } from 'viem';
 
-import { MAX_TICK } from '@morpho-org/midnight-sdk'
-import { zeroAddress } from 'viem'
+import { MAX_TICK } from '@morpho-org/midnight-sdk';
+import { zeroAddress } from 'viem';
 
-import type { WorldOwnership, WorldReading } from '../../../src/application/engine/world'
-import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils'
+import type { WorldOwnership, WorldReading } from '../../../src/application/engine/world';
+import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils';
 
-import { groupStates } from '../../infrastructure/ladder/ladder-publication.fixtures'
+import { groupStates } from '../../infrastructure/ladder/ladder-publication.fixtures';
 
-export const maker: Address = '0x1111111111111111111111111111111111111111'
-export const marketId: Hex = `0x${'11'.repeat(32)}`
-export const otherMarketId: Hex = `0x${'12'.repeat(32)}`
+export const maker: Address = '0x1111111111111111111111111111111111111111';
+export const marketId: Hex = `0x${'11'.repeat(32)}`;
+export const otherMarketId: Hex = `0x${'12'.repeat(32)}`;
 /** A market as Midnight encodes it; its id is not `marketId`, which no test derives from it. */
 export const marketParams: MarketParams = {
   chainId: 8453n,
@@ -22,30 +22,30 @@ export const marketParams: MarketParams = {
       token: '0x4444444444444444444444444444444444444444',
       lltv: 800_000_000_000_000_000n,
       liquidationCursor: 0n,
-      oracle: '0x5555555555555555555555555555555555555555'
-    }
+      oracle: '0x5555555555555555555555555555555555555555',
+    },
   ],
   maturity: 2_000_000n,
   rcfThreshold: 0n,
   enterGate: zeroAddress,
-  liquidatorGate: zeroAddress
-}
+  liquidatorGate: zeroAddress,
+};
 
 export const accounting = {
   maker,
   marketIds: [marketId, otherMarketId],
-  v0OfferGroupIds: []
-} as const
+  v0OfferGroupIds: [],
+} as const;
 
 export const buyGroup = (
   id: Hex,
   parameters: {
-    maxAssets?: bigint
-    maxUnits?: bigint
-    consumed?: bigint
-    marketIds?: readonly Hex[]
-    tick?: bigint
-  }
+    maxAssets?: bigint;
+    maxUnits?: bigint;
+    consumed?: bigint;
+    marketIds?: readonly Hex[];
+    tick?: bigint;
+  },
 ): MakerOfferGroup => ({
   id,
   cap:
@@ -53,13 +53,13 @@ export const buyGroup = (
       ? { kind: 'assets', maximum: parameters.maxAssets ?? 0n }
       : { kind: 'units', maximum: parameters.maxUnits },
   consumed: parameters.consumed ?? 0n,
-  offers: (parameters.marketIds ?? [marketId]).map(offerMarketId => ({
+  offers: (parameters.marketIds ?? [marketId]).map((offerMarketId) => ({
     marketId: offerMarketId,
     maker,
     buy: true,
-    tick: parameters.tick ?? MAX_TICK
-  }))
-})
+    tick: parameters.tick ?? MAX_TICK,
+  })),
+});
 
 /** A bootstrap offer intent, which reserves `assets` units of its market. */
 export const intent = (groupId: Hex, assets: bigint, market: Hex = marketId) => ({
@@ -67,8 +67,8 @@ export const intent = (groupId: Hex, assets: bigint, market: Hex = marketId) => 
   marketId: market,
   assets,
   rateBps: 500n,
-  referenceObservationId: 'hour:1'
-})
+  referenceObservationId: 'hour:1',
+});
 
 const position = (market: Hex, credit: bigint) => ({
   ok: true as const,
@@ -82,19 +82,19 @@ const position = (market: Hex, credit: bigint) => ({
     continuousFee: 0,
     params: marketParams,
     withdrawable: 0n,
-    redeemableCredit: credit
-  }
-})
+    redeemableCredit: credit,
+  },
+});
 
 /** One healthy poll at block 42, with `parameters` replacing any part of it. */
 export const world = (
   parameters: {
-    groups?: readonly MakerOfferGroup[]
-    ownership?: Partial<WorldOwnership>
-    consumed?: Readonly<Record<string, bigint>>
-  } & Partial<Omit<WorldReading, 'groups' | 'ownership' | 'consumed'>> = {}
+    groups?: readonly MakerOfferGroup[];
+    ownership?: Partial<WorldOwnership>;
+    consumed?: Readonly<Record<string, bigint>>;
+  } & Partial<Omit<WorldReading, 'groups' | 'ownership' | 'consumed'>> = {},
 ): WorldReading => {
-  const { groups = [], ownership = {}, consumed = {}, ...rest } = parameters
+  const { groups = [], ownership = {}, consumed = {}, ...rest } = parameters;
   const ownershipValue: WorldOwnership = {
     ladderPublications: [],
     bootstrapGroupIds: [],
@@ -103,18 +103,18 @@ export const world = (
     retiredGroupIds: [],
     ladderGroupStates: groupStates(ownership?.ladderPublications ?? []),
     accepted: {},
-    ...ownership
-  }
+    ...ownership,
+  };
   const known = [
-    ...groups.map(group => group.id),
+    ...groups.map((group) => group.id),
     ...ownershipValue.bootstrapGroupIds,
-    ...ownershipValue.bootstrapOffers.map(offer => offer.groupId),
-    ...ownershipValue.ladderPublications.flatMap(publication =>
-      Object.values(publication.components).flatMap(component =>
-        component.funded.map(group => group.groupId)
-      )
-    )
-  ]
+    ...ownershipValue.bootstrapOffers.map((offer) => offer.groupId),
+    ...ownershipValue.ladderPublications.flatMap((publication) =>
+      Object.values(publication.components).flatMap((component) =>
+        component.funded.map((group) => group.groupId),
+      ),
+    ),
+  ];
   return {
     strategy: 'ladder',
     marketId,
@@ -125,13 +125,13 @@ export const world = (
     groups: { ok: true, value: groups },
     positions: {
       [marketId]: position(marketId, 420n),
-      [otherMarketId]: position(otherMarketId, 30n)
+      [otherMarketId]: position(otherMarketId, 30n),
     },
     cash: { ok: true, value: { cashBalance: 500n, allowance: 400n } },
     consumed: {
       ok: true,
-      value: Object.fromEntries(known.map(groupId => [groupId, consumed[groupId] ?? 0n]))
+      value: Object.fromEntries(known.map((groupId) => [groupId, consumed[groupId] ?? 0n])),
     },
-    ...rest
-  }
-}
+    ...rest,
+  };
+};

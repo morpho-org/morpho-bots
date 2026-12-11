@@ -1,4 +1,4 @@
-import { InsecureMorphoApiUrlError } from './errors'
+import { InsecureMorphoApiUrlError } from './errors';
 
 /**
  * Options for every Morpho API client, which may carry the key as `x-api-key`. Refuses a non-https
@@ -7,10 +7,10 @@ import { InsecureMorphoApiUrlError } from './errors'
  * @throws InsecureMorphoApiUrlError - for a base that is not https.
  */
 export const morphoApiClientOptions = (baseUrl: string, apiKey: string | undefined) => {
-  if (new URL(baseUrl).protocol !== 'https:') throw new InsecureMorphoApiUrlError()
+  if (new URL(baseUrl).protocol !== 'https:') throw new InsecureMorphoApiUrlError();
   return {
     baseUrl,
     headers: apiKey ? { 'x-api-key': apiKey } : {},
-    redirect: 'manual'
-  } as const
-}
+    redirect: 'manual',
+  } as const;
+};

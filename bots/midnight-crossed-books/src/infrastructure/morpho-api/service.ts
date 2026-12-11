@@ -1,36 +1,36 @@
-import type { FetchPage } from '@repo/utils'
+import type { FetchPage } from '@repo/utils';
 
-import { collectPages } from '@repo/utils'
-import { isHex } from 'viem'
+import { collectPages } from '@repo/utils';
+import { isHex } from 'viem';
 
-import type { ListedMarket, MarketId } from '../../domain/order-book'
-import type { MorphoApiClient } from './client'
-import type { paths } from './generated/morpho-api.types'
+import type { ListedMarket, MarketId } from '../../domain/order-book';
+import type { MorphoApiClient } from './client';
+import type { paths } from './generated/morpho-api.types';
 
-import { MorphoApiError, TruncatedMarketListError } from '../../errors'
-import { unwrapOpenApiResult, withOpenApiErrorBoundary } from '../openapi/result'
+import { MorphoApiError, TruncatedMarketListError } from '../../errors';
+import { unwrapOpenApiResult, withOpenApiErrorBoundary } from '../openapi/result';
 
-const MARKETS_ENDPOINT = '/v0/midnight/markets' as const satisfies keyof paths
-const PAGE_SIZE = 100
+const MARKETS_ENDPOINT = '/v0/midnight/markets' as const satisfies keyof paths;
+const PAGE_SIZE = 100;
 
 /**
  * Runaway-cursor backstop, NOT an expected limit — at {@link PAGE_SIZE} rows a page this is 5,000
  * markets against a listed set of a handful. See {@link TruncatedMarketListError} for why hitting it
  * fails the fetch rather than returning what it has.
  */
-const MAX_MARKET_PAGES = 50
+const MAX_MARKET_PAGES = 50;
 
 function toMarketId(value: string): MarketId {
   if (!isHex(value, { strict: true }) || value.length !== 66) {
-    throw new Error(`Invalid market id: ${value}`)
+    throw new Error(`Invalid market id: ${value}`);
   }
-  return value
+  return value;
 }
 
 export class MorphoApiService {
   constructor(
     private readonly client: MorphoApiClient,
-    private readonly chainId: 8453
+    private readonly chainId: 8453,
   ) {}
 
   /**
@@ -43,7 +43,7 @@ export class MorphoApiService {
    */
   listListedActiveMarkets(): Promise<ListedMarket[]> {
     return withOpenApiErrorBoundary(MARKETS_ENDPOINT, MorphoApiError, async () => {
-      const fetchPage: FetchPage<{ market_id: string }> = async cursor => {
+      const fetchPage: FetchPage<{ market_id: string }> = async (cursor) => {
         const result = await this.client.GET(MARKETS_ENDPOINT, {
           params: {
             query: {
@@ -51,20 +51,20 @@ export class MorphoApiService {
               listed: 'true',
               active_only: 'true',
               limit: PAGE_SIZE,
-              cursor: cursor ?? undefined
-            }
-          }
-        })
-        const body = unwrapOpenApiResult(result, MARKETS_ENDPOINT, MorphoApiError)
-        return { cursor: body.cursor ?? null, data: body.data }
-      }
+              cursor: cursor ?? undefined,
+            },
+          },
+        });
+        const body = unwrapOpenApiResult(result, MARKETS_ENDPOINT, MorphoApiError);
+        return { cursor: body.cursor ?? null, data: body.data };
+      };
 
       const { rows, pages, truncated } = await collectPages(fetchPage, {
-        maxPages: MAX_MARKET_PAGES
-      })
-      if (truncated) throw new TruncatedMarketListError(pages)
+        maxPages: MAX_MARKET_PAGES,
+      });
+      if (truncated) throw new TruncatedMarketListError(pages);
 
-      return rows.map(market => ({ marketId: toMarketId(market.market_id) }))
-    })
+      return rows.map((market) => ({ marketId: toMarketId(market.market_id) }));
+    });
   }
 }

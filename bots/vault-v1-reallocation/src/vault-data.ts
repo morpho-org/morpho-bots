@@ -1,58 +1,58 @@
-import type { InputMarketParams } from '@morpho-org/blue-sdk'
-import type { BatchLensTransportType } from '@repo/utils'
-import type { Address, Client, Hex, Transport } from 'viem'
+import type { InputMarketParams } from '@morpho-org/blue-sdk';
+import type { BatchLensTransportType } from '@repo/utils';
+import type { Address, Client, Hex, Transport } from 'viem';
 
-import { getChainAddresses } from '@morpho-org/blue-sdk'
-import { advanceRateAtTarget } from '@repo/utils'
-import { isAddressEqual, zeroAddress } from 'viem'
+import { getChainAddresses } from '@morpho-org/blue-sdk';
+import { advanceRateAtTarget } from '@repo/utils';
+import { isAddressEqual, zeroAddress } from 'viem';
 
-import { type ReadAt, readVaultV1Lens } from './state/lens.sol'
+import { type ReadAt, readVaultV1Lens } from './state/lens.sol';
 
 export type MarketState = {
-  totalSupplyAssets: bigint
-  totalBorrowAssets: bigint
-}
+  totalSupplyAssets: bigint;
+  totalBorrowAssets: bigint;
+};
 
 export type VaultMarketData = {
-  id: Hex
-  params: InputMarketParams
-  state: MarketState
+  id: Hex;
+  params: InputMarketParams;
+  state: MarketState;
   /** The vault's supply cap for this market (`config(id).cap`). */
-  cap: bigint
+  cap: bigint;
   /** The vault's current position in this market, in assets (shares converted down). */
-  vaultAssets: bigint
+  vaultAssets: bigint;
   /** AdaptiveCurveIRM `rateAtTarget` after accrual; 0 for markets not on that IRM. */
-  rateAtTarget: bigint
+  rateAtTarget: bigint;
   /**
    * Whether this market runs the chain's canonical AdaptiveCurveIRM. Only then is `rateAtTarget`
    * meaningful, so only then may APY↔utilization inversion be applied — see
    * {@link isAdaptiveCurveMarket}.
    */
-  isAdaptiveCurve: boolean
+  isAdaptiveCurve: boolean;
   /**
    * The vault's idle market: the zero-collateral market Vault V1 uses to park unallocated assets.
    * It never borrows, so no rate strategy applies to it — it only ever absorbs or supplies a plan's
    * imbalance.
    */
-  isIdle: boolean
-}
+  isIdle: boolean;
+};
 
 export type VaultData = {
-  vaultAddress: Address
-  owner: Address
-  curator: Address
+  vaultAddress: Address;
+  owner: Address;
+  curator: Address;
   /**
    * `isAllocator(eoa)` on this vault, read in the same call as the snapshot. Combined with `owner`
    * and `curator` it is the whole of Vault V1's `onlyAllocatorRole`.
    */
-  isAllocator: boolean
-  marketsData: VaultMarketData[]
+  isAllocator: boolean;
+  marketsData: VaultMarketData[];
   /**
    * Ids of the non-idle markets excluded from `apy-range` for running a foreign IRM. Precomputed
    * here rather than per read — the mapping above already walks every market.
    */
-  nonAdaptiveCurveMarketIds: Hex[]
-}
+  nonAdaptiveCurveMarketIds: Hex[];
+};
 
 /**
  * A market qualifies only if it runs the chain's canonical AdaptiveCurveIRM **and** reports a
@@ -62,7 +62,7 @@ export type VaultData = {
  * calldata.
  */
 const isAdaptiveCurveMarket = (irm: Address, rateAtTarget: bigint, chainId: number): boolean =>
-  rateAtTarget > 0n && isAddressEqual(irm, getChainAddresses(chainId).adaptiveCurveIrm)
+  rateAtTarget > 0n && isAddressEqual(irm, getChainAddresses(chainId).adaptiveCurveIrm);
 
 /**
  * Reads EVERY given vault's full reallocation input — roles, withdraw queue, and per-market Blue
@@ -77,44 +77,44 @@ const isAdaptiveCurveMarket = (irm: Address, rateAtTarget: bigint, chainId: numb
 export const fetchVaults = async (
   client: Client<Transport<BatchLensTransportType>>,
   vaults: readonly Address[],
-  { chainId, at, eoa }: { chainId: number; at: ReadAt; eoa: Address }
+  { chainId, at, eoa }: { chainId: number; at: ReadAt; eoa: Address },
 ): Promise<Map<string, VaultData>> => {
-  const { morpho, adaptiveCurveIrm } = getChainAddresses(chainId)
+  const { morpho, adaptiveCurveIrm } = getChainAddresses(chainId);
   const rows = await readVaultV1Lens(
     client,
     { morpho, adaptiveCurveIrm },
-    { vaults: vaults.map(vault => ({ vault, eoa })), at }
-  )
+    { vaults: vaults.map((vault) => ({ vault, eoa })), at },
+  );
   return new Map(
     vaults
-      .map(vault => [vault, rows.get(vault.toLowerCase())] as const)
+      .map((vault) => [vault, rows.get(vault.toLowerCase())] as const)
       .filter((entry): entry is readonly [Address, NonNullable<(typeof entry)[1]>] => !!entry[1])
-      .map(([vault, row]) => [vault.toLowerCase(), toVaultData(vault, row, chainId)])
-  )
-}
+      .map(([vault, row]) => [vault.toLowerCase(), toVaultData(vault, row, chainId)]),
+  );
+};
 
 const toVaultData = (
   vault: Address,
   row: Awaited<ReturnType<typeof readVaultV1Lens>> extends Map<string, infer R> ? R : never,
-  chainId: number
+  chainId: number,
 ): VaultData => {
   // The lens walks `withdrawQueue` in order, so array order is withdraw-queue order.
   const marketsData = row.markets.map((market): VaultMarketData => {
-    const rateAtTarget = advanceRateAtTarget(market)
+    const rateAtTarget = advanceRateAtTarget(market);
     return {
       id: market.id,
       params: market.params,
       state: {
         totalSupplyAssets: market.totalSupplyAssets,
-        totalBorrowAssets: market.totalBorrowAssets
+        totalBorrowAssets: market.totalBorrowAssets,
       },
       cap: market.cap,
       vaultAssets: market.vaultAssets,
       rateAtTarget,
       isAdaptiveCurve: isAdaptiveCurveMarket(market.params.irm, rateAtTarget, chainId),
-      isIdle: isAddressEqual(market.params.collateralToken, zeroAddress)
-    }
-  })
+      isIdle: isAddressEqual(market.params.collateralToken, zeroAddress),
+    };
+  });
 
   return {
     vaultAddress: vault,
@@ -123,7 +123,7 @@ const toVaultData = (
     isAllocator: row.isAllocator,
     marketsData,
     nonAdaptiveCurveMarketIds: marketsData
-      .filter(marketData => !marketData.isAdaptiveCurve && !marketData.isIdle)
-      .map(marketData => marketData.id)
-  }
-}
+      .filter((marketData) => !marketData.isAdaptiveCurve && !marketData.isIdle)
+      .map((marketData) => marketData.id),
+  };
+};

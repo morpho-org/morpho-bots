@@ -1,30 +1,30 @@
-import type { DurableEntry } from '@repo/kernel'
-import type { Address } from 'viem'
+import type { DurableEntry } from '@repo/kernel';
+import type { Address } from 'viem';
 
-import { Offer, Tree } from '@morpho-org/midnight-sdk'
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { decodeLedger } from '@repo/kernel'
-import { encodeLedger } from '@repo/kernel/testing'
-import { midnightCommitmentId, midnightWitness } from '@repo/validators'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { zeroAddress } from 'viem'
-import { describe, expect, test } from 'vitest'
+import { Offer, Tree } from '@morpho-org/midnight-sdk';
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { decodeLedger } from '@repo/kernel';
+import { encodeLedger } from '@repo/kernel/testing';
+import { midnightCommitmentId, midnightWitness } from '@repo/validators';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { zeroAddress } from 'viem';
+import { describe, expect, test } from 'vitest';
 
-import { LedgerRefusedError, StrategyStateVersionError } from '../../../src/errors'
+import { LedgerRefusedError, StrategyStateVersionError } from '../../../src/errors';
 import {
   readLedgerEntries,
   readLedgerGroups,
-  readSignerLedgerEntries
-} from '../../../src/infrastructure/kernel/quoter-ownership'
-import { ledgerText } from '../../fixtures/kernel-ledger'
+  readSignerLedgerEntries,
+} from '../../../src/infrastructure/kernel/quoter-ownership';
+import { ledgerText } from '../../fixtures/kernel-ledger';
 
-const CHAIN = 8453
-const makerA: Address = '0x00000000000000000000000000000000000000aa'
-const makerB: Address = '0x00000000000000000000000000000000000000bb'
-const signerA: Address = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A'
-const signerB: Address = '0x0000000000000000000000000000000000000002'
+const CHAIN = 8453;
+const makerA: Address = '0x00000000000000000000000000000000000000aa';
+const makerB: Address = '0x00000000000000000000000000000000000000bb';
+const signerA: Address = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
+const signerB: Address = '0x0000000000000000000000000000000000000002';
 const market = {
   chainId: BigInt(CHAIN),
   midnight: getChainAddress(CHAIN, 'midnight'),
@@ -34,14 +34,14 @@ const market = {
       token: '0x4200000000000000000000000000000000000006' as Address,
       lltv: 770_000_000_000_000_000n,
       liquidationCursor: 250_000_000_000_000_000n,
-      oracle: '0x0000000000000000000000000000000000008000' as Address
-    }
+      oracle: '0x0000000000000000000000000000000000008000' as Address,
+    },
   ],
   maturity: BigInt(Date.UTC(2027, 0, 1, 15) / 1000),
   rcfThreshold: 0n,
   enterGate: zeroAddress,
-  liquidatorGate: zeroAddress
-}
+  liquidatorGate: zeroAddress,
+};
 
 /** A ledger as `signer`'s kernel writes it, holding one live group of `maker`'s. */
 const ledgerOf = (maker: Address, signer: Address) => {
@@ -54,52 +54,52 @@ const ledgerOf = (maker: Address, signer: Address) => {
     ratifier: getChainAddress(CHAIN, 'ecrecoverRatifier'),
     tick: 6_000n,
     maxUnits: 1_000n,
-    continuousFeeCap: 0n
-  })
-  const tree = Tree.create([offer])
-  const id = midnightCommitmentId(offer.group)
+    continuousFeeCap: 0n,
+  });
+  const tree = Tree.create([offer]);
+  const id = midnightCommitmentId(offer.group);
   const text = ledgerText(CHAIN, signer, [
     {
       spec: { id },
       state: 'live',
       intentId: 'ladder:publish:1',
-      origin: { witness: midnightWitness([{ offers: tree.offers }]) }
-    }
-  ])
-  return { group: offer.group.toLowerCase(), text }
-}
+      origin: { witness: midnightWitness([{ offers: tree.offers }]) },
+    },
+  ]);
+  return { group: offer.group.toLowerCase(), text };
+};
 
 /** A state directory holding `files`, removed once `run` ends. */
 const withLedgers = async (
   files: Readonly<Record<string, string>>,
-  run: (directory: string) => Promise<void>
+  run: (directory: string) => Promise<void>,
 ) => {
-  const root = await mkdtemp(join(tmpdir(), 'quoter-ledgers-'))
+  const root = await mkdtemp(join(tmpdir(), 'quoter-ledgers-'));
   try {
-    const directory = join(root, 'morpho-quoter-bot')
-    await mkdir(directory)
-    for (const [name, text] of Object.entries(files)) await writeFile(join(directory, name), text)
-    await run(directory)
+    const directory = join(root, 'morpho-quoter-bot');
+    await mkdir(directory);
+    for (const [name, text] of Object.entries(files)) await writeFile(join(directory, name), text);
+    await run(directory);
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true });
   }
-}
+};
 
 describe('readLedgerGroups', () => {
   test("reads only the configured maker's groups from a state directory two makers share", async () => {
-    const a = ledgerOf(makerA, signerA)
-    const b = ledgerOf(makerB, signerB)
+    const a = ledgerOf(makerA, signerA);
+    const b = ledgerOf(makerB, signerB);
     await withLedgers(
       {
         [`kernel-${CHAIN}-${signerA.toLowerCase()}.json`]: a.text,
-        [`kernel-${CHAIN}-${signerB}.json`]: b.text
+        [`kernel-${CHAIN}-${signerB}.json`]: b.text,
       },
-      async directory => {
-        const groups = await readLedgerGroups(CHAIN, makerA, directory)
-        expect(groups.map(group => group.groupId)).toEqual([a.group])
-      }
-    )
-  })
+      async (directory) => {
+        const groups = await readLedgerGroups(CHAIN, makerA, directory);
+        expect(groups.map((group) => group.groupId)).toEqual([a.group]);
+      },
+    );
+  });
 
   test.each([
     [
@@ -107,95 +107,95 @@ describe('readLedgerGroups', () => {
       {
         edit: (ledger: Record<string, unknown>) => ({
           ...ledger,
-          header: { ...(ledger.header as object), format: 1 }
+          header: { ...(ledger.header as object), format: 1 },
         }),
         signer: signerA,
-        reason: 'malformed ledger: unknown format'
-      }
+        reason: 'malformed ledger: unknown format',
+      },
     ],
     [
       'a malformed record',
       {
         edit: (ledger: Record<string, unknown>) => ({ ...ledger, watermarks: { a: -1 } }),
         signer: signerA,
-        reason: 'malformed ledger: malformed watermarks'
-      }
+        reason: 'malformed ledger: malformed watermarks',
+      },
     ],
     [
       "another signer's ledger",
       {
         edit: (ledger: Record<string, unknown>) => ledger,
         signer: signerB,
-        reason: 'malformed ledger: bound to another chain or account'
-      }
-    ]
+        reason: 'malformed ledger: bound to another chain or account',
+      },
+    ],
   ])(
     'refuses %s with the kernel reason, reading none of it',
     async (_, { edit, signer, reason }) => {
       const ledger = decodeLedger(ledgerOf(makerA, signerA).text) as unknown as Record<
         string,
         unknown
-      >
+      >;
       await withLedgers(
         { [`kernel-${CHAIN}-${signer.toLowerCase()}.json`]: encodeLedger(edit(ledger) as never) },
-        async directory => {
+        async (directory) => {
           const error = await readLedgerGroups(CHAIN, makerA, directory).catch(
-            (value: unknown) => value
-          )
-          expect(error).toBeInstanceOf(LedgerRefusedError)
-          expect((error as LedgerRefusedError).reason).toBe(reason)
-        }
-      )
-    }
-  )
-})
+            (value: unknown) => value,
+          );
+          expect(error).toBeInstanceOf(LedgerRefusedError);
+          expect((error as LedgerRefusedError).reason).toBe(reason);
+        },
+      );
+    },
+  );
+});
 
 describe('readLedgerEntries', () => {
   test('returns each entry exactly as its ledger stores it, skipping files that are no ledger on the chain', async () => {
-    const ledger = decodeLedger(ledgerOf(makerA, signerA).text)
-    const [[id, entry]] = Object.entries(ledger.entries) as [[string, DurableEntry]]
+    const ledger = decodeLedger(ledgerOf(makerA, signerA).text);
+    const [[id, entry]] = Object.entries(ledger.entries) as [[string, DurableEntry]];
     const stored = {
       ...ledger,
-      entries: { [id]: { ...entry, prior: 'exposed' as const, affirmedBy: 1_234 } }
-    }
+      entries: { [id]: { ...entry, prior: 'exposed' as const, affirmedBy: 1_234 } },
+    };
     await withLedgers(
       {
         [`kernel-${CHAIN}-${signerA.toLowerCase()}.json`]: encodeLedger(stored),
         [`kernel-1-${signerA.toLowerCase()}.json`]: 'not a ledger',
-        'notes.json': 'not a ledger'
+        'notes.json': 'not a ledger',
       },
-      async directory => {
-        expect(await readLedgerEntries(CHAIN, makerA, directory)).toStrictEqual(stored.entries)
-      }
-    )
-  })
+      async (directory) => {
+        expect(await readLedgerEntries(CHAIN, makerA, directory)).toStrictEqual(stored.entries);
+      },
+    );
+  });
 
   test('refuses a file named as a ledger on the chain that names no address', async () => {
     await withLedgers(
       { [`kernel-${CHAIN}-0x1234.json`]: ledgerOf(makerA, signerA).text },
-      async directory => {
+      async (directory) => {
         await expect(readLedgerEntries(CHAIN, makerA, directory)).rejects.toBeInstanceOf(
-          StrategyStateVersionError
-        )
-      }
-    )
-  })
-})
+          StrategyStateVersionError,
+        );
+      },
+    );
+  });
+});
 
 describe('readSignerLedgerEntries', () => {
   test("reads every entry in the signer's ledger, whichever maker it names, and none without one", async () => {
-    const ledger = decodeLedger(ledgerOf(makerB, signerA).text)
+    const ledger = decodeLedger(ledgerOf(makerB, signerA).text);
     await withLedgers(
       {
         [`kernel-${CHAIN}-${signerA.toLowerCase()}.json`]: ledgerOf(makerB, signerA).text,
-        [`kernel-${CHAIN}-${signerB}.json`]: ledgerOf(makerA, signerB).text
+        [`kernel-${CHAIN}-${signerB}.json`]: ledgerOf(makerA, signerB).text,
       },
-      async directory => {
+      async (directory) => {
         expect(await readSignerLedgerEntries(CHAIN, signerA, directory)).toStrictEqual(
-          ledger.entries
-        )
-        expect(await readSignerLedgerEntries(1, signerA, directory)).toStrictEqual({})
-      }
-    )
-  })
-})
+          ledger.entries,
+        );
+        expect(await readSignerLedgerEntries(1, signerA, directory)).toStrictEqual({});
+      },
+    );
+  });
+});

@@ -1,36 +1,36 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import { MAX_OFFER_CAP, MAX_TICK } from '@morpho-org/midnight-sdk'
+import { MAX_OFFER_CAP, MAX_TICK } from '@morpho-org/midnight-sdk';
 
-import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap'
-import type { OfferCap } from '../../domain/offer-cap'
-import type { MakerOfferGroup } from '../../infrastructure/provider/offer-groups.utils'
-import type { OperatorAdapterErrorClass } from '../monitoring/operator-error-name.utils'
-import type { WorldOwnership } from './world'
+import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap';
+import type { OfferCap } from '../../domain/offer-cap';
+import type { MakerOfferGroup } from '../../infrastructure/provider/offer-groups.utils';
+import type { OperatorAdapterErrorClass } from '../monitoring/operator-error-name.utils';
+import type { WorldOwnership } from './world';
 
-import { remainingCap } from '../../domain/offer-cap'
-import { bootstrapBookOffers } from '../../infrastructure/bootstrap/bootstrap-groups.utils'
-import { livePendingBootstrapOffers } from '../../infrastructure/bootstrap/bootstrap-pending-offer.utils'
-import { ownedLadderBookOffers } from '../../infrastructure/ladder/ladder-active-publication.utils'
+import { remainingCap } from '../../domain/offer-cap';
+import { bootstrapBookOffers } from '../../infrastructure/bootstrap/bootstrap-groups.utils';
+import { livePendingBootstrapOffers } from '../../infrastructure/bootstrap/bootstrap-pending-offer.utils';
+import { ownedLadderBookOffers } from '../../infrastructure/ladder/ladder-active-publication.utils';
 import {
   durableBootstrapGroupIds,
-  markOwnBootstrapBuys
-} from '../../infrastructure/ladder/ladder-cross-book.utils'
-import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils'
+  markOwnBootstrapBuys,
+} from '../../infrastructure/ladder/ladder-cross-book.utils';
+import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils';
 
 const offerKey = (offer: OwnedOverlapBookOffer) =>
-  `${offer.groupId ?? ''}:${offer.buy ? 'buy' : 'sell'}:${offer.tick}`
+  `${offer.groupId ?? ''}:${offer.buy ? 'buy' : 'sell'}:${offer.tick}`;
 
 /** Every own group's cap: the indexer's, else the units its ladder publication or bootstrap intent signed. */
 const ownCaps = (groups: readonly MakerOfferGroup[], ownership: WorldOwnership) => {
-  const caps = new Map<Hex, OfferCap>()
+  const caps = new Map<Hex, OfferCap>();
   for (const offer of ownership.bootstrapOffers)
-    caps.set(offer.groupId, { kind: 'units', maximum: offer.assets })
+    caps.set(offer.groupId, { kind: 'units', maximum: offer.assets });
   for (const group of durableLadderGroups(ownership.ladderPublications))
-    caps.set(group.groupId, { kind: 'units', maximum: group.cap })
-  for (const group of groups) caps.set(group.id, group.cap)
-  return caps
-}
+    caps.set(group.groupId, { kind: 'units', maximum: group.cap });
+  for (const group of groups) caps.set(group.id, group.cap);
+  return caps;
+};
 
 /**
  * The maker's indexed groups with each one's consumption read from the chain at the assessed block;
@@ -44,12 +44,12 @@ const ownCaps = (groups: readonly MakerOfferGroup[], ownership: WorldOwnership) 
 export const consumedAtBlock = (
   groups: readonly MakerOfferGroup[],
   consumed: Readonly<Record<string, bigint>>,
-  adapterError: OperatorAdapterErrorClass
+  adapterError: OperatorAdapterErrorClass,
 ): MakerOfferGroup[] =>
-  groups.map(group => {
-    if (!Object.hasOwn(consumed, group.id)) throw new adapterError('group-consumption-read')
-    return { ...group, consumed: consumed[group.id]! }
-  })
+  groups.map((group) => {
+    if (!Object.hasOwn(consumed, group.id)) throw new adapterError('group-consumption-read');
+    return { ...group, consumed: consumed[group.id]! };
+  });
 
 /**
  * One market's book as every assessment of it reads it: the API's takeable book, the maker's
@@ -68,58 +68,58 @@ export const consumedAtBlock = (
  * read, and `BootstrapAdapterError` as {@link livePendingBootstrapOffers} throws.
  */
 export const completeBook = (parameters: {
-  marketId: Hex
-  maker: Address
-  v0OfferGroupIds: readonly Hex[]
-  book: readonly OwnedOverlapBookOffer[]
-  groups: readonly MakerOfferGroup[]
-  ownership: WorldOwnership
-  consumed: Readonly<Record<string, bigint>>
-  adapterError: OperatorAdapterErrorClass
+  marketId: Hex;
+  maker: Address;
+  v0OfferGroupIds: readonly Hex[];
+  book: readonly OwnedOverlapBookOffer[];
+  groups: readonly MakerOfferGroup[];
+  ownership: WorldOwnership;
+  consumed: Readonly<Record<string, bigint>>;
+  adapterError: OperatorAdapterErrorClass;
 }): OwnedOverlapBookOffer[] => {
-  const { marketId, maker, ownership, consumed } = parameters
-  const groups = consumedAtBlock(parameters.groups, consumed, parameters.adapterError)
-  const caps = ownCaps(groups, ownership)
+  const { marketId, maker, ownership, consumed } = parameters;
+  const groups = consumedAtBlock(parameters.groups, consumed, parameters.adapterError);
+  const caps = ownCaps(groups, ownership);
   const spent = (offer: OwnedOverlapBookOffer) => {
-    if (offer.groupId === undefined || !Object.hasOwn(consumed, offer.groupId)) return false
-    const used = consumed[offer.groupId]!
-    if (used === MAX_OFFER_CAP) return true
-    const cap = caps.get(offer.groupId)
+    if (offer.groupId === undefined || !Object.hasOwn(consumed, offer.groupId)) return false;
+    const used = consumed[offer.groupId]!;
+    if (used === MAX_OFFER_CAP) return true;
+    const cap = caps.get(offer.groupId);
     return (
       cap !== undefined && !(offer.buy && cap.kind === 'assets') && remainingCap(cap, used) === 0n
-    )
-  }
-  const retired = new Set(ownership.retiredGroupIds)
+    );
+  };
+  const retired = new Set(ownership.retiredGroupIds);
   const pending = livePendingBootstrapOffers({
     groups,
-    ownedGroupIds: ownership.bootstrapGroupIds.filter(groupId => !retired.has(groupId)),
+    ownedGroupIds: ownership.bootstrapGroupIds.filter((groupId) => !retired.has(groupId)),
     offers: ownership.bootstrapOffers,
-    consumed
-  }).map(offer => ({
+    consumed,
+  }).map((offer) => ({
     groupId: offer.groupId,
     marketId: offer.marketId,
     maker,
     buy: true,
-    tick: offer.tick ?? MAX_TICK
-  }))
+    tick: offer.tick ?? MAX_TICK,
+  }));
   const ownLadder = ownedLadderBookOffers(ownership.ladderPublications, groups, marketId).map(
-    offer => ({ ...offer, maker })
-  )
-  const union = new Map<string, OwnedOverlapBookOffer>()
+    (offer) => ({ ...offer, maker }),
+  );
+  const union = new Map<string, OwnedOverlapBookOffer>();
   for (const offer of [
     ...parameters.book,
     ...bootstrapBookOffers(groups),
     ...pending,
-    ...ownLadder
+    ...ownLadder,
   ])
     if (offer.marketId === marketId && !union.has(offerKey(offer)) && !spent(offer))
-      union.set(offerKey(offer), offer)
+      union.set(offerKey(offer), offer);
   return markOwnBootstrapBuys(
     [...union.values()],
     durableBootstrapGroupIds({
       v0OfferGroupIds: parameters.v0OfferGroupIds,
       ownedGroupIds: ownership.bootstrapGroupIds,
-      persistedOffers: ownership.bootstrapOffers
-    })
-  )
-}
+      persistedOffers: ownership.bootstrapOffers,
+    }),
+  );
+};

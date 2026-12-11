@@ -1,4 +1,4 @@
-import { sol } from 'soltag'
+import { sol } from 'soltag';
 
 // Keep this lens independent: it calls real `Morpho.accrueInterest`, not the vendored math.
 // Use unmarked low-level `eth_call`; viem's view-only reads and viem-dlc's paginated
@@ -124,4 +124,4 @@ contract VaultV1AccrualReferenceLens {
     }
   }
 }
-`
+`;

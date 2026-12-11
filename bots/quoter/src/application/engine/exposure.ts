@@ -1,25 +1,25 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk'
-import { bigintMin } from '@repo/utils'
+import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk';
+import { bigintMin } from '@repo/utils';
 
-import type { LadderDebtConfig, LoanCollateral } from '../../domain/debt-ceiling'
-import type { OfferCap } from '../../domain/offer-cap'
-import type { MakerOfferGroup } from '../../infrastructure/provider/offer-groups.utils'
-import type { OperatorAdapterErrorClass } from '../monitoring/operator-error-name.utils'
-import type { Read } from './readings'
-import type { WorldAccounting, WorldCash, WorldOwnership, WorldReading } from './world'
+import type { LadderDebtConfig, LoanCollateral } from '../../domain/debt-ceiling';
+import type { OfferCap } from '../../domain/offer-cap';
+import type { MakerOfferGroup } from '../../infrastructure/provider/offer-groups.utils';
+import type { OperatorAdapterErrorClass } from '../monitoring/operator-error-name.utils';
+import type { Read } from './readings';
+import type { WorldAccounting, WorldCash, WorldOwnership, WorldReading } from './world';
 
-import { debtCeilingUnits, debtHeadroomUnits } from '../../domain/debt-ceiling'
-import { MAX_LOSS_FACTOR } from '../../domain/loss-factor'
-import { borrowingOpen } from '../../domain/market-maturity'
-import { remainingBuyAssets, remainingCap } from '../../domain/offer-cap'
-import { calculateLadderCapacities } from '../../infrastructure/ladder/ladder-capacity.utils'
-import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils'
-import { strategyRead, valueOf } from './world'
+import { debtCeilingUnits, debtHeadroomUnits } from '../../domain/debt-ceiling';
+import { MAX_LOSS_FACTOR } from '../../domain/loss-factor';
+import { borrowingOpen } from '../../domain/market-maturity';
+import { remainingBuyAssets, remainingCap } from '../../domain/offer-cap';
+import { calculateLadderCapacities } from '../../infrastructure/ladder/ladder-capacity.utils';
+import { durableLadderGroups } from '../../infrastructure/ladder/ladder-group-ownership.utils';
+import { strategyRead, valueOf } from './world';
 
 /** A recorded buy group; its cap is absent when no intent was recorded for it. */
-type DurableBuyReservation = { groupId: Hex; marketIds: readonly Hex[]; cap?: OfferCap }
+type DurableBuyReservation = { groupId: Hex; marketIds: readonly Hex[]; cap?: OfferCap };
 
 /**
  * One known maker buy group's cash reservation at the snapshot block.
@@ -32,29 +32,29 @@ type DurableBuyReservation = { groupId: Hex; marketIds: readonly Hex[]; cap?: Of
  * buy ticks.
  */
 export type ExposureGroup = {
-  groupId: Hex
-  marketIds: readonly Hex[]
-  state: 'cancelled' | 'retired' | 'indexed-live' | 'reserved-pending'
-  remainingAssets: bigint
-  remainingCashAssets: bigint
-}
+  groupId: Hex;
+  marketIds: readonly Hex[];
+  state: 'cancelled' | 'retired' | 'indexed-live' | 'reserved-pending';
+  remainingAssets: bigint;
+  remainingCashAssets: bigint;
+};
 
 /** One exposure market's accrued position and its loss factor at the snapshot block. */
 export type ExposurePosition = {
-  marketId: Hex
-  credit: bigint
-  debt: bigint
-  lossFactor: bigint
-  loanCollateral?: LoanCollateral
-}
+  marketId: Hex;
+  credit: bigint;
+  debt: bigint;
+  lossFactor: bigint;
+  loanCollateral?: LoanCollateral;
+};
 
 /** Accrued credit, what funds buys, and every known buy group's reservation at one block. */
 export type ExposureSnapshot = {
-  blockNumber: bigint
-  timestamp: bigint
-  positions: readonly ExposurePosition[]
-  groups: readonly ExposureGroup[]
-} & WorldCash
+  blockNumber: bigint;
+  timestamp: bigint;
+  positions: readonly ExposurePosition[];
+  groups: readonly ExposureGroup[];
+} & WorldCash;
 
 /**
  * Loan-token cash a new buy can draw; both strategies size buys from it, less what live buy groups
@@ -65,83 +65,83 @@ export type ExposureSnapshot = {
  * `transferFrom`.
  */
 export const spendableCash = (cash: WorldCash) =>
-  'parked' in cash ? cash.parked.assets : bigintMin(cash.cashBalance, cash.allowance)
+  'parked' in cash ? cash.parked.assets : bigintMin(cash.cashBalance, cash.allowance);
 
 type KnownBuyGroup = {
-  marketIds: readonly Hex[]
-  buyTicks: readonly bigint[]
+  marketIds: readonly Hex[];
+  buyTicks: readonly bigint[];
   /** Markets in which the index lists a buy offer of the group, at its tick. */
-  pricedMarketIds: ReadonlySet<Hex>
-  cap?: OfferCap
-  indexed: boolean
-}
+  pricedMarketIds: ReadonlySet<Hex>;
+  cap?: OfferCap;
+  indexed: boolean;
+};
 
 const addMarkets = (existing: readonly Hex[] | undefined, added: readonly Hex[]) => [
-  ...new Set([...(existing ?? []), ...added])
-]
+  ...new Set([...(existing ?? []), ...added]),
+];
 
 const reconciledCap = (
   indexed: OfferCap | undefined,
   durable: OfferCap | undefined,
-  adapterError: OperatorAdapterErrorClass
+  adapterError: OperatorAdapterErrorClass,
 ) => {
-  if (indexed === undefined || durable === undefined) return indexed ?? durable
-  if (indexed.kind !== durable.kind) throw new adapterError('group-ownership-state')
-  return indexed.maximum >= durable.maximum ? indexed : durable
-}
+  if (indexed === undefined || durable === undefined) return indexed ?? durable;
+  if (indexed.kind !== durable.kind) throw new adapterError('group-ownership-state');
+  return indexed.maximum >= durable.maximum ? indexed : durable;
+};
 
 /**
  * A group's indexed buy ticks, or none when the index omits its offer in a market it reserves, so
  * the group reserves cash at face.
  */
 const pricingTicks = (group: KnownBuyGroup) =>
-  group.marketIds.every(marketId => group.pricedMarketIds.has(marketId)) ? group.buyTicks : []
+  group.marketIds.every((marketId) => group.pricedMarketIds.has(marketId)) ? group.buyTicks : [];
 
 const knownBuyGroups = (
   indexedGroups: readonly MakerOfferGroup[],
   durableReservations: readonly DurableBuyReservation[],
-  adapterError: OperatorAdapterErrorClass
+  adapterError: OperatorAdapterErrorClass,
 ) => {
-  const indexedCaps = new Map(indexedGroups.map(group => [group.id, group.cap]))
+  const indexedCaps = new Map(indexedGroups.map((group) => [group.id, group.cap]));
   const sellOnly = new Set(
     indexedGroups
-      .filter(group => group.offers.length > 0 && group.offers.every(offer => !offer.buy))
-      .map(group => group.id)
-  )
-  const known = new Map<Hex, KnownBuyGroup>()
+      .filter((group) => group.offers.length > 0 && group.offers.every((offer) => !offer.buy))
+      .map((group) => group.id),
+  );
+  const known = new Map<Hex, KnownBuyGroup>();
   for (const group of indexedGroups) {
-    const buys = group.offers.filter(offer => offer.buy)
-    if (buys.length === 0) continue
-    const previous = known.get(group.id)
+    const buys = group.offers.filter((offer) => offer.buy);
+    if (buys.length === 0) continue;
+    const previous = known.get(group.id);
     known.set(group.id, {
       marketIds: addMarkets(
         previous?.marketIds,
-        buys.map(offer => offer.marketId)
+        buys.map((offer) => offer.marketId),
       ),
-      buyTicks: [...(previous?.buyTicks ?? []), ...buys.map(offer => offer.tick)],
+      buyTicks: [...(previous?.buyTicks ?? []), ...buys.map((offer) => offer.tick)],
       pricedMarketIds: new Set([
         ...(previous?.pricedMarketIds ?? []),
-        ...buys.map(offer => offer.marketId)
+        ...buys.map((offer) => offer.marketId),
       ]),
       cap: group.cap,
-      indexed: true
-    })
+      indexed: true,
+    });
   }
   for (const reservation of durableReservations) {
-    const previous = known.get(reservation.groupId)
-    if (previous === undefined && sellOnly.has(reservation.groupId)) continue
-    const indexedCap = indexedCaps.get(reservation.groupId)
-    const cap = reconciledCap(previous?.cap ?? indexedCap, reservation.cap, adapterError)
+    const previous = known.get(reservation.groupId);
+    if (previous === undefined && sellOnly.has(reservation.groupId)) continue;
+    const indexedCap = indexedCaps.get(reservation.groupId);
+    const cap = reconciledCap(previous?.cap ?? indexedCap, reservation.cap, adapterError);
     known.set(reservation.groupId, {
       marketIds: addMarkets(previous?.marketIds, reservation.marketIds),
       buyTicks: previous?.buyTicks ?? [],
       pricedMarketIds: previous?.pricedMarketIds ?? new Set(),
       ...(cap === undefined ? {} : { cap }),
-      indexed: indexedCap !== undefined
-    })
+      indexed: indexedCap !== undefined,
+    });
   }
-  return known
-}
+  return known;
+};
 
 /**
  * Higher-side ladder groups, every owned bootstrap group, and every buy group the kernel holds, with
@@ -149,29 +149,29 @@ const knownBuyGroups = (
  */
 const durableBuyReservations = (ownership: WorldOwnership): DurableBuyReservation[] => {
   const ladder = durableLadderGroups(ownership.ladderPublications)
-    .filter(group => group.side === 'higher')
-    .map(group => ({
+    .filter((group) => group.side === 'higher')
+    .map((group) => ({
       groupId: group.groupId,
-      marketIds: [...new Set(group.offers.map(offer => offer.marketId))],
-      cap: { kind: 'units' as const, maximum: group.cap }
-    }))
-  const offers = new Map(ownership.bootstrapOffers.map(offer => [offer.groupId, offer]))
+      marketIds: [...new Set(group.offers.map((offer) => offer.marketId))],
+      cap: { kind: 'units' as const, maximum: group.cap },
+    }));
+  const offers = new Map(ownership.bootstrapOffers.map((offer) => [offer.groupId, offer]));
   const bootstrap = [...new Set([...ownership.bootstrapGroupIds, ...offers.keys()])].map(
-    groupId => {
-      const offer = offers.get(groupId)
+    (groupId) => {
+      const offer = offers.get(groupId);
       return offer
         ? {
             groupId,
             marketIds: [offer.marketId],
-            cap: { kind: 'units' as const, maximum: offer.assets }
+            cap: { kind: 'units' as const, maximum: offer.assets },
           }
-        : { groupId, marketIds: [] }
-    }
-  )
-  const named = new Set([...ladder, ...bootstrap].map(reservation => reservation.groupId))
-  const held = ownership.heldBuyGroups.filter(group => !named.has(group.groupId))
-  return [...ladder, ...bootstrap, ...held]
-}
+        : { groupId, marketIds: [] };
+    },
+  );
+  const named = new Set([...ladder, ...bootstrap].map((reservation) => reservation.groupId));
+  const held = ownership.heldBuyGroups.filter((group) => !named.has(group.groupId));
+  return [...ladder, ...bootstrap, ...held];
+};
 
 /**
  * Every known maker buy group's remaining reservation at the block `consumed` was read at.
@@ -194,10 +194,10 @@ const durableBuyReservations = (ownership: WorldOwnership): DurableBuyReservatio
 export const exposureGroups = (
   indexedGroups: readonly MakerOfferGroup[],
   ownership: WorldOwnership,
-  adapterError: OperatorAdapterErrorClass
+  adapterError: OperatorAdapterErrorClass,
 ) => {
-  const known = knownBuyGroups(indexedGroups, durableBuyReservations(ownership), adapterError)
-  const retired = new Set(ownership.retiredGroupIds)
+  const known = knownBuyGroups(indexedGroups, durableBuyReservations(ownership), adapterError);
+  const retired = new Set(ownership.retiredGroupIds);
   return (consumed: Readonly<Record<string, bigint>>) =>
     [...known].map(([groupId, group]): ExposureGroup => {
       const ended = (state: 'cancelled' | 'retired'): ExposureGroup => ({
@@ -205,23 +205,23 @@ export const exposureGroups = (
         marketIds: group.marketIds,
         state,
         remainingAssets: 0n,
-        remainingCashAssets: 0n
-      })
-      if (!Object.hasOwn(consumed, groupId)) throw new adapterError('group-consumption-read')
-      const groupConsumed = consumed[groupId]!
-      if (groupConsumed === MAX_OFFER_CAP) return ended('cancelled')
-      if (group.cap?.kind === 'assets') throw new adapterError('cash-capped-buy-group')
-      if (retired.has(groupId)) return ended('retired')
-      if (group.cap === undefined) throw new adapterError('missing-owned-group-intent')
+        remainingCashAssets: 0n,
+      });
+      if (!Object.hasOwn(consumed, groupId)) throw new adapterError('group-consumption-read');
+      const groupConsumed = consumed[groupId]!;
+      if (groupConsumed === MAX_OFFER_CAP) return ended('cancelled');
+      if (group.cap?.kind === 'assets') throw new adapterError('cash-capped-buy-group');
+      if (retired.has(groupId)) return ended('retired');
+      if (group.cap === undefined) throw new adapterError('missing-owned-group-intent');
       return {
         groupId,
         marketIds: group.marketIds,
         state: group.indexed ? 'indexed-live' : 'reserved-pending',
         remainingAssets: remainingCap(group.cap, groupConsumed),
-        remainingCashAssets: remainingBuyAssets(group.cap, groupConsumed, pricingTicks(group))
-      }
-    })
-}
+        remainingCashAssets: remainingBuyAssets(group.cap, groupConsumed, pricingTicks(group)),
+      };
+    });
+};
 
 /**
  * Accrued credit, what funds buys, and every known buy group's remaining reservation at the world's
@@ -236,42 +236,42 @@ export const exposureGroups = (
 export const exposureSnapshot = (
   world: WorldReading,
   accounting: Pick<WorldAccounting, 'marketIds'>,
-  adapterError: OperatorAdapterErrorClass
+  adapterError: OperatorAdapterErrorClass,
 ): ExposureSnapshot => {
-  const own = <T>(read: Read<T>) => valueOf(strategyRead(read, world.strategy))
-  const reservations = exposureGroups(own(world.groups), world.ownership, adapterError)
-  const positions = accounting.marketIds.map(marketId => {
-    const position = world.positions[marketId]
-    if (!position) throw new adapterError('position-unavailable')
-    const { credit, debt, lossFactor, loanCollateral } = own(position)
+  const own = <T>(read: Read<T>) => valueOf(strategyRead(read, world.strategy));
+  const reservations = exposureGroups(own(world.groups), world.ownership, adapterError);
+  const positions = accounting.marketIds.map((marketId) => {
+    const position = world.positions[marketId];
+    if (!position) throw new adapterError('position-unavailable');
+    const { credit, debt, lossFactor, loanCollateral } = own(position);
     return {
       marketId,
       credit,
       debt,
       lossFactor,
-      ...(loanCollateral === undefined ? {} : { loanCollateral })
-    }
-  })
-  const cash = own(world.cash)
-  const consumed = own(world.consumed)
+      ...(loanCollateral === undefined ? {} : { loanCollateral }),
+    };
+  });
+  const cash = own(world.cash);
+  const consumed = own(world.consumed);
   if (
     positions.some(
-      position =>
+      (position) =>
         typeof position.lossFactor !== 'bigint' ||
         position.lossFactor < 0n ||
-        position.lossFactor > MAX_LOSS_FACTOR
+        position.lossFactor > MAX_LOSS_FACTOR,
     )
   )
-    throw new adapterError('loss-factor-read')
-  const groups = reservations(consumed)
+    throw new adapterError('loss-factor-read');
+  const groups = reservations(consumed);
   return {
     blockNumber: BigInt(world.block),
     timestamp: world.timestamp,
     ...cash,
     positions,
-    groups
-  }
-}
+    groups,
+  };
+};
 
 /**
  * Derives ladder capacities from one snapshot, reserving every live group but `excludedGroupIds`.
@@ -287,56 +287,56 @@ export const exposureSnapshot = (
 export const snapshotLadderCapacities = (
   snapshot: ExposureSnapshot,
   parameters: {
-    marketId: Hex
-    adapterError: OperatorAdapterErrorClass
-    excludedGroupIds: ReadonlySet<Hex>
-    targetMarketExposureAssets: bigint
-    maximumTotalExposureAssets: bigint
-    debt?: LadderDebtConfig
-    maturity?: bigint
-  }
+    marketId: Hex;
+    adapterError: OperatorAdapterErrorClass;
+    excludedGroupIds: ReadonlySet<Hex>;
+    targetMarketExposureAssets: bigint;
+    maximumTotalExposureAssets: bigint;
+    debt?: LadderDebtConfig;
+    maturity?: bigint;
+  },
 ) => {
-  const position = snapshot.positions.find(item => item.marketId === parameters.marketId)
-  if (!position) throw new parameters.adapterError('position-unavailable')
+  const position = snapshot.positions.find((item) => item.marketId === parameters.marketId);
+  if (!position) throw new parameters.adapterError('position-unavailable');
   const ladder = calculateLadderCapacities({
     marketId: parameters.marketId,
     balance: spendableCash(snapshot),
     walletBalance: snapshot.cashBalance,
     currentCredit: position.credit,
     otherMarketCredit: snapshot.positions
-      .filter(item => item.marketId !== parameters.marketId)
+      .filter((item) => item.marketId !== parameters.marketId)
       .reduce((sum, item) => sum + item.credit, 0n),
     creditSaleCapacityAssets: position.credit,
     targetMarketExposureAssets: parameters.targetMarketExposureAssets,
     maximumTotalExposureAssets: parameters.maximumTotalExposureAssets,
     reservations: snapshot.groups
       .filter(
-        group => group.remainingAssets > 0n && !parameters.excludedGroupIds.has(group.groupId)
+        (group) => group.remainingAssets > 0n && !parameters.excludedGroupIds.has(group.groupId),
       )
-      .map(group => ({
+      .map((group) => ({
         id: group.groupId,
         marketIds: group.marketIds,
         assets: group.remainingAssets,
-        cashAssets: group.remainingCashAssets
-      }))
-  })
+        cashAssets: group.remainingCashAssets,
+      })),
+  });
   const capacities =
     'parked' in snapshot
       ? {
           ...ladder,
           parkedAssets: snapshot.parked.assets,
-          parkedLiquidityAssets: snapshot.parked.liquidityAssets
+          parkedLiquidityAssets: snapshot.parked.liquidityAssets,
         }
-      : ladder
-  if (parameters.debt === undefined) return capacities
+      : ladder;
+  if (parameters.debt === undefined) return capacities;
   const open = borrowingOpen(parameters.debt, {
     maturityTimestamp: parameters.maturity,
-    observedTimestamp: snapshot.timestamp
-  })
+    observedTimestamp: snapshot.timestamp,
+  });
   return {
     ...capacities,
     ...(open ? { lowerRateCapacityAssets: debtHeadroomUnits(parameters.debt, position) } : {}),
     debtAssets: position.debt,
-    debtCeilingAssets: debtCeilingUnits(parameters.debt, position.loanCollateral)
-  }
-}
+    debtCeilingAssets: debtCeilingUnits(parameters.debt, position.loanCollateral),
+  };
+};

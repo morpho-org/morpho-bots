@@ -524,6 +524,19 @@ be written raw instead (review).
   kernel moves its head in the step that emits it (untested). Separately, where the kernel checks
   an act's evidence, it refuses one resting on a read from a block it has since orphaned ("rests
   on the read it was prepared from, so the kernel refuses it once that block is orphaned").
+  With `at: 'tip'`, a read is requested only at the kernel's `nodes.tips`, on the same `latestOnly`
+  lane with the same skips, so a poll whose walk delivers many heads requests one read, at its
+  last, while every head still reaches the kernel and every other reader of `heads` ("reads once,
+  at its tip, a catch-up whose every head the kernel delivered"); a newer tip may still replace
+  that request while it waits. A poll that leaves the head where it was or moves only finality
+  requests nothing ("reads nothing more while the tip holds or only finality moves"); a slow read
+  finishes, and then only the newest tip that came meanwhile is read, however many came ("finishes a
+  slow read, then reads only the newest of the tips past its queue bound"); and a block that replaced the tip at its height
+  is read, while a waiting read of the block it replaced is dropped ("reads the block that replaced
+  the tip at its height, never the one it replaced"); a read already running at the replaced block
+  finishes first. Here the current-head skip is reachable: a
+  tip still queued when the next walk moves the head, before that walk's tip arrives, is skipped
+  (untested).
   With `at: { everyMs }`, the fold `${level}.interval` emits `${level}.due`
   on the first head delivered once the last read landed and `everyMs` has passed since it started;
   the read then runs at the kernel's current head. Each read that lands is logged to `logger` as
@@ -595,8 +608,8 @@ Nothing in this library is persisted. A restart starts every fold at its initial
 declines, stale holds, the halt latch and the workflow's sent record reset; the family's intent
 count starts again under the run id the bot passes, which must be new to the process (`runIdAt`)
 or intent ids and tickets repeat; an entry the kernel adopts keeps its key busy through the
-view; and a notice for an earlier run's act is read as §4 says ("backs off after a restart when
-that act fails, though nothing was carried over").
+view; and a notice for an earlier run's act is read as §4 says ("backs off an earlier run's act
+that failed, but not one it abandoned or a restart withdrew").
 
 ## 13. What is deliberately left out
 

@@ -1,12 +1,12 @@
-import { MAX_OFFER_CAP, TickLib } from '@morpho-org/midnight-sdk'
-import { MathLib } from '@morpho-org/morpho-ts'
+import { MAX_OFFER_CAP, TickLib } from '@morpho-org/midnight-sdk';
+import { MathLib } from '@morpho-org/morpho-ts';
 
 /**
  * A group's protocol cap: whichever of the offer's `maxAssets` and `maxUnits` is nonzero. Midnight
  * `take` requires exactly one, and counts the group's `consumed` in that dimension. The bot caps
  * every offer in credit `units`; `assets` caps exist only on groups published before that.
  */
-export type OfferCap = { kind: 'assets' | 'units'; maximum: bigint }
+export type OfferCap = { kind: 'assets' | 'units'; maximum: bigint };
 
 /**
  * How much of a group's cap is left, in the cap's own dimension.
@@ -15,7 +15,7 @@ export type OfferCap = { kind: 'assets' | 'units'; maximum: bigint }
  * @returns `cap.maximum - consumed`, floored at zero.
  */
 export const remainingCap = (cap: OfferCap, consumed: bigint) =>
-  consumed >= cap.maximum ? 0n : cap.maximum - consumed
+  consumed >= cap.maximum ? 0n : cap.maximum - consumed;
 
 /**
  * Whether a group can never be taken again.
@@ -27,7 +27,7 @@ export const remainingCap = (cap: OfferCap, consumed: bigint) =>
  * buy is not trusted to be units-capped from ownership records alone, so every buy is cancelled.
  */
 export const isGroupClosed = (group: { cap: OfferCap; buy: boolean }, consumed: bigint) =>
-  group.buy ? consumed === MAX_OFFER_CAP : consumed >= group.cap.maximum
+  group.buy ? consumed === MAX_OFFER_CAP : consumed >= group.cap.maximum;
 
 /**
  * An upper bound on the loan assets a maker buy group can still pay.
@@ -42,15 +42,15 @@ export const isGroupClosed = (group: { cap: OfferCap; buy: boolean }, consumed: 
 export const remainingBuyAssets = (
   cap: OfferCap,
   consumed: bigint,
-  buyTicks: readonly bigint[]
+  buyTicks: readonly bigint[],
 ) => {
-  const remaining = remainingCap(cap, consumed)
-  if (cap.kind === 'assets' || buyTicks.length === 0) return remaining
+  const remaining = remainingCap(cap, consumed);
+  if (cap.kind === 'assets' || buyTicks.length === 0) return remaining;
   const price = buyTicks
-    .map(tick => TickLib.tickToPrice(tick))
-    .reduce((highest, next) => (next > highest ? next : highest))
-  return MathLib.mulDiv(remaining, price, MathLib.WAD, 'Up')
-}
+    .map((tick) => TickLib.tickToPrice(tick))
+    .reduce((highest, next) => (next > highest ? next : highest));
+  return MathLib.mulDiv(remaining, price, MathLib.WAD, 'Up');
+};
 
 /**
  * The fewest credit units whose price at `tick` reaches `assets`.
@@ -61,6 +61,6 @@ export const remainingBuyAssets = (
  * fills, so no finite unit count bounds it.
  */
 export const unitsForBuyerAssetsAtTick = (assets: bigint, tick: bigint) => {
-  const price = TickLib.tickToPrice(tick)
-  return price === 0n ? undefined : MathLib.mulDiv(assets, MathLib.WAD, price, 'Up')
-}
+  const price = TickLib.tickToPrice(tick);
+  return price === 0n ? undefined : MathLib.mulDiv(assets, MathLib.WAD, price, 'Up');
+};

@@ -1,4 +1,4 @@
-const TOKEN_PATTERN = /^[\w$-]{1,64}/
+const TOKEN_PATTERN = /^[\w$-]{1,64}/;
 
 const KNOWN_CLASSIFICATIONS: ReadonlySet<string> = new Set([
   'AbortError',
@@ -12,8 +12,8 @@ const KNOWN_CLASSIFICATIONS: ReadonlySet<string> = new Set([
   'SyntaxError',
   'TimeoutError',
   'TypeError',
-  'URIError'
-])
+  'URIError',
+]);
 
 /**
  * Reduces one OpenTelemetry diagnostic message to a loggable classification token.
@@ -26,7 +26,7 @@ const KNOWN_CLASSIFICATIONS: ReadonlySet<string> = new Set([
  * collapses to `OtelDiagnostic`.
  */
 export const diagnosticErrorName = (message: unknown) => {
-  if (typeof message !== 'string') return 'OtelDiagnostic'
-  const token = TOKEN_PATTERN.exec(message.trimStart())?.[0]
-  return token !== undefined && KNOWN_CLASSIFICATIONS.has(token) ? token : 'OtelDiagnostic'
-}
+  if (typeof message !== 'string') return 'OtelDiagnostic';
+  const token = TOKEN_PATTERN.exec(message.trimStart())?.[0];
+  return token !== undefined && KNOWN_CLASSIFICATIONS.has(token) ? token : 'OtelDiagnostic';
+};

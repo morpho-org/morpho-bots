@@ -1,29 +1,29 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import { InvalidOfferParameterError, TickLib, type IMarketParams } from '@morpho-org/midnight-sdk'
-import { MathLib } from '@morpho-org/morpho-ts'
-import { marketParamsAbi } from '@morpho-org/morpho-ts/abis/marketParams'
-import { encodeAbiParameters, zeroAddress } from 'viem'
-import { describe, expect, test } from 'vitest'
+import { InvalidOfferParameterError, TickLib, type IMarketParams } from '@morpho-org/midnight-sdk';
+import { MathLib } from '@morpho-org/morpho-ts';
+import { marketParamsAbi } from '@morpho-org/morpho-ts/abis/marketParams';
+import { encodeAbiParameters, zeroAddress } from 'viem';
+import { describe, expect, test } from 'vitest';
 
 import {
   decidePositionBootstrapWithDiagnostics,
-  validateBootstrapConfig
-} from '../../../src/domain/position-bootstrap'
+  validateBootstrapConfig,
+} from '../../../src/domain/position-bootstrap';
 import {
   bootstrapRateWindowIsEmpty,
-  createBootstrapOffer
-} from '../../../src/infrastructure/bootstrap/bootstrap-offer.utils'
+  createBootstrapOffer,
+} from '../../../src/infrastructure/bootstrap/bootstrap-offer.utils';
 
-const WAD = MathLib.WAD
-const USDC = 1_000_000n
-const DAY = 86_400n
-const faceLimit = 500_000n * USDC
-const cashBalance = 10n * faceLimit
-const now = 1_000n
-const maker: Address = '0x1111111111111111111111111111111111111111'
-const ratifier: Address = '0x4444444444444444444444444444444444444444'
-const marketId: Hex = `0x${'77'.repeat(32)}`
+const WAD = MathLib.WAD;
+const USDC = 1_000_000n;
+const DAY = 86_400n;
+const faceLimit = 500_000n * USDC;
+const cashBalance = 10n * faceLimit;
+const now = 1_000n;
+const maker: Address = '0x1111111111111111111111111111111111111111';
+const ratifier: Address = '0x4444444444444444444444444444444444444444';
+const marketId: Hex = `0x${'77'.repeat(32)}`;
 const marketParams = (maturity: bigint) =>
   ({
     chainId: 8453,
@@ -34,14 +34,14 @@ const marketParams = (maturity: bigint) =>
         token: '0x5555555555555555555555555555555555555555',
         lltv: 800_000_000_000_000_000n,
         liquidationCursor: 0n,
-        oracle: '0x6666666666666666666666666666666666666666'
-      }
+        oracle: '0x6666666666666666666666666666666666666666',
+      },
     ],
     maturity,
     rcfThreshold: 0n,
     enterGate: '0x0000000000000000000000000000000000000000',
-    liquidatorGate: '0x0000000000000000000000000000000000000000'
-  }) as unknown as IMarketParams
+    liquidatorGate: '0x0000000000000000000000000000000000000000',
+  }) as unknown as IMarketParams;
 
 const config = validateBootstrapConfig({
   marketId,
@@ -53,15 +53,15 @@ const config = validateBootstrapConfig({
   maximumTotalExposure: faceLimit,
   minimumRateBps: 100n,
   maximumRateBps: 2_000n,
-  autoRefill: false
-})
+  autoRefill: false,
+});
 
 // Midnight `take`: a maker buy pays floor(units × price), and a units-capped group admits units
 // until `consumed` reaches `maxUnits`.
 const fullTake = (offer: { tick: bigint; maxUnits: bigint }) => ({
   face: offer.maxUnits,
-  cash: (offer.maxUnits * TickLib.tickToPrice(offer.tick)) / WAD
-})
+  cash: (offer.maxUnits * TickLib.tickToPrice(offer.tick)) / WAD,
+});
 
 const takeBootstrap = (rateBps: bigint, timeToMaturity: bigint, availableCash = cashBalance) => {
   const { decision } = decidePositionBootstrapWithDiagnostics({
@@ -70,13 +70,13 @@ const takeBootstrap = (rateBps: bigint, timeToMaturity: bigint, availableCash = 
       credit: 0n,
       cashBalance: availableCash,
       marketExposure: 0n,
-      totalExposure: 0n
+      totalExposure: 0n,
     },
     lossFactor: { lossFactor: 0n, acceptedLossFactor: 0n, defaulted: true },
     rate: { mode: 'static', rateBps, observationId: `static:${rateBps}` },
-    initialTargetCompleted: false
-  })
-  if (decision.kind !== 'publish') throw new Error(`expected a publication, got ${decision.kind}`)
+    initialTargetCompleted: false,
+  });
+  if (decision.kind !== 'publish') throw new Error(`expected a publication, got ${decision.kind}`);
   const created = createBootstrapOffer({
     offer: decision.offer,
     market: { params: marketParams(now + timeToMaturity), tickSpacing: 4, continuousFee: 0 },
@@ -84,41 +84,41 @@ const takeBootstrap = (rateBps: bigint, timeToMaturity: bigint, availableCash = 
     ratifier,
     now,
     minimumRateBps: config.minimumRateBps,
-    maximumRateBps: config.maximumRateBps
-  })
-  return { created, ...fullTake(created) }
-}
+    maximumRateBps: config.maximumRateBps,
+  });
+  return { created, ...fullTake(created) };
+};
 
 describe('face acquired by a fully taken bootstrap offer', () => {
-  const cases = [300n, 500n, 1_200n].flatMap(rateBps =>
-    [DAY, 30n * DAY, 365n * DAY, 5n * 365n * DAY].map(timeToMaturity => ({
+  const cases = [300n, 500n, 1_200n].flatMap((rateBps) =>
+    [DAY, 30n * DAY, 365n * DAY, 5n * 365n * DAY].map((timeToMaturity) => ({
       rateBps,
-      timeToMaturity
-    }))
-  )
+      timeToMaturity,
+    })),
+  );
 
   test.each(cases)(
     'stays within face and cash limits at $rateBps bps over $timeToMaturity s',
     ({ rateBps, timeToMaturity }) => {
-      const taken = takeBootstrap(rateBps, timeToMaturity)
+      const taken = takeBootstrap(rateBps, timeToMaturity);
 
-      expect(taken.created).toMatchObject({ maxAssets: 0n, maxUnits: faceLimit })
-      expect(taken.face).toBeLessThanOrEqual(faceLimit)
-      expect(taken.cash).toBeLessThanOrEqual(cashBalance)
-    }
-  )
+      expect(taken.created).toMatchObject({ maxAssets: 0n, maxUnits: faceLimit });
+      expect(taken.face).toBeLessThanOrEqual(faceLimit);
+      expect(taken.cash).toBeLessThanOrEqual(cashBalance);
+    },
+  );
 
   test.each(cases)(
     'stays within cash when cash binds before face, at $rateBps bps over $timeToMaturity s',
     ({ rateBps, timeToMaturity }) => {
-      const cash = 300_000n * USDC
-      const taken = takeBootstrap(rateBps, timeToMaturity, cash)
+      const cash = 300_000n * USDC;
+      const taken = takeBootstrap(rateBps, timeToMaturity, cash);
 
-      expect(taken.created).toMatchObject({ maxUnits: cash })
-      expect(taken.cash).toBeLessThanOrEqual(cash)
-    }
-  )
-})
+      expect(taken.created).toMatchObject({ maxUnits: cash });
+      expect(taken.cash).toBeLessThanOrEqual(cash);
+    },
+  );
+});
 
 describe('a bootstrap offer funded by a Blue callback', () => {
   const blueMarket = {
@@ -126,8 +126,8 @@ describe('a bootstrap offer funded by a Blue callback', () => {
     collateralToken: '0x5555555555555555555555555555555555555555' as Address,
     oracle: '0x6666666666666666666666666666666666666666' as Address,
     irm: '0x8888888888888888888888888888888888888888' as Address,
-    lltv: 860_000_000_000_000_000n
-  }
+    lltv: 860_000_000_000_000_000n,
+  };
   const create = (callback?: { address: Address; marketParams: typeof blueMarket }) =>
     createBootstrapOffer({
       offer: { marketId, assets: faceLimit, rateBps: 500n, referenceObservationId: 'static:500' },
@@ -135,20 +135,20 @@ describe('a bootstrap offer funded by a Blue callback', () => {
       maker,
       ratifier,
       now,
-      ...(callback && { callback })
-    })
+      ...(callback && { callback }),
+    });
 
   test('names the callback with the Blue Market params onBuy decodes, and none without one', () => {
-    const address: Address = '0x9999999999999999999999999999999999999999'
-    const funded = create({ address, marketParams: blueMarket })
+    const address: Address = '0x9999999999999999999999999999999999999999';
+    const funded = create({ address, marketParams: blueMarket });
     expect([funded.buy, funded.callback, funded.callbackData]).toEqual([
       true,
       address,
-      encodeAbiParameters([marketParamsAbi], [blueMarket])
-    ])
-    expect([create().callback, create().callbackData]).toEqual([zeroAddress, '0x'])
-  })
-})
+      encodeAbiParameters([marketParamsAbi], [blueMarket]),
+    ]);
+    expect([create().callback, create().callbackData]).toEqual([zeroAddress, '0x']);
+  });
+});
 
 describe('bootstrap offer rate range', () => {
   const create = (rateBps: bigint, timeToMaturity: bigint) =>
@@ -159,26 +159,26 @@ describe('bootstrap offer rate range', () => {
       ratifier,
       now,
       minimumRateBps: config.minimumRateBps,
-      maximumRateBps: config.maximumRateBps
-    })
+      maximumRateBps: config.maximumRateBps,
+    });
 
-  test.each([99n, 2_001n])('refuses a derived rate outside the range (%s BPS)', rateBps => {
+  test.each([99n, 2_001n])('refuses a derived rate outside the range (%s BPS)', (rateBps) => {
     expect(() => create(rateBps, 30n * DAY)).toThrow(
-      expect.objectContaining({ operation: 'rate-out-of-range' })
-    )
-  })
+      expect.objectContaining({ operation: 'rate-out-of-range' }),
+    );
+  });
 
   test.each([100n, 2_000n])(
     'encodes a rate on a bound at a tick whose APR stays in range (%s BPS)',
-    rateBps => {
+    (rateBps) => {
       for (const timeToMaturity of [DAY, 30n * DAY, 365n * DAY]) {
-        const apr = TickLib.tickToApr(create(rateBps, timeToMaturity).tick, timeToMaturity)
-        expect(apr).toBeGreaterThanOrEqual(100n * 10n ** 14n)
-        expect(apr).toBeLessThanOrEqual(2_000n * 10n ** 14n)
+        const apr = TickLib.tickToApr(create(rateBps, timeToMaturity).tick, timeToMaturity);
+        expect(apr).toBeGreaterThanOrEqual(100n * 10n ** 14n);
+        expect(apr).toBeLessThanOrEqual(2_000n * 10n ** 14n);
       }
-    }
-  )
-})
+    },
+  );
+});
 
 describe('bootstrap offer tick spacing', () => {
   const create = (exactTick?: bigint) =>
@@ -190,46 +190,46 @@ describe('bootstrap offer tick spacing', () => {
       now,
       ...(exactTick === undefined ? {} : { exactTick }),
       minimumRateBps: config.minimumRateBps,
-      maximumRateBps: config.maximumRateBps
-    })
+      maximumRateBps: config.maximumRateBps,
+    });
 
   test('accepts a derived tick aligned to the market spacing but not to the default', () => {
-    const { tick } = create()
+    const { tick } = create();
 
-    expect(tick % 2n).toBe(0n)
-    expect(tick % 4n).not.toBe(0n)
-  })
+    expect(tick % 2n).toBe(0n);
+    expect(tick % 4n).not.toBe(0n);
+  });
 
   test('accepts an exact tick aligned to the market spacing but not to the default', () => {
-    expect(create(4_474n).tick).toBe(4_474n)
-  })
+    expect(create(4_474n).tick).toBe(4_474n);
+  });
 
   test('refuses an exact tick off the market spacing', () => {
-    expect(() => create(4_475n)).toThrow(InvalidOfferParameterError)
-  })
-})
+    expect(() => create(4_475n)).toThrow(InvalidOfferParameterError);
+  });
+});
 
 describe('bootstrap rate window', () => {
-  const market = { params: marketParams(now + 365n * DAY), tickSpacing: 1 }
-  const pinned = { now, minimumRateBps: 500n, maximumRateBps: 500n }
+  const market = { params: marketParams(now + 365n * DAY), tickSpacing: 1 };
+  const pinned = { now, minimumRateBps: 500n, maximumRateBps: 500n };
 
   test('is empty when the range is narrower than one tick', () => {
-    expect(bootstrapRateWindowIsEmpty(market, pinned)).toBe(true)
-  })
+    expect(bootstrapRateWindowIsEmpty(market, pinned)).toBe(true);
+  });
 
   test('holds a tick across the configured range', () => {
     expect(
       bootstrapRateWindowIsEmpty(market, {
         now,
         minimumRateBps: config.minimumRateBps,
-        maximumRateBps: config.maximumRateBps
-      })
-    ).toBe(false)
-  })
+        maximumRateBps: config.maximumRateBps,
+      }),
+    ).toBe(false);
+  });
 
   test('leaves a matured market to the matured path', () => {
-    expect(bootstrapRateWindowIsEmpty(market, { ...pinned, now: now + 365n * DAY })).toBe(false)
-  })
+    expect(bootstrapRateWindowIsEmpty(market, { ...pinned, now: now + 365n * DAY })).toBe(false);
+  });
 
   test('classifies the publication-block failure it predicts', () => {
     const create = () =>
@@ -240,17 +240,17 @@ describe('bootstrap rate window', () => {
         ratifier,
         now,
         minimumRateBps: 500n,
-        maximumRateBps: 500n
-      })
+        maximumRateBps: 500n,
+      });
 
     const thrown = (() => {
       try {
-        return create()
+        return create();
       } catch (error) {
-        return error
+        return error;
       }
-    })()
+    })();
 
-    expect(thrown).toMatchObject({ operation: 'rate-window-empty' })
-  })
-})
+    expect(thrown).toMatchObject({ operation: 'rate-window-empty' });
+  });
+});

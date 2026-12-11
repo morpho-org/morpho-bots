@@ -1,42 +1,42 @@
-import type { Address } from 'viem'
+import type { Address } from 'viem';
 
-import { Offer, type IMarketParams } from '@morpho-org/midnight-sdk'
-import { blueBuyCallbackData } from '@repo/validators'
+import { Offer, type IMarketParams } from '@morpho-org/midnight-sdk';
+import { blueBuyCallbackData } from '@repo/validators';
 
-import type { BlueCallbackConfig } from '../../application/setup/setup-check.service'
-import type { BootstrapOffer } from '../../domain/position-bootstrap'
+import type { BlueCallbackConfig } from '../../application/setup/setup-check.service';
+import type { BootstrapOffer } from '../../domain/position-bootstrap';
 
 import {
   alignedRateTick,
   admissibleRateTick,
   isEmptyTickWindow,
-  rateTickWindow
-} from '../../domain/tick-window'
-import { BootstrapAdapterError } from '../../errors'
+  rateTickWindow,
+} from '../../domain/tick-window';
+import { BootstrapAdapterError } from '../../errors';
 
 type BootstrapOfferMarket = {
-  params: IMarketParams
-  tickSpacing: number
-  continuousFee: number
-}
+  params: IMarketParams;
+  tickSpacing: number;
+  continuousFee: number;
+};
 
-type BootstrapRateBounds = { minimumRateBps?: bigint; maximumRateBps?: bigint }
+type BootstrapRateBounds = { minimumRateBps?: bigint; maximumRateBps?: bigint };
 
 /** The market terms a tick derives from: maturity and tick spacing. */
 type BootstrapMarketTerms = {
-  params: Pick<IMarketParams, 'maturity'>
-  tickSpacing: number
-}
+  params: Pick<IMarketParams, 'maturity'>;
+  tickSpacing: number;
+};
 
 const bootstrapTickRange = (
   market: BootstrapMarketTerms,
-  derivation: BootstrapRateBounds & { now: bigint }
+  derivation: BootstrapRateBounds & { now: bigint },
 ) => ({
   ...(derivation.minimumRateBps === undefined ? {} : { minimumRateBps: derivation.minimumRateBps }),
   ...(derivation.maximumRateBps === undefined ? {} : { maximumRateBps: derivation.maximumRateBps }),
   timeToMaturity: BigInt(market.params.maturity) - derivation.now,
-  tickSpacing: BigInt(market.tickSpacing)
-})
+  tickSpacing: BigInt(market.tickSpacing),
+});
 
 /**
  * Reports whether no aligned tick encodes a rate inside the bootstrap's hard range at `now`.
@@ -49,27 +49,27 @@ const bootstrapTickRange = (
  */
 export const bootstrapRateWindowIsEmpty = (
   market: BootstrapMarketTerms,
-  derivation: BootstrapRateBounds & { now: bigint }
+  derivation: BootstrapRateBounds & { now: bigint },
 ) => {
-  const range = bootstrapTickRange(market, derivation)
-  return range.timeToMaturity > 0n && isEmptyTickWindow(rateTickWindow(range))
-}
+  const range = bootstrapTickRange(market, derivation);
+  return range.timeToMaturity > 0n && isEmptyTickWindow(rateTickWindow(range));
+};
 
 const bootstrapOfferTick = (
   rateBps: bigint,
   market: BootstrapMarketTerms,
-  derivation: BootstrapRateBounds & { now: bigint }
+  derivation: BootstrapRateBounds & { now: bigint },
 ) => {
-  const range = bootstrapTickRange(market, derivation)
+  const range = bootstrapTickRange(market, derivation);
   if (derivation.minimumRateBps === undefined && derivation.maximumRateBps === undefined) {
-    return alignedRateTick(rateBps, range.timeToMaturity, range.tickSpacing)
+    return alignedRateTick(rateBps, range.timeToMaturity, range.tickSpacing);
   }
-  const window = rateTickWindow(range)
-  if (isEmptyTickWindow(window)) throw new BootstrapAdapterError('rate-window-empty')
-  const tick = admissibleRateTick(rateBps, range, window)
-  if (tick === undefined) throw new BootstrapAdapterError('rate-out-of-range')
-  return tick
-}
+  const window = rateTickWindow(range);
+  if (isEmptyTickWindow(window)) throw new BootstrapAdapterError('rate-window-empty');
+  const tick = admissibleRateTick(rateBps, range, window);
+  if (tick === undefined) throw new BootstrapAdapterError('rate-out-of-range');
+  return tick;
+};
 
 /**
  * Recreates the exact protocol offer for a persisted or prospective bootstrap intent.
@@ -87,15 +87,15 @@ const bootstrapOfferTick = (
  * offer expiry.
  */
 export const createBootstrapOffer = (parameters: {
-  offer: BootstrapOffer
-  market: BootstrapOfferMarket
-  maker: Address
-  ratifier: Address
-  now: bigint
-  exactTick?: bigint
-  minimumRateBps?: bigint
-  maximumRateBps?: bigint
-  callback?: Pick<BlueCallbackConfig, 'address' | 'marketParams'>
+  offer: BootstrapOffer;
+  market: BootstrapOfferMarket;
+  maker: Address;
+  ratifier: Address;
+  now: bigint;
+  exactTick?: bigint;
+  minimumRateBps?: bigint;
+  maximumRateBps?: bigint;
+  callback?: Pick<BlueCallbackConfig, 'address' | 'marketParams'>;
 }) => {
   return Offer.create({
     market: parameters.market.params,
@@ -111,7 +111,7 @@ export const createBootstrapOffer = (parameters: {
           : { minimumRateBps: parameters.minimumRateBps }),
         ...(parameters.maximumRateBps === undefined
           ? {}
-          : { maximumRateBps: parameters.maximumRateBps })
+          : { maximumRateBps: parameters.maximumRateBps }),
       }),
     tickSpacing: parameters.market.tickSpacing,
     expiry: parameters.market.params.maturity,
@@ -120,7 +120,7 @@ export const createBootstrapOffer = (parameters: {
     continuousFeeCap: BigInt(parameters.market.continuousFee),
     ...(parameters.callback && {
       callback: parameters.callback.address,
-      callbackData: blueBuyCallbackData(parameters.callback.marketParams)
-    })
-  })
-}
+      callbackData: blueBuyCallbackData(parameters.callback.marketParams),
+    }),
+  });
+};

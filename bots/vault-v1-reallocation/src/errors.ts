@@ -1,12 +1,12 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
 /** Raised when a required env var is missing or malformed — the bot must fail loud at startup. */
 export class InvalidConfigError extends Error {
-  readonly code = 'invalid_config'
+  readonly code = 'invalid_config';
 
   constructor(message: string) {
-    super(message)
-    this.name = 'InvalidConfigError'
+    super(message);
+    this.name = 'InvalidConfigError';
   }
 }
 
@@ -15,18 +15,18 @@ export class InvalidConfigError extends Error {
  * policy would otherwise authorize transactions to an arbitrary contract.
  */
 export class InvalidVaultError extends Error {
-  readonly code = 'invalid_vault'
+  readonly code = 'invalid_vault';
 
   constructor(message: string) {
-    super(message)
-    this.name = 'InvalidVaultError'
+    super(message);
+    this.name = 'InvalidVaultError';
   }
 }
 
 /** A strategy allocated to a market the vault's read does not list: a strategy bug, never acted on. */
 export class UnlistedMarketError extends Error {
   constructor(vault: Address, market: Hex) {
-    super(`strategy allocated vault ${vault} to unlisted market ${market}`)
-    this.name = 'UnlistedMarketError'
+    super(`strategy allocated vault ${vault} to unlisted market ${market}`);
+    this.name = 'UnlistedMarketError';
   }
 }

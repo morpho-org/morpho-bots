@@ -1,18 +1,18 @@
-import { getAddress, isAddressEqual, isHex } from 'viem'
+import { getAddress, isAddressEqual, isHex } from 'viem';
 
-import type { RateLimitedClient } from '../http-client'
-import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../types'
+import type { RateLimitedClient } from '../http-client';
+import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../types';
 
-import { ONEINCH_BASE_URL, ONEINCH_ROUTER } from '../constants'
-import { QuoteError } from '../errors'
+import { ONEINCH_BASE_URL, ONEINCH_ROUTER } from '../constants';
+import { QuoteError } from '../errors';
 
-type OneInchEntry = { baseUrl?: string }
+type OneInchEntry = { baseUrl?: string };
 
 // Subset of the 1inch Classic Swap v6 `/swap` response we consume.
 type OneInchSwap = {
-  dstAmount?: string
-  tx?: { to?: string; data?: string; value?: string }
-}
+  dstAmount?: string;
+  tx?: { to?: string; data?: string; value?: string };
+};
 
 /**
  * Quotes 1inch via the one-step Classic Swap `/swap` endpoint, which returns ready-to-use `tx`
@@ -25,11 +25,11 @@ type OneInchSwap = {
 export async function quoteOneInch(
   client: RateLimitedClient,
   entry: OneInchEntry,
-  params: QuoteParameters
+  params: QuoteParameters,
 ): Promise<Swap> {
-  const router = ONEINCH_ROUTER[params.chainId]
+  const router = ONEINCH_ROUTER[params.chainId];
   if (!router)
-    throw new QuoteError('api_error', `1inch: no router configured for chain ${params.chainId}`)
+    throw new QuoteError('api_error', `1inch: no router configured for chain ${params.chainId}`);
 
   const json = await client.getJson<OneInchSwap>({
     venue: '1inch',
@@ -44,29 +44,29 @@ export async function quoteOneInch(
       // applies to its own quote. Asking for the absolute floor is what lets the returned bound be
       // reported faithfully rather than reconstructed — see {@link Swap.minOutSource}.
       minReturn: params.minAcceptableAmountOut.toString(),
-      disableEstimate: 'true'
-    }
-  })
+      disableEstimate: 'true',
+    },
+  });
 
   if (!json.tx?.to || !json.tx.data) {
-    throw new QuoteError('no_route', '1inch: no route for this pair/size')
+    throw new QuoteError('no_route', '1inch: no route for this pair/size');
   }
   if (!isHex(json.tx.data)) {
-    throw new QuoteError('api_error', '1inch: tx.data is not hex')
+    throw new QuoteError('api_error', '1inch: tx.data is not hex');
   }
 
   // Require 1inch's target to match the statically configured AggregationRouterV6 spender.
   // Otherwise an untrusted response can direct the call away from the approved contract.
   // Treat a mismatch as an invalid quote so it never reaches execution.
-  const target = getAddress(json.tx.to)
+  const target = getAddress(json.tx.to);
   if (!isAddressEqual(target, router)) {
     throw new QuoteError(
       'api_error',
-      `1inch: tx.to ${target} does not match the configured router ${router}`
-    )
+      `1inch: tx.to ${target} does not match the configured router ${router}`,
+    );
   }
 
-  const expectedAmountOut = BigInt(json.dstAmount ?? '0')
+  const expectedAmountOut = BigInt(json.dstAmount ?? '0');
   return {
     spender: router,
     target,
@@ -77,8 +77,8 @@ export async function quoteOneInch(
     // The absolute `minReturn` we asked for, which the router enforces — the same trust boundary as
     // 0x's `minBuyAmount` or LiFi's `toAmountMin`.
     amountOutMinimum: params.minAcceptableAmountOut,
-    minOutSource: 'venue'
-  }
+    minOutSource: 'venue',
+  };
 }
 
 /**
@@ -88,7 +88,7 @@ export async function quoteOneInch(
 export async function priceOneInch(
   client: RateLimitedClient,
   entry: OneInchEntry,
-  params: PriceParameters
+  params: PriceParameters,
 ): Promise<PriceQuote> {
   const json = await client.getJson<{ dstAmount?: string }>({
     venue: '1inch',
@@ -96,10 +96,10 @@ export async function priceOneInch(
     searchParams: {
       src: params.tokenIn,
       dst: params.tokenOut,
-      amount: params.amountIn.toString()
-    }
-  })
+      amount: params.amountIn.toString(),
+    },
+  });
 
-  if (!json.dstAmount) throw new QuoteError('no_route', '1inch: no route for this pair/size')
-  return { expectedAmountOut: BigInt(json.dstAmount) }
+  if (!json.dstAmount) throw new QuoteError('no_route', '1inch: no route for this pair/size');
+  return { expectedAmountOut: BigInt(json.dstAmount) };
 }

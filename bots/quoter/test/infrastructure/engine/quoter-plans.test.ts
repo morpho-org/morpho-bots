@@ -1,30 +1,30 @@
-import type { Command } from '@repo/kernel'
-import type { Address, Hex } from 'viem'
+import type { Command } from '@repo/kernel';
+import type { Address, Hex } from 'viem';
 
-import { EcrecoverRatifierUtils, Offer, Payload, Tree } from '@morpho-org/midnight-sdk'
-import { blueAbi } from '@morpho-org/morpho-sdk/abis'
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { midnightPublicationPlan, midnightRedemption } from '@repo/validators'
-import { decodeFunctionData, erc20Abi, maxUint256, zeroAddress } from 'viem'
-import { privateKeyToAccount } from 'viem/accounts'
-import { describe, expect, test, vi } from 'vitest'
+import { EcrecoverRatifierUtils, Offer, Payload, Tree } from '@morpho-org/midnight-sdk';
+import { blueAbi } from '@morpho-org/morpho-sdk/abis';
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { midnightPublicationPlan, midnightRedemption } from '@repo/validators';
+import { decodeFunctionData, erc20Abi, maxUint256, zeroAddress } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { describe, expect, test, vi } from 'vitest';
 
-import type { Act } from '../../../src/application/engine/decision'
+import type { Act } from '../../../src/application/engine/decision';
 
-import { UnplannedPublicationError } from '../../../src/errors'
+import { UnplannedPublicationError } from '../../../src/errors';
 import {
   fundingSteps,
   quoterMaterializer,
-  quoterSteps
-} from '../../../src/infrastructure/engine/quoter-plans'
-import { DRY_SIGNATURE } from '../../../src/infrastructure/kernel/dry-world'
+  quoterSteps,
+} from '../../../src/infrastructure/engine/quoter-plans';
+import { DRY_SIGNATURE } from '../../../src/infrastructure/kernel/dry-world';
 
-const CHAIN = 8453
+const CHAIN = 8453;
 // Anvil's published development key: a throwaway maker that never holds funds.
 const maker = privateKeyToAccount(
-  '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'
-)
-const NOW = BigInt(Date.UTC(2026, 9, 3) / 1000)
+  '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
+);
+const NOW = BigInt(Date.UTC(2026, 9, 3) / 1000);
 const market = {
   chainId: BigInt(CHAIN),
   midnight: getChainAddress(CHAIN, 'midnight'),
@@ -34,14 +34,14 @@ const market = {
       token: '0x4200000000000000000000000000000000000006' as Address,
       lltv: 770_000_000_000_000_000n,
       liquidationCursor: 250_000_000_000_000_000n,
-      oracle: '0x0000000000000000000000000000000000008000' as Address
-    }
+      oracle: '0x0000000000000000000000000000000000008000' as Address,
+    },
   ],
   maturity: BigInt(Date.UTC(2027, 0, 1, 15) / 1000),
   rcfThreshold: 0n,
   enterGate: zeroAddress,
-  liquidatorGate: zeroAddress
-}
+  liquidatorGate: zeroAddress,
+};
 
 const evidence = (ratifier: 'ecrecoverRatifier' | 'setterRatifier') => {
   const params: Parameters<typeof Offer.create>[0] = {
@@ -55,35 +55,35 @@ const evidence = (ratifier: 'ecrecoverRatifier' | 'setterRatifier') => {
     maxUnits: 1_000_000n,
     continuousFeeCap: 0n,
     reduceOnly: true,
-    receiverIfMakerIsSeller: maker.address
-  }
-  return [Offer.create(params)]
-}
+    receiverIfMakerIsSeller: maker.address,
+  };
+  return [Offer.create(params)];
+};
 
 const replacement = (offers: ReturnType<typeof evidence>): Act => ({
   kind: 'replace',
   identity: 'publication',
   payload: { cancel: [], publication: { witness: offers } } as never,
-  condition: 'test'
-})
+  condition: 'test',
+});
 
 const materializeCommand = (
   intentId: string,
-  signatures: string[]
+  signatures: string[],
 ): Extract<Command, { type: 'materialize' }> => ({
   type: 'materialize',
   request: 0,
   intentId,
   step: 1,
-  signatures
-})
+  signatures,
+});
 
 const materializer = (options: {
-  ratifier: 'ecrecover' | 'setter'
-  dry: boolean
-  act?: Act
-  key?: string
-  validate?: Parameters<typeof quoterMaterializer>[0]['validate']
+  ratifier: 'ecrecover' | 'setter';
+  dry: boolean;
+  act?: Act;
+  key?: string;
+  validate?: Parameters<typeof quoterMaterializer>[0]['validate'];
 }) => {
   const materialize = quoterMaterializer({
     chainId: CHAIN,
@@ -91,146 +91,146 @@ const materializer = (options: {
     signer: maker.address,
     ratifier: () => options.ratifier,
     dry: options.dry,
-    validate: options.validate ?? (async () => undefined)
-  })
+    validate: options.validate ?? (async () => undefined),
+  });
   return (command: Extract<Command, { type: 'materialize' }>, abort: AbortSignal) => {
-    const { act } = options
+    const { act } = options;
     const tree =
       act?.kind === 'replace'
         ? (act.payload as unknown as { publication: { witness: unknown } }).publication.witness
-        : undefined
+        : undefined;
     return materialize(
       {
         ...command,
         intentId: `${options.key ?? 'ladder:market'}#run.0`,
-        ...(tree !== undefined && { witness: tree })
+        ...(tree !== undefined && { witness: tree }),
       },
-      abort
-    )
-  }
-}
+      abort,
+    );
+  };
+};
 
-const signal = () => new AbortController().signal
+const signal = () => new AbortController().signal;
 
 describe('quoterMaterializer', () => {
   test('publishes a live Ecrecover tree with the signature the signer made', async () => {
-    const offers = evidence('ecrecoverRatifier')
-    const tree = Tree.create(offers)
+    const offers = evidence('ecrecoverRatifier');
+    const tree = Tree.create(offers);
     const typedData: Parameters<typeof maker.signTypedData>[0] = EcrecoverRatifierUtils.typedData({
       tree,
-      chainId: CHAIN
-    })
-    const signature = await maker.signTypedData(typedData)
-    const command = materializeCommand('ladder:publish', [signature])
+      chainId: CHAIN,
+    });
+    const signature = await maker.signTypedData(typedData);
+    const command = materializeCommand('ladder:publish', [signature]);
     const expected = await midnightPublicationPlan({
       chainId: CHAIN,
       maker: maker.address,
       signer: maker.address,
       tree,
-      ratifier: 'ecrecover'
-    }).materialize(command, signal())
+      ratifier: 'ecrecover',
+    }).materialize(command, signal());
 
     const built = await materializer({
       ratifier: 'ecrecover',
       dry: false,
-      act: replacement(offers)
-    })(command, signal())
+      act: replacement(offers),
+    })(command, signal());
 
-    expect(built).toEqual(expected)
-  })
+    expect(built).toEqual(expected);
+  });
 
   test('never publishes the dry signature on a live run', async () => {
     const live = materializer({
       ratifier: 'ecrecover',
       dry: false,
-      act: replacement(evidence('ecrecoverRatifier'))
-    })
+      act: replacement(evidence('ecrecoverRatifier')),
+    });
     await expect(
-      live(materializeCommand('ladder:publish', [DRY_SIGNATURE]), signal())
-    ).rejects.toThrow('does not recover to signer')
-  })
+      live(materializeCommand('ladder:publish', [DRY_SIGNATURE]), signal()),
+    ).rejects.toThrow('does not recover to signer');
+  });
 
   test('publishes a dry Ecrecover tree with the dry signature, unsigned', async () => {
-    const offers = evidence('ecrecoverRatifier')
+    const offers = evidence('ecrecoverRatifier');
     const built = await materializer({
       ratifier: 'ecrecover',
       dry: true,
-      act: replacement(offers)
-    })(materializeCommand('ladder:publish', []), signal())
+      act: replacement(offers),
+    })(materializeCommand('ladder:publish', []), signal());
 
-    const tree = Tree.create(offers)
+    const tree = Tree.create(offers);
     const items = tree.offers.map((offer, leafIndex) => ({
       offer,
       ratifierData: EcrecoverRatifierUtils.ratifierData({
         tree,
         leafIndex: BigInt(leafIndex),
-        signature: DRY_SIGNATURE as Hex
-      })
-    }))
+        signature: DRY_SIGNATURE as Hex,
+      }),
+    }));
     expect(built).toEqual({
       payload: {
         kind: 'tx',
         to: getChainAddress(CHAIN, 'midnightMempool'),
         data: await Payload.encode(items),
-        value: 0n
+        value: 0n,
       },
-      witness: offers
-    })
-  })
+      witness: offers,
+    });
+  });
 
   test.each([
     ['ladder:market', 'ladder'],
-    ['bootstrap:market', 'bootstrap']
+    ['bootstrap:market', 'bootstrap'],
   ])('validates a Setter publication under %s as its workflow', async (key, workflow) => {
-    const validate = vi.fn(async () => undefined)
+    const validate = vi.fn(async () => undefined);
     const built = await materializer({
       ratifier: 'setter',
       dry: false,
       act: replacement(evidence('setterRatifier')),
       key,
-      validate
-    })(materializeCommand('ladder:publish', []), signal())
+      validate,
+    })(materializeCommand('ladder:publish', []), signal());
 
-    expect(validate).toHaveBeenCalledOnce()
+    expect(validate).toHaveBeenCalledOnce();
     expect(validate).toHaveBeenCalledWith(
       workflow,
       expect.any(Tree),
-      (built.payload as { data: Hex }).data
-    )
-  })
+      (built.payload as { data: Hex }).data,
+    );
+  });
 
   test('builds a dry Setter publication without the live post-ratification check', async () => {
     const validate = vi.fn(async () => {
-      throw new Error('the root was never ratified on the chain')
-    })
+      throw new Error('the root was never ratified on the chain');
+    });
     const built = await materializer({
       ratifier: 'setter',
       dry: true,
       act: replacement(evidence('setterRatifier')),
-      validate
-    })(materializeCommand('ladder:publish', []), signal())
+      validate,
+    })(materializeCommand('ladder:publish', []), signal());
 
-    expect(validate).not.toHaveBeenCalled()
-    expect(built.payload).toMatchObject({ to: getChainAddress(CHAIN, 'midnightMempool') })
-  })
+    expect(validate).not.toHaveBeenCalled();
+    expect(built.payload).toMatchObject({ to: getChainAddress(CHAIN, 'midnightMempool') });
+  });
 
   const cancellation: Act = {
     kind: 'cancel',
     identity: 'c',
     payload: { cancel: [] },
-    condition: 'test'
-  }
+    condition: 'test',
+  };
   test.each([
     ['an intent this run never submitted', undefined],
-    ['a cancellation, which publishes nothing', cancellation]
+    ['a cancellation, which publishes nothing', cancellation],
   ])('refuses to build %s', async (_, act) => {
     await expect(
       materializer({ ratifier: 'ecrecover', dry: false, act })(
         materializeCommand('ladder:publish', []),
-        signal()
-      )
-    ).rejects.toBeInstanceOf(UnplannedPublicationError)
-  })
+        signal(),
+      ),
+    ).rejects.toBeInstanceOf(UnplannedPublicationError);
+  });
 
   test('refuses a tree whose intent names no quoter market', async () => {
     const materialize = quoterMaterializer({
@@ -239,16 +239,16 @@ describe('quoterMaterializer', () => {
       signer: maker.address,
       ratifier: () => 'ecrecover',
       dry: true,
-      validate: async () => undefined
-    })
+      validate: async () => undefined,
+    });
     await expect(
       materialize(
         { ...materializeCommand('startup#run.0', []), witness: evidence('ecrecoverRatifier') },
-        signal()
-      )
-    ).rejects.toBeInstanceOf(UnplannedPublicationError)
-  })
-})
+        signal(),
+      ),
+    ).rejects.toBeInstanceOf(UnplannedPublicationError);
+  });
+});
 
 describe('quoterSteps', () => {
   test('redeems in one withdraw of the maker credit to the maker', () => {
@@ -256,77 +256,77 @@ describe('quoterSteps', () => {
       kind: 'redeem',
       identity: 'redeem',
       payload: { params: market, units: 40n },
-      condition: 'redeem: 40 units'
-    }
+      condition: 'redeem: 40 units',
+    };
     const signing = {
       chainId: CHAIN,
       maker: maker.address,
       signer: maker.address,
-      ratifier: () => 'setter' as const
-    }
+      ratifier: () => 'setter' as const,
+    };
     expect(quoterSteps(signing, redemption)).toStrictEqual([
-      { kind: 'tx', payload: midnightRedemption(CHAIN, maker.address, { market, units: 40n }) }
-    ])
-    const signer: Address = '0x8888888888888888888888888888888888888888'
+      { kind: 'tx', payload: midnightRedemption(CHAIN, maker.address, { market, units: 40n }) },
+    ]);
+    const signer: Address = '0x8888888888888888888888888888888888888888';
     expect(quoterSteps({ ...signing, signer, receiver: signer }, redemption)).toStrictEqual([
       {
         kind: 'tx',
-        payload: midnightRedemption(CHAIN, maker.address, { market, units: 40n, receiver: signer })
-      }
-    ])
-  })
-})
+        payload: midnightRedemption(CHAIN, maker.address, { market, units: 40n, receiver: signer }),
+      },
+    ]);
+  });
+});
 
 describe('fundingSteps', () => {
-  const blue = getChainAddress(CHAIN, 'morpho')
-  const callback: Address = '0x9999999999999999999999999999999999999999'
+  const blue = getChainAddress(CHAIN, 'morpho');
+  const callback: Address = '0x9999999999999999999999999999999999999999';
   const blueMarket = {
     loanToken: market.loanToken,
     collateralToken: market.collateralParams[0]!.token,
     oracle: market.collateralParams[0]!.oracle,
     irm: '0x8888888888888888888888888888888888888888' as Address,
-    lltv: 860_000_000_000_000_000n
-  }
-  const supplying = { mode: 'supply', chainId: CHAIN, callback, market: blueMarket } as const
+    lltv: 860_000_000_000_000_000n,
+  };
+  const supplying = { mode: 'supply', chainId: CHAIN, callback, market: blueMarket } as const;
   const call = (step: ReturnType<typeof fundingSteps>[number]) => {
-    const { to, data, value } = step.payload as { to: Address; data: Hex; value: bigint }
-    return { to, value, ...decodeFunctionData({ abi: [...erc20Abi, ...blueAbi], data }) }
-  }
+    const { to, data, value } = step.payload as { to: Address; data: Hex; value: bigint };
+    return { to, value, ...decodeFunctionData({ abi: [...erc20Abi, ...blueAbi], data }) };
+  };
 
   test('approves Blue for the maximum on the market loan token', () => {
     const [step] = fundingSteps(supplying, {
       operation: 'approve',
       assets: maxUint256,
-      identity: 'a'
-    })
+      identity: 'a',
+    });
     expect(call(step!)).toMatchObject({
       to: market.loanToken,
       value: 0n,
       functionName: 'approve',
-      args: [blue, maxUint256]
-    })
-  })
+      args: [blue, maxUint256],
+    });
+  });
 
   test('supplies by assets for the callback, with no callback data', () => {
-    const [step] = fundingSteps(supplying, { operation: 'supply', assets: 150n, identity: 's' })
+    const [step] = fundingSteps(supplying, { operation: 'supply', assets: 150n, identity: 's' });
     expect(call(step!)).toMatchObject({
       to: blue,
       value: 0n,
       functionName: 'supply',
-      args: [blueMarket, 150n, 0n, callback, '0x']
-    })
-  })
+      args: [blueMarket, 150n, 0n, callback, '0x'],
+    });
+  });
 
   test('transfers to the maker in return mode', () => {
     const [step] = fundingSteps(
       { mode: 'return', chainId: CHAIN, maker: maker.address, loanToken: market.loanToken },
-      { operation: 'return', assets: 7n, identity: 'r' }
-    )
+      { operation: 'return', assets: 7n, identity: 'r' },
+    );
     expect(call(step!)).toMatchObject({
       to: market.loanToken,
       value: 0n,
       functionName: 'transfer',
-      args: [maker.address, 7n]
-    })
-  })
-})
+      args: [maker.address, 7n],
+    });
+  });
+});

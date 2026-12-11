@@ -1,7 +1,7 @@
 /** Environment map read for the OpenTelemetry export opt-in variables. */
-export type Environment = Record<string, string | undefined>
+export type Environment = Record<string, string | undefined>;
 
-const isSet = (value: string | undefined) => Boolean(value?.trim())
+const isSet = (value: string | undefined) => Boolean(value?.trim());
 
 /**
  * Detects an OpenTelemetry trace-export opt-in.
@@ -9,7 +9,7 @@ const isSet = (value: string | undefined) => Boolean(value?.trim())
  * @returns Whether the general or the traces-specific OTLP endpoint is set and non-blank.
  */
 export const hasTraceExportConfig = (env: Environment) =>
-  isSet(env.OTEL_EXPORTER_OTLP_ENDPOINT) || isSet(env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)
+  isSet(env.OTEL_EXPORTER_OTLP_ENDPOINT) || isSet(env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT);
 
 /**
  * Detects an OpenTelemetry metric-export opt-in.
@@ -17,7 +17,7 @@ export const hasTraceExportConfig = (env: Environment) =>
  * @returns Whether the general or the metrics-specific OTLP endpoint is set and non-blank.
  */
 export const hasMetricExportConfig = (env: Environment) =>
-  isSet(env.OTEL_EXPORTER_OTLP_ENDPOINT) || isSet(env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT)
+  isSet(env.OTEL_EXPORTER_OTLP_ENDPOINT) || isSet(env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT);
 
 /**
  * Detects any complete OpenTelemetry export opt-in.
@@ -27,7 +27,7 @@ export const hasMetricExportConfig = (env: Environment) =>
  * exists so opt-in detection needs no access to the values themselves.
  */
 export const hasTelemetryConfig = (env: Environment) =>
-  hasTraceExportConfig(env) || hasMetricExportConfig(env)
+  hasTraceExportConfig(env) || hasMetricExportConfig(env);
 
 /**
  * Resolves the configured HTTP exporter URL without the SDK's localhost fallback.
@@ -37,13 +37,13 @@ export const hasTelemetryConfig = (env: Environment) =>
  * @throws TypeError when the effective endpoint is absent, malformed, or not HTTP(S).
  */
 export const resolveOtlpHttpEndpoint = (env: Environment, signal: 'traces' | 'metrics'): string => {
-  const specific = env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`]?.trim()
-  const endpoint = specific || env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim()
-  if (!endpoint || !/^https?:\/\//i.test(endpoint)) throw new TypeError('Invalid OTLP endpoint')
-  const url = new URL(endpoint)
+  const specific = env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`]?.trim();
+  const endpoint = specific || env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
+  if (!endpoint || !/^https?:\/\//i.test(endpoint)) throw new TypeError('Invalid OTLP endpoint');
+  const url = new URL(endpoint);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new TypeError('Invalid OTLP endpoint')
+    throw new TypeError('Invalid OTLP endpoint');
   }
-  if (!specific) url.pathname = `${url.pathname.replace(/\/$/, '')}/v1/${signal}`
-  return url.toString()
-}
+  if (!specific) url.pathname = `${url.pathname.replace(/\/$/, '')}/v1/${signal}`;
+  return url.toString();
+};

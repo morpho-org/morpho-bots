@@ -1,20 +1,20 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk'
-import { describe, expect, test } from 'vitest'
+import { MAX_OFFER_CAP } from '@morpho-org/midnight-sdk';
+import { describe, expect, test } from 'vitest';
 
-import type { WorldReading } from '../../../src/application/engine/world'
-import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils'
+import type { WorldReading } from '../../../src/application/engine/world';
+import type { MakerOfferGroup } from '../../../src/infrastructure/provider/offer-groups.utils';
 
-import { bootstrapReading } from '../../../src/application/engine/bootstrap-state'
-import { exposureSnapshot } from '../../../src/application/engine/exposure'
-import { decideMarket } from '../../../src/application/engine/market-decision'
-import { derive } from '../../../src/application/engine/world'
+import { bootstrapReading } from '../../../src/application/engine/bootstrap-state';
+import { exposureSnapshot } from '../../../src/application/engine/exposure';
+import { decideMarket } from '../../../src/application/engine/market-decision';
+import { derive } from '../../../src/application/engine/world';
 import {
   bootstrapSizeCapacity,
-  validateBootstrapConfig
-} from '../../../src/domain/position-bootstrap'
-import { BootstrapAdapterError } from '../../../src/errors'
+  validateBootstrapConfig,
+} from '../../../src/domain/position-bootstrap';
+import { BootstrapAdapterError } from '../../../src/errors';
 import {
   accounting,
   buyGroup,
@@ -23,11 +23,11 @@ import {
   marketId,
   marketParams,
   otherMarketId,
-  world
-} from './world.fixtures'
+  world,
+} from './world.fixtures';
 
-const firstGroup: Hex = `0x${'22'.repeat(32)}`
-const secondGroup: Hex = `0x${'33'.repeat(32)}`
+const firstGroup: Hex = `0x${'22'.repeat(32)}`;
+const secondGroup: Hex = `0x${'33'.repeat(32)}`;
 const config = validateBootstrapConfig({
   marketId,
   creditTarget: 1_000n,
@@ -38,28 +38,28 @@ const config = validateBootstrapConfig({
   maximumTotalExposure: 1_000n,
   minimumRateBps: 200n,
   maximumRateBps: 800n,
-  autoRefill: false
-})
+  autoRefill: false,
+});
 
 /** An indexed bootstrap group: one buy per offer in `market`, at its fee cap. */
 const bootstrapGroup = (
   id: Hex,
   parameters: {
-    maxUnits: bigint
-    market?: Hex
-    offers?: number
-    continuousFeeCap?: bigint
-  }
+    maxUnits: bigint;
+    market?: Hex;
+    offers?: number;
+    continuousFeeCap?: bigint;
+  },
 ): MakerOfferGroup => {
-  const market = parameters.market ?? marketId
+  const market = parameters.market ?? marketId;
   const offer = {
     marketId: market,
     maker,
     buy: true,
     tick: 4_400n,
     maturity: 2_000_000n,
-    continuousFeeCap: parameters.continuousFeeCap ?? 0n
-  }
+    continuousFeeCap: parameters.continuousFeeCap ?? 0n,
+  };
   return {
     id,
     cap: { kind: 'units', maximum: parameters.maxUnits },
@@ -68,22 +68,22 @@ const bootstrapGroup = (
     tick: offer.tick,
     maturity: offer.maturity,
     continuousFeeCap: offer.continuousFeeCap,
-    offers: Array.from({ length: parameters.offers ?? 1 }, () => offer)
-  }
-}
+    offers: Array.from({ length: parameters.offers ?? 1 }, () => offer),
+  };
+};
 
 const read = (input: WorldReading, market: Hex = marketId) => {
-  const world = { ...input, strategy: 'bootstrap' as const, marketId: market }
+  const world = { ...input, strategy: 'bootstrap' as const, marketId: market };
   const reading = bootstrapReading({
     world,
     exposure: derive(() => exposureSnapshot(world, accounting, BootstrapAdapterError)),
     config: { ...config, marketId: market },
     accounting,
-    initialTargetCompleted: false
-  })
-  if (!reading.position.ok) throw new Error(`position failed: ${reading.position.errorName}`)
-  return reading.position.value
-}
+    initialTargetCompleted: false,
+  });
+  if (!reading.position.ok) throw new Error(`position failed: ${reading.position.errorName}`);
+  return reading.position.value;
+};
 
 describe('bootstrapReading', () => {
   test('reads the position, maturity, rate window, and loss factor at the world block', () => {
@@ -97,18 +97,18 @@ describe('bootstrapReading', () => {
       cashBalance: 400n,
       marketExposure: 420n,
       totalExposure: 450n,
-      requiresReconciliation: false
-    })
-  })
+      requiresReconciliation: false,
+    });
+  });
 
   test('excludes the market live group from the capacity available to replace itself', () => {
     const position = read(
       world({
         groups: [bootstrapGroup(firstGroup, { maxUnits: 100n })],
         ownership: { bootstrapGroupIds: [firstGroup] },
-        consumed: { [firstGroup]: 40n }
-      })
-    )
+        consumed: { [firstGroup]: 40n },
+      }),
+    );
 
     expect(position).toMatchObject({
       cashBalance: 400n,
@@ -117,38 +117,38 @@ describe('bootstrapReading', () => {
       activeOffer: {
         marketId,
         assets: 60n,
-        referenceObservationId: `group:${firstGroup}`
-      }
-    })
-  })
+        referenceObservationId: `group:${firstGroup}`,
+      },
+    });
+  });
 
   test('keeps every other group, owned or not, in replacement exposure and reserved cash', () => {
-    const foreign: Hex = `0x${'44'.repeat(32)}`
+    const foreign: Hex = `0x${'44'.repeat(32)}`;
     const position = read(
       world({
         groups: [
           bootstrapGroup(firstGroup, { maxUnits: 20n }),
           bootstrapGroup(secondGroup, { maxUnits: 30n }),
-          buyGroup(foreign, { maxUnits: 70n, marketIds: [otherMarketId] })
+          buyGroup(foreign, { maxUnits: 70n, marketIds: [otherMarketId] }),
         ],
-        ownership: { bootstrapGroupIds: [firstGroup, secondGroup] }
-      })
-    )
+        ownership: { bootstrapGroupIds: [firstGroup, secondGroup] },
+      }),
+    );
 
     expect(position).toMatchObject({
       cashBalance: 300n,
       marketExposure: 450n,
       totalExposure: 550n,
-      requiresReconciliation: true
-    })
-  })
+      requiresReconciliation: true,
+    });
+  });
 
   test('counts a shared multi-market group once in aggregate exposure', () => {
-    const shared = buyGroup(firstGroup, { maxUnits: 100n, marketIds: [marketId, otherMarketId] })
-    const position = read(world({ groups: [shared] }))
+    const shared = buyGroup(firstGroup, { maxUnits: 100n, marketIds: [marketId, otherMarketId] });
+    const position = read(world({ groups: [shared] }));
 
-    expect(position).toMatchObject({ totalExposure: 550n, cashBalance: 300n })
-  })
+    expect(position).toMatchObject({ totalExposure: 550n, cashBalance: 300n });
+  });
 
   test('rehydrates the persisted intended rate and reference observation', () => {
     const position = read(
@@ -157,66 +157,66 @@ describe('bootstrapReading', () => {
         ownership: {
           bootstrapGroupIds: [firstGroup],
           bootstrapOffers: [
-            { ...intent(firstGroup, 100n), rateBps: 450n, referenceObservationId: 'blocks:1-2' }
-          ]
-        }
-      })
-    )
+            { ...intent(firstGroup, 100n), rateBps: 450n, referenceObservationId: 'blocks:1-2' },
+          ],
+        },
+      }),
+    );
 
     expect(position.activeOffer).toEqual({
       marketId,
       assets: 100n,
       rateBps: 450n,
-      referenceObservationId: 'blocks:1-2'
-    })
-  })
+      referenceObservationId: 'blocks:1-2',
+    });
+  });
 
   test('reads a pending offer intent back at its remaining size, without its fee cap', () => {
     const position = read(
       world({
         ownership: { bootstrapGroupIds: [firstGroup], bootstrapOffers: [intent(firstGroup, 500n)] },
-        consumed: { [firstGroup]: 100n }
-      })
-    )
+        consumed: { [firstGroup]: 100n },
+      }),
+    );
 
     expect(position).toMatchObject({
       activeOffer: { marketId, assets: 400n, rateBps: 500n, referenceObservationId: 'hour:1' },
-      requiresReconciliation: true
-    })
-  })
+      requiresReconciliation: true,
+    });
+  });
 
   test('drops a cancelled owned group', () => {
     const position = read(
       world({
         groups: [bootstrapGroup(firstGroup, { maxUnits: 100n })],
         ownership: { bootstrapGroupIds: [firstGroup] },
-        consumed: { [firstGroup]: MAX_OFFER_CAP }
-      })
-    )
+        consumed: { [firstGroup]: MAX_OFFER_CAP },
+      }),
+    );
 
-    expect(position.activeOffer).toBeUndefined()
-  })
+    expect(position.activeOffer).toBeUndefined();
+  });
 
   test('forces reconciliation for duplicate groups, a multi-offer group, or a stale fee cap', () => {
     const owned = (...groups: MakerOfferGroup[]) =>
-      read(world({ groups, ownership: { bootstrapGroupIds: groups.map(group => group.id) } }))
-        .requiresReconciliation
+      read(world({ groups, ownership: { bootstrapGroupIds: groups.map((group) => group.id) } }))
+        .requiresReconciliation;
 
-    expect(owned(bootstrapGroup(firstGroup, { maxUnits: 10n }))).toBe(false)
+    expect(owned(bootstrapGroup(firstGroup, { maxUnits: 10n }))).toBe(false);
     expect(
       owned(
         bootstrapGroup(firstGroup, { maxUnits: 10n }),
-        bootstrapGroup(secondGroup, { maxUnits: 10n })
-      )
-    ).toBe(true)
-    expect(owned(bootstrapGroup(firstGroup, { maxUnits: 10n, offers: 2 }))).toBe(true)
-    expect(owned(bootstrapGroup(firstGroup, { maxUnits: 10n, continuousFeeCap: 1n }))).toBe(true)
-  })
+        bootstrapGroup(secondGroup, { maxUnits: 10n }),
+      ),
+    ).toBe(true);
+    expect(owned(bootstrapGroup(firstGroup, { maxUnits: 10n, offers: 2 }))).toBe(true);
+    expect(owned(bootstrapGroup(firstGroup, { maxUnits: 10n, continuousFeeCap: 1n }))).toBe(true);
+  });
 
   test('sizes the next offer down to an allowance a fill has drained below cash', () => {
     const position = read(
-      world({ cash: { ok: true, value: { cashBalance: 940n, allowance: 30n } } })
-    )
+      world({ cash: { ok: true, value: { cashBalance: 940n, allowance: 30n } } }),
+    );
 
     expect(
       bootstrapSizeCapacity(
@@ -224,27 +224,27 @@ describe('bootstrapReading', () => {
           offerSize: 1_000n,
           creditTarget: 1_000n,
           maximumMarketExposure: 1_000n,
-          maximumTotalExposure: 1_000n
+          maximumTotalExposure: 1_000n,
         },
-        { ...position, credit: 60n, marketExposure: 60n, totalExposure: 60n }
-      )
-    ).toEqual({ assets: 30n, cap: 'cash-balance' })
-  })
+        { ...position, credit: 60n, marketExposure: 60n, totalExposure: 60n },
+      ),
+    ).toEqual({ assets: 30n, cap: 'cash-balance' });
+  });
 
   test("sizes the next offer from a callback's parked position less other groups, never the maker's cash", () => {
-    const foreign: Hex = `0x${'44'.repeat(32)}`
+    const foreign: Hex = `0x${'44'.repeat(32)}`;
     const position = read(
       world({
         groups: [buyGroup(foreign, { maxUnits: 70n, marketIds: [otherMarketId] })],
         cash: {
           ok: true,
-          value: { cashBalance: 10_000n, parked: { assets: 100n, liquidityAssets: 0n } }
-        }
-      })
-    )
+          value: { cashBalance: 10_000n, parked: { assets: 100n, liquidityAssets: 0n } },
+        },
+      }),
+    );
 
-    expect(position.cashBalance).toBe(30n)
-  })
+    expect(position.cashBalance).toBe(30n);
+  });
 
   const v0: WorldReading = {
     ...world({
@@ -252,34 +252,34 @@ describe('bootstrapReading', () => {
       ownership: { bootstrapGroupIds: [firstGroup] },
       cash: {
         ok: true,
-        value: { cashBalance: 10_000n, parked: { assets: 0n, liquidityAssets: 0n } }
-      }
+        value: { cashBalance: 10_000n, parked: { assets: 0n, liquidityAssets: 0n } },
+      },
     }),
-    strategy: 'bootstrap'
-  }
+    strategy: 'bootstrap',
+  };
   const v0Reading = (input: WorldReading) => {
-    const configured = { ...accounting, v0OfferGroupIds: [firstGroup] }
+    const configured = { ...accounting, v0OfferGroupIds: [firstGroup] };
     return bootstrapReading({
       world: input,
       exposure: derive(() => exposureSnapshot(input, configured, BootstrapAdapterError)),
       config,
       accounting: configured,
-      initialTargetCompleted: false
-    })
-  }
+      initialTargetCompleted: false,
+    });
+  };
 
   test('fails while a callback funds buys and a configured V0 group is live in the market', () => {
-    const position = (input: WorldReading) => v0Reading(input).position
+    const position = (input: WorldReading) => v0Reading(input).position;
 
     expect(position(v0)).toEqual({
       ok: false,
       errorName: 'BootstrapAdapterError',
-      adapterOperation: 'unowned-group'
-    })
+      adapterOperation: 'unowned-group',
+    });
     expect(
-      position({ ...v0, cash: { ok: true, value: { cashBalance: 400n, allowance: 400n } } })
-    ).toMatchObject({ ok: true, value: { activeOffer: { assets: 100n } } })
-  })
+      position({ ...v0, cash: { ok: true, value: { cashBalance: 400n, allowance: 400n } } }),
+    ).toMatchObject({ ok: true, value: { activeOffer: { assets: 100n } } });
+  });
 
   test('keeps the cycle failed while it redeems withdrawable credit', () => {
     const decision = decideMarket(v0Reading(v0), config, {
@@ -288,32 +288,32 @@ describe('bootstrapReading', () => {
         view: { live: [] },
         crossings: {},
         completed: false,
-        redemption: { params: marketParams, units: 40n }
+        redemption: { params: marketParams, units: 40n },
       },
-      prepare: { status: 'pending' }
-    })
+      prepare: { status: 'pending' },
+    });
 
-    expect(decision.act).toMatchObject({ kind: 'redeem', condition: 'redeem: 40 units' })
-    expect(decision.detail).toMatchObject({ status: 'failed', stage: 'position-read' })
-  })
+    expect(decision.act).toMatchObject({ kind: 'redeem', condition: 'redeem: 40 units' });
+    expect(decision.detail).toMatchObject({ status: 'failed', stage: 'position-read' });
+  });
 
   test("reports a callback's parked position, its liquidity and the maker's wallet in a bootstrap-only cycle", () => {
     const funded = {
       ...world({
         cash: {
           ok: true,
-          value: { cashBalance: 7n, parked: { assets: 300n, liquidityAssets: 50n } }
-        }
+          value: { cashBalance: 7n, parked: { assets: 300n, liquidityAssets: 50n } },
+        },
       }),
-      strategy: 'bootstrap' as const
-    }
+      strategy: 'bootstrap' as const,
+    };
     const decision = decideMarket(
       bootstrapReading({
         world: funded,
         exposure: derive(() => exposureSnapshot(funded, accounting, BootstrapAdapterError)),
         config,
         accounting,
-        initialTargetCompleted: false
+        initialTargetCompleted: false,
       }),
       config,
       {
@@ -321,16 +321,16 @@ describe('bootstrapReading', () => {
           reference: { status: 'unobserved' },
           view: { live: [] },
           crossings: {},
-          completed: false
+          completed: false,
         },
-        prepare: { status: 'pending' }
-      }
-    )
+        prepare: { status: 'pending' },
+      },
+    );
 
     expect(decision.detail.facts).toMatchObject({
-      parked: { cashBalanceAssets: 7n, parkedAssets: 300n, parkedLiquidityAssets: 50n }
-    })
-  })
+      parked: { cashBalanceAssets: 7n, parkedAssets: 300n, parkedLiquidityAssets: 50n },
+    });
+  });
 
   test('fails as its position read failed, named as the bootstrap names it', () => {
     const failed: WorldReading = {
@@ -339,23 +339,23 @@ describe('bootstrapReading', () => {
       groups: {
         ok: false,
         errorName: 'LadderAdapterError',
-        adapterOperation: 'offer-groups-timeout'
-      }
-    }
+        adapterOperation: 'offer-groups-timeout',
+      },
+    };
     const reading = bootstrapReading({
       world: failed,
       exposure: derive(() => exposureSnapshot(failed, accounting, BootstrapAdapterError)),
       config,
       accounting,
-      initialTargetCompleted: false
-    })
+      initialTargetCompleted: false,
+    });
 
     expect(reading.position).toEqual({
       ok: false,
       errorName: 'BootstrapAdapterError',
-      adapterOperation: 'offer-groups-timeout'
-    })
-  })
+      adapterOperation: 'offer-groups-timeout',
+    });
+  });
 
   test('carries the completion the cycle history recorded before this poll', () => {
     expect(
@@ -364,8 +364,8 @@ describe('bootstrapReading', () => {
         exposure: { ok: false, errorName: 'UnknownError' },
         config,
         accounting,
-        initialTargetCompleted: true
-      }).initialTargetCompleted
-    ).toBe(true)
-  })
-})
+        initialTargetCompleted: true,
+      }).initialTargetCompleted,
+    ).toBe(true);
+  });
+});

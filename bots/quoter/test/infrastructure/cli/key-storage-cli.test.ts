@@ -1,46 +1,46 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest';
 
-import { VersionService } from '../../../src/application/quoter-bot/version.service'
-import { createApplication } from '../../../src/bootstrap'
-import { CliUsageError } from '../../../src/errors'
-import { Cli } from '../../../src/infrastructure/cli/cli'
-import { runQuoterBotEntrypoint } from '../../../src/infrastructure/cli/quoter-bot-entrypoint'
+import { VersionService } from '../../../src/application/quoter-bot/version.service';
+import { createApplication } from '../../../src/bootstrap';
+import { CliUsageError } from '../../../src/errors';
+import { Cli } from '../../../src/infrastructure/cli/cli';
+import { runQuoterBotEntrypoint } from '../../../src/infrastructure/cli/quoter-bot-entrypoint';
 
 const runs = () => ({
   runOnce: async () => [],
-  runContinuously: async () => ({ status: 'stopped' as const, reason: 'signal' as const })
-})
+  runContinuously: async () => ({ status: 'stopped' as const, reason: 'signal' as const }),
+});
 
 const createCli = () =>
   new Cli(
     new VersionService(),
     () => ({ assertReady: async () => ({ ready: true, checks: [] }) }),
-    { bootstrap: () => runs(), ladder: () => runs() }
-  )
+    { bootstrap: () => runs(), ladder: () => runs() },
+  );
 
 describe('signer key storage CLI options', () => {
   const captured = async (argv: readonly string[]) => {
-    let options: Record<string, unknown> | undefined
+    let options: Record<string, unknown> | undefined;
     const cli = new Cli(
       new VersionService(),
-      value => {
-        options = value
-        return { assertReady: async () => ({ ready: true, checks: [] }) }
+      (value) => {
+        options = value;
+        return { assertReady: async () => ({ ready: true, checks: [] }) };
       },
-      { bootstrap: () => runs(), ladder: () => runs() }
-    )
-    await cli.run(argv)
-    return options
-  }
+      { bootstrap: () => runs(), ladder: () => runs() },
+    );
+    await cli.run(argv);
+    return options;
+  };
 
   test('passes the legacy --private-key source to configuration loading', async () => {
     expect(await captured(['--private-key', `0x${'11'.repeat(32)}`, 'setup-check'])).toMatchObject({
       signerEnvironment: {
         KEY_STORAGE_METHOD: 'private-key',
-        MAKER_PRIVATE_KEY: `0x${'11'.repeat(32)}`
-      }
-    })
-  })
+        MAKER_PRIVATE_KEY: `0x${'11'.repeat(32)}`,
+      },
+    });
+  });
 
   test('passes keystore path and direct password to configuration loading', async () => {
     expect(
@@ -49,30 +49,30 @@ describe('signer key storage CLI options', () => {
         '/secure/maker.json',
         '--password',
         'cli-secret',
-        'setup-check'
-      ])
+        'setup-check',
+      ]),
     ).toMatchObject({
       signerEnvironment: {
         KEY_STORAGE_METHOD: 'keystore',
         KEYSTORE_PATH: '/secure/maker.json',
         KEYSTORE_PASSWORD: 'cli-secret',
-        KEYSTORE_INTERACTIVE: 'false'
-      }
-    })
-  })
+        KEYSTORE_INTERACTIVE: 'false',
+      },
+    });
+  });
 
   test('passes interactive keystore selection without reading the password in Commander', async () => {
     expect(
-      await captured(['--keystore', '/secure/maker.json', '--interactive', 'setup-check'])
+      await captured(['--keystore', '/secure/maker.json', '--interactive', 'setup-check']),
     ).toMatchObject({
       signerEnvironment: {
         KEY_STORAGE_METHOD: 'keystore',
         KEYSTORE_PATH: '/secure/maker.json',
         KEYSTORE_PASSWORD: '',
-        KEYSTORE_INTERACTIVE: 'true'
-      }
-    })
-  })
+        KEYSTORE_INTERACTIVE: 'true',
+      },
+    });
+  });
 
   test('rejects simultaneous direct and interactive keystore password modes', async () => {
     await expect(
@@ -82,45 +82,50 @@ describe('signer key storage CLI options', () => {
         '--password',
         'not-reported',
         '--interactive',
-        'setup-check'
-      ])
-    ).rejects.toBeInstanceOf(CliUsageError)
-  })
+        'setup-check',
+      ]),
+    ).rejects.toBeInstanceOf(CliUsageError);
+  });
 
   test('passes --aws selection while companion AWS fields remain config-driven', async () => {
     expect(await captured(['--aws', 'setup-check'])).toMatchObject({
-      signerEnvironment: { KEY_STORAGE_METHOD: 'aws' }
-    })
-  })
+      signerEnvironment: { KEY_STORAGE_METHOD: 'aws' },
+    });
+  });
 
   test.each([
     ['private key', ['--private-key', `0x${'11'.repeat(32)}`]],
     ['keystore', ['--keystore', '/secure/maker.json']],
     ['password', ['--password', 'not-reported']],
     ['interactive', ['--interactive']],
-    ['AWS', ['--aws']]
+    ['AWS', ['--aws']],
   ])('rejects explicit --readonly combined with %s signer options', async (_name, signerArgs) => {
     await expect(
-      createCli().run(['--readonly', ...signerArgs, 'setup-check'])
-    ).rejects.toBeInstanceOf(CliUsageError)
-  })
+      createCli().run(['--readonly', ...signerArgs, 'setup-check']),
+    ).rejects.toBeInstanceOf(CliUsageError);
+  });
 
   test('entrypoint --help emits both argv warnings without exposing an ambient secret', async () => {
-    const secret = 'must-not-appear-in-help-output'
-    const lines: string[] = []
+    const secret = 'must-not-appear-in-help-output';
+    const lines: string[] = [];
     const exitCode = await runQuoterBotEntrypoint(
       createApplication({ MAKER_PRIVATE_KEY: secret, KEYSTORE_PASSWORD: secret }),
       ['--help'],
-      { output: { writeOut: value => lines.push(value), writeError: value => lines.push(value) } }
-    )
-    const output = lines.join('\n')
+      {
+        output: {
+          writeOut: (value) => lines.push(value),
+          writeError: (value) => lines.push(value),
+        },
+      },
+    );
+    const output = lines.join('\n');
 
-    expect(exitCode).toBe(0)
-    expect(output).toContain('--private-key <key>')
-    expect(output).toContain('MAKER_PRIVATE_KEY')
-    expect(output).toContain('--password <password>')
-    expect(output).toContain('KEYSTORE_PASSWORD')
-    expect(output).toContain('process listings and shell history')
-    expect(output).not.toContain(secret)
-  })
-})
+    expect(exitCode).toBe(0);
+    expect(output).toContain('--private-key <key>');
+    expect(output).toContain('MAKER_PRIVATE_KEY');
+    expect(output).toContain('--password <password>');
+    expect(output).toContain('KEYSTORE_PASSWORD');
+    expect(output).toContain('process listings and shell history');
+    expect(output).not.toContain(secret);
+  });
+});

@@ -1,14 +1,14 @@
-import { AdaptiveCurveIrmLib } from '@morpho-org/blue-sdk'
+import { AdaptiveCurveIrmLib } from '@morpho-org/blue-sdk';
 
 /** The pre-accrual inputs a lens must report for {@link advanceRateAtTarget} to finish the job. */
 export type StoredRateAtTarget = {
   /** The IRM's stored rate at target, read before any projection. */
-  rateAtTargetStored: bigint
+  rateAtTargetStored: bigint;
   /** Market utilization (WAD) before projection. */
-  utilizationBefore: bigint
+  utilizationBefore: bigint;
   /** `block.timestamp - market.lastUpdate`, before projection. */
-  elapsed: bigint
-}
+  elapsed: bigint;
+};
 
 /**
  * Finishes the accrual a read-only lens cannot do onchain: only Blue calling the IRM's
@@ -25,10 +25,10 @@ export type StoredRateAtTarget = {
  * `isAdaptiveCurveMarket`. Seeding here would manufacture a rate for a market that has none.
  */
 export function advanceRateAtTarget(market: StoredRateAtTarget): bigint {
-  if (market.rateAtTargetStored === 0n || market.elapsed === 0n) return market.rateAtTargetStored
+  if (market.rateAtTargetStored === 0n || market.elapsed === 0n) return market.rateAtTargetStored;
   return AdaptiveCurveIrmLib.getBorrowRate(
     market.utilizationBefore,
     market.rateAtTargetStored,
-    market.elapsed
-  ).endRateAtTarget
+    market.elapsed,
+  ).endRateAtTarget;
 }

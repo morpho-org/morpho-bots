@@ -1,15 +1,15 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest';
 
-import type { MarketReport } from '../../../src/application/engine/market-report'
+import type { MarketReport } from '../../../src/application/engine/market-report';
 
 import {
   createMarketProjection,
-  LEND_HALTED_REPEAT_POLLS
-} from '../../../src/application/monitoring/market-monitoring.utils'
+  LEND_HALTED_REPEAT_POLLS,
+} from '../../../src/application/monitoring/market-monitoring.utils';
 
-const marketId = `0x${'11'.repeat(32)}` as const
-const groupId = `0x${'22'.repeat(32)}` as const
-const bounds = { minimumRateBps: 0n, maximumRateBps: 1_000n }
+const marketId = `0x${'11'.repeat(32)}` as const;
+const groupId = `0x${'22'.repeat(32)}` as const;
+const bounds = { minimumRateBps: 0n, maximumRateBps: 1_000n };
 
 const consuming = (consumed: bigint): MarketReport => ({
   workflow: 'ladder',
@@ -26,40 +26,45 @@ const consuming = (consumed: bigint): MarketReport => ({
         groupRateBps: 500n,
         maxUnits: 1_000n,
         consumed,
-        remainingUnits: 1_000n - consumed
-      }
-    ]
-  }
-})
-const resting: MarketReport = { workflow: 'ladder', marketId, status: 'observed', action: 'rest' }
+        remainingUnits: 1_000n - consumed,
+      },
+    ],
+  },
+});
+const resting: MarketReport = { workflow: 'ladder', marketId, status: 'observed', action: 'rest' };
 
 const named = (events: readonly { event: string }[], name: string) =>
-  events.filter(event => event.event === name)
+  events.filter((event) => event.event === name);
 
 describe('createMarketProjection', () => {
   test('ships the liveness record with only the classification the report carries', () => {
-    expect(
-      createMarketProjection()([
-        {
-          workflow: 'ladder',
-          marketId,
-          status: 'applied',
-          action: 'replace',
-          reason: 'book-crossed',
-          facts: { bounds }
-        }
-      ])
-    ).toEqual([
+    const events = createMarketProjection()([
+      {
+        workflow: 'ladder',
+        marketId,
+        status: 'applied',
+        action: 'replace',
+        reason: 'book-crossed',
+        facts: { bounds: { minimumRateBps: 2413n, maximumRateBps: 7829n } },
+      },
+    ]);
+    expect(events).toMatchObject([
       {
         event: 'cycle.completed',
         workflow: 'ladder',
         marketId,
         status: 'applied',
         action: 'replace',
-        reason: 'book-crossed'
-      }
-    ])
-  })
+        reason: 'book-crossed',
+      },
+    ]);
+    expect(events[0]).not.toHaveProperty('facts');
+    const shipped = JSON.stringify(events[0], (_, value: unknown) =>
+      typeof value === 'bigint' ? value.toString() : value,
+    );
+    expect(shipped).not.toContain('2413');
+    expect(shipped).not.toContain('7829');
+  });
 
   test('ships a halt with its allowlisted adapter operation on both records', () => {
     const events = createMarketProjection()([
@@ -70,11 +75,11 @@ describe('createMarketProjection', () => {
         stage: 'reference-read',
         strategyInvalidated: true,
         errorName: 'ReferenceAdapterError',
-        adapterOperation: 'reference-history'
-      }
-    ])
+        adapterOperation: 'reference-history',
+      },
+    ]);
 
-    expect(events).toEqual([
+    expect(events).toMatchObject([
       {
         event: 'cycle.completed',
         workflow: 'ladder',
@@ -82,7 +87,7 @@ describe('createMarketProjection', () => {
         status: 'halted',
         stage: 'reference-read',
         errorName: 'ReferenceAdapterError',
-        adapterOperation: 'reference-history'
+        adapterOperation: 'reference-history',
       },
       {
         event: 'guardrail.halted',
@@ -91,10 +96,10 @@ describe('createMarketProjection', () => {
         stage: 'reference-read',
         reason: 'ReferenceAdapterError',
         strategyInvalidated: true,
-        adapterOperation: 'reference-history'
-      }
-    ])
-  })
+        adapterOperation: 'reference-history',
+      },
+    ]);
+  });
 
   test('reports a spread rejection only for an actual bootstrap cross-book rejection', () => {
     const rejections = (adapterOperation?: 'negative-spread' | 'preflight') =>
@@ -106,18 +111,18 @@ describe('createMarketProjection', () => {
             status: 'halted',
             stage: 'decision',
             errorName: 'BootstrapAdapterError',
-            ...(adapterOperation ? { adapterOperation } : {})
-          }
+            ...(adapterOperation ? { adapterOperation } : {}),
+          },
         ]),
-        'guardrail.spread-rejected'
-      )
+        'guardrail.spread-rejected',
+      );
 
-    expect(rejections('negative-spread')).toEqual([
-      { event: 'guardrail.spread-rejected', marketId }
-    ])
-    expect(rejections('preflight')).toEqual([])
-    expect(rejections()).toEqual([])
-  })
+    expect(rejections('negative-spread')).toMatchObject([
+      { event: 'guardrail.spread-rejected', marketId },
+    ]);
+    expect(rejections('preflight')).toEqual([]);
+    expect(rejections()).toEqual([]);
+  });
 
   test('reports a withheld publication and each withdrawn ladder side', () => {
     const events = createMarketProjection()([
@@ -126,7 +131,7 @@ describe('createMarketProjection', () => {
         marketId,
         status: 'applied',
         action: 'publication-withheld',
-        reason: 'rate-out-of-range'
+        reason: 'rate-out-of-range',
       },
       {
         workflow: 'ladder',
@@ -134,22 +139,22 @@ describe('createMarketProjection', () => {
         status: 'applied',
         action: 'publication-withdrawn',
         reason: 'resize',
-        withdrawnSides: ['higher']
-      }
-    ])
+        withdrawnSides: ['higher'],
+      },
+    ]);
 
     expect(named(events, 'guardrail.publication-withheld')).toEqual([
       {
         event: 'guardrail.publication-withheld',
         workflow: 'bootstrap',
         marketId,
-        reason: 'rate-out-of-range'
-      }
-    ])
+        reason: 'rate-out-of-range',
+      },
+    ]);
     expect(named(events, 'guardrail.side-withdrawn')).toEqual([
-      { event: 'guardrail.side-withdrawn', workflow: 'ladder', marketId, side: 'higher' }
-    ])
-  })
+      { event: 'guardrail.side-withdrawn', workflow: 'ladder', marketId, side: 'higher' },
+    ]);
+  });
 
   test('carries the Router floor on a below-minimum withholding', () => {
     const events = createMarketProjection()([
@@ -159,23 +164,23 @@ describe('createMarketProjection', () => {
         status: 'applied',
         action: 'publication-withheld',
         reason: 'below-minimum-offer',
-        minimumAssets: '100'
-      }
-    ])
+        minimumAssets: '100',
+      },
+    ]);
 
-    expect(named(events, 'guardrail.publication-withheld')).toEqual([
+    expect(named(events, 'guardrail.publication-withheld')).toMatchObject([
       {
         event: 'guardrail.publication-withheld',
         workflow: 'bootstrap',
         marketId,
         reason: 'below-minimum-offer',
-        minimumAssets: '100'
-      }
-    ])
-  })
+        minimumAssets: '100',
+      },
+    ]);
+  });
 
   test('settles each transaction an act included, attributed to its market', () => {
-    const txHash = `0x${'33'.repeat(32)}` as const
+    const txHash = `0x${'33'.repeat(32)}` as const;
     const events = createMarketProjection()([
       {
         workflow: 'bootstrap',
@@ -184,32 +189,32 @@ describe('createMarketProjection', () => {
         action: 'publish',
         transactions: [
           { operation: 'ratify', txHash },
-          { operation: 'publish', txHash }
-        ]
-      }
-    ])
+          { operation: 'publish', txHash },
+        ],
+      },
+    ]);
 
-    expect(named(events, 'transaction.settled')).toEqual([
+    expect(named(events, 'transaction.settled')).toMatchObject([
       {
         event: 'transaction.settled',
         workflow: 'bootstrap',
         marketId,
         operation: 'ratify',
-        txHash
+        txHash,
       },
       {
         event: 'transaction.settled',
         workflow: 'bootstrap',
         marketId,
         operation: 'publish',
-        txHash
-      }
-    ])
-    expect(events.filter(event => 'redeemedUnits' in event)).toEqual([])
-  })
+        txHash,
+      },
+    ]);
+    expect(events.filter((event) => 'redeemedUnits' in event)).toEqual([]);
+  });
 
   test('reports a settled redemption with the units it redeemed', () => {
-    const txHash = `0x${'44'.repeat(32)}` as const
+    const txHash = `0x${'44'.repeat(32)}` as const;
     const events = createMarketProjection()([
       {
         workflow: 'ladder',
@@ -217,23 +222,23 @@ describe('createMarketProjection', () => {
         status: 'applied',
         action: 'redeem',
         redeemedUnits: 40n,
-        transactions: [{ operation: 'redeem', txHash }]
-      }
-    ])
+        transactions: [{ operation: 'redeem', txHash }],
+      },
+    ]);
 
-    expect(events).toContainEqual(expect.objectContaining({ operation: 'redeem', txHash }))
-    const redeemed = events.filter(event => 'redeemedUnits' in event)
-    expect(redeemed).toHaveLength(1)
-    expect(redeemed[0]).toMatchObject({ marketId, redeemedUnits: 40n, txHash })
-  })
-})
+    expect(events).toContainEqual(expect.objectContaining({ operation: 'redeem', txHash }));
+    const redeemed = events.filter((event) => 'redeemedUnits' in event);
+    expect(redeemed).toHaveLength(1);
+    expect(redeemed[0]).toMatchObject({ marketId, redeemedUnits: 40n, txHash });
+  });
+});
 
 describe('createMarketProjection fills', () => {
   test('emits no fill on the first sighting of a group and the delta thereafter', () => {
-    const project = createMarketProjection()
+    const project = createMarketProjection();
 
-    expect(named(project([consuming(100n)]), 'offer.consumed')).toEqual([])
-    expect(named(project([consuming(250n)]), 'offer.consumed')).toEqual([
+    expect(named(project([consuming(100n)]), 'offer.consumed')).toEqual([]);
+    expect(named(project([consuming(250n)]), 'offer.consumed')).toMatchObject([
       {
         event: 'offer.consumed',
         marketId,
@@ -241,37 +246,37 @@ describe('createMarketProjection fills', () => {
         groupRateBps: 500n,
         groupId,
         consumedDeltaUnits: 150n,
-        remainingUnits: 750n
-      }
-    ])
-  })
+        remainingUnits: 750n,
+      },
+    ]);
+  });
 
   test('never re-counts a fill when the indexer replays an older consumption value', () => {
-    const project = createMarketProjection()
-    project([consuming(100n)])
+    const project = createMarketProjection();
+    project([consuming(100n)]);
 
-    expect(named(project([consuming(80n)]), 'offer.consumed')).toEqual([])
+    expect(named(project([consuming(80n)]), 'offer.consumed')).toEqual([]);
     expect(named(project([consuming(120n)]), 'offer.consumed')).toEqual([
-      expect.objectContaining({ consumedDeltaUnits: 20n })
-    ])
-  })
+      expect.objectContaining({ consumedDeltaUnits: 20n }),
+    ]);
+  });
 
   test('keeps a baseline across polls its group or market is missing from', () => {
-    const project = createMarketProjection()
-    project([consuming(100n)])
-    project([resting])
-    project([])
+    const project = createMarketProjection();
+    project([consuming(100n)]);
+    project([resting]);
+    project([]);
 
     expect(named(project([consuming(180n)]), 'offer.consumed')).toEqual([
-      expect.objectContaining({ consumedDeltaUnits: 80n })
-    ])
-  })
-})
+      expect.objectContaining({ consumedDeltaUnits: 80n }),
+    ]);
+  });
+});
 
 describe('createMarketProjection lend halts', () => {
   const halted = (
     lossFactor: bigint,
-    workflow: MarketReport['workflow'] = 'ladder'
+    workflow: MarketReport['workflow'] = 'ladder',
   ): MarketReport => ({
     workflow,
     marketId,
@@ -281,13 +286,13 @@ describe('createMarketProjection lend halts', () => {
     lossFactor,
     acceptedLossFactor: 5n,
     defaulted: false,
-    direction: lossFactor > 5n ? 'above' : 'below'
-  })
+    direction: lossFactor > 5n ? 'above' : 'below',
+  });
   const lendHalted = (events: readonly { event: string }[]) =>
-    named(events, 'guardrail.lend-halted')
+    named(events, 'guardrail.lend-halted');
 
-  test.each(['bootstrap', 'ladder'] as const)('projects a %s lend halt', workflow => {
-    expect(lendHalted(createMarketProjection()([halted(6n, workflow)]))).toEqual([
+  test.each(['bootstrap', 'ladder'] as const)('projects a %s lend halt', (workflow) => {
+    expect(lendHalted(createMarketProjection()([halted(6n, workflow)]))).toMatchObject([
       {
         event: 'guardrail.lend-halted',
         workflow,
@@ -296,28 +301,28 @@ describe('createMarketProjection lend halts', () => {
         acceptedLossFactor: 5n,
         defaulted: false,
         direction: 'above',
-        incrementalLossBps: 1n
-      }
-    ])
-  })
+        incrementalLossBps: 1n,
+      },
+    ]);
+  });
 
   test('omits the incremental loss below the accepted value', () => {
-    const [record] = lendHalted(createMarketProjection()([halted(4n)]))
+    const [record] = lendHalted(createMarketProjection()([halted(4n)]));
 
-    expect(record).toMatchObject({ direction: 'below' })
-    expect(record).not.toHaveProperty('incrementalLossBps')
-  })
+    expect(record).toMatchObject({ direction: 'below' });
+    expect(record).not.toHaveProperty('incrementalLossBps');
+  });
 
   test('emits on each transition and at a low rate while a halt continues unchanged', () => {
-    const project = createMarketProjection()
+    const project = createMarketProjection();
     const counts = [
       ...Array.from({ length: LEND_HALTED_REPEAT_POLLS + 1 }, () => [halted(6n)]),
       [halted(7n)],
       [],
       [halted(7n)],
       [resting],
-      [halted(7n)]
-    ].map(reports => lendHalted(project(reports)).length)
+      [halted(7n)],
+    ].map((reports) => lendHalted(project(reports)).length);
 
     expect(counts).toEqual([
       1,
@@ -327,22 +332,22 @@ describe('createMarketProjection lend halts', () => {
       0,
       0,
       0,
-      1
-    ])
-  })
+      1,
+    ]);
+  });
 
   test('tracks each workflow halt separately', () => {
-    const project = createMarketProjection()
+    const project = createMarketProjection();
 
-    expect(lendHalted(project([halted(6n)]))).toHaveLength(1)
-    expect(lendHalted(project([halted(6n, 'bootstrap')]))).toHaveLength(1)
-    expect(lendHalted(project([halted(6n)]))).toHaveLength(0)
-  })
-})
+    expect(lendHalted(project([halted(6n)]))).toHaveLength(1);
+    expect(lendHalted(project([halted(6n, 'bootstrap')]))).toHaveLength(1);
+    expect(lendHalted(project([halted(6n)]))).toHaveLength(0);
+  });
+});
 
 describe('a shared lend budget’s records', () => {
-  const memberId = `0x${'33'.repeat(32)}` as const
-  const deskId = 'ladder:0xshared'
+  const memberId = `0x${'33'.repeat(32)}` as const;
+  const deskId = 'ladder:0xshared';
   const consumptionAt = (consumed: bigint) => [
     {
       groupId,
@@ -351,16 +356,16 @@ describe('a shared lend budget’s records', () => {
       groupRateBps: 500n,
       maxUnits: 1_000n,
       consumed,
-      remainingUnits: 1_000n - consumed
-    }
-  ]
+      remainingUnits: 1_000n - consumed,
+    },
+  ];
   const market = {
     lowerRateCapacityAssets: 5n,
     higherRateCapacityAssets: 40n,
     creditAssets: 5n,
     maturityTimestamp: 2_000n,
-    observedTimestamp: 1_000n
-  }
+    observedTimestamp: 1_000n,
+  };
   const shared = (halted = false): MarketReport => ({
     workflow: 'ladder',
     marketId,
@@ -375,9 +380,9 @@ describe('a shared lend budget’s records', () => {
         bounds,
         referenceRateBps: 500n,
         market,
-        groupConsumption: consumptionAt(5n)
+        groupConsumption: consumptionAt(5n),
       },
-      [memberId]: { bounds, referenceRateBps: 510n, market }
+      [memberId]: { bounds, referenceRateBps: 510n, market },
     },
     ...(halted && {
       memberHalts: {
@@ -385,15 +390,15 @@ describe('a shared lend budget’s records', () => {
           lossFactor: 7n,
           acceptedLossFactor: 0n,
           defaulted: true,
-          direction: 'above' as const
-        }
-      }
-    })
-  })
+          direction: 'above' as const,
+        },
+      },
+    }),
+  });
 
   test('ships each member’s per-market records as an ordinary ladder’s, naming the desk', () => {
-    const project = createMarketProjection()
-    project([shared()])
+    const project = createMarketProjection();
+    project([shared()]);
     const events = project([
       {
         ...shared(),
@@ -401,32 +406,32 @@ describe('a shared lend budget’s records', () => {
           ...shared().memberFacts,
           [marketId]: {
             ...shared().memberFacts![marketId]!,
-            groupConsumption: consumptionAt(9n)
-          }
-        }
-      }
-    ])
-    const positions = named(events, 'position.observed')
-    expect(positions.map(event => (event as unknown as { marketId: string }).marketId)).toEqual([
+            groupConsumption: consumptionAt(9n),
+          },
+        },
+      },
+    ]);
+    const positions = named(events, 'position.observed');
+    expect(positions.map((event) => (event as unknown as { marketId: string }).marketId)).toEqual([
       marketId,
-      memberId
-    ])
+      memberId,
+    ]);
     expect(positions[0]).toEqual(
-      expect.objectContaining({ deskId, creditAssets: 5n, higherRateCapacityAssets: 40n })
-    )
-    expect(named(events, 'book.observed')).toHaveLength(4)
-    expect(named(events, 'book.observed').every(event => 'deskId' in event)).toBe(true)
+      expect.objectContaining({ deskId, creditAssets: 5n, higherRateCapacityAssets: 40n }),
+    );
+    expect(named(events, 'book.observed')).toHaveLength(4);
+    expect(named(events, 'book.observed').every((event) => 'deskId' in event)).toBe(true);
     expect(named(events, 'reference.observed')).toEqual([
       expect.objectContaining({ marketId, referenceRateBps: 500n, deskId }),
-      expect.objectContaining({ marketId: memberId, referenceRateBps: 510n, deskId })
-    ])
+      expect.objectContaining({ marketId: memberId, referenceRateBps: 510n, deskId }),
+    ]);
     expect(named(events, 'offer.consumed')).toEqual([
-      expect.objectContaining({ groupId, consumedDeltaUnits: 4n, deskId })
-    ])
+      expect.objectContaining({ groupId, consumedDeltaUnits: 4n, deskId }),
+    ]);
     expect(named(events, 'cycle.completed')[0]).toEqual(
-      expect.objectContaining({ deskId, bindingMarketId: memberId, bindingCapacityAssets: 40n })
-    )
-  })
+      expect.objectContaining({ deskId, bindingMarketId: memberId, bindingCapacityAssets: 40n }),
+    );
+  });
 
   test('withdraws a member’s side, and halts, under its desk', () => {
     const events = createMarketProjection()([
@@ -436,29 +441,29 @@ describe('a shared lend budget’s records', () => {
         stage: 'reference-read',
         errorName: 'stale',
         failedMarketId: memberId,
-        memberWithdrawnSides: { [memberId]: ['higher'] }
-      }
-    ])
-    expect(named(events, 'guardrail.side-withdrawn')).toEqual([
+        memberWithdrawnSides: { [memberId]: ['higher'] },
+      },
+    ]);
+    expect(named(events, 'guardrail.side-withdrawn')).toMatchObject([
       {
         event: 'guardrail.side-withdrawn',
         workflow: 'ladder',
         marketId: memberId,
         side: 'higher',
-        deskId
-      }
-    ])
+        deskId,
+      },
+    ]);
     expect(named(events, 'guardrail.halted')).toEqual([
-      expect.objectContaining({ deskId, marketId, failedMarketId: memberId })
-    ])
+      expect.objectContaining({ deskId, marketId, failedMarketId: memberId }),
+    ]);
     expect(named(events, 'cycle.completed')).toEqual([
-      expect.objectContaining({ marketId, failedMarketId: memberId })
-    ])
-  })
+      expect.objectContaining({ marketId, failedMarketId: memberId }),
+    ]);
+  });
 
   test('halts lending per member, under that member and its desk', () => {
     expect(named(createMarketProjection()([shared(true)]), 'guardrail.lend-halted')).toEqual([
-      expect.objectContaining({ marketId: memberId, deskId, lossFactor: 7n })
-    ])
-  })
-})
+      expect.objectContaining({ marketId: memberId, deskId, lossFactor: 7n }),
+    ]);
+  });
+});

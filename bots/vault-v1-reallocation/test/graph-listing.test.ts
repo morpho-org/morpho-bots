@@ -1,16 +1,16 @@
-import { describeGraph } from '@repo/engine'
-import { graphMarkdown } from '@repo/engine/testing'
-import { createLogger, TRANSACTION_KERNEL_RESERVATIONS } from '@repo/kit'
-import { describe, expect, it } from 'vitest'
+import { describeGraph } from '@repo/engine';
+import { graphMarkdown } from '@repo/engine/testing';
+import { createLogger, TRANSACTION_KERNEL_RESERVATIONS } from '@repo/kit';
+import { describe, expect, it } from 'vitest';
 
-import { loadConfig } from '../src/config'
-import { declareReallocator } from '../src/graph'
-import { reallocatorAccount, reallocatorKernel } from '../src/kernel'
-import { createStrategy } from '../src/strategies'
+import { loadConfig } from '../src/config';
+import { declareReallocator } from '../src/graph';
+import { reallocatorAccount, reallocatorKernel } from '../src/kernel';
+import { createStrategy } from '../src/strategies';
 
 const unused = () => {
-  throw new Error('declaring the graph runs nothing')
-}
+  throw new Error('declaring the graph runs nothing');
+};
 
 /** A sending reallocator's environment on Base, with placeholders for its secrets and vault. */
 const WRITER_ENV = {
@@ -24,18 +24,18 @@ const WRITER_ENV = {
   KERNEL_STATE_DIR: '/nonexistent',
   JOURNAL_RUN_CAP_BYTES: '1073741824',
   BUILD_REVISION: '0d58dd8e5',
-  BUILD_IMAGE_TAG: 'test'
-}
+  BUILD_IMAGE_TAG: 'test',
+};
 
 /**
  * The graph `src/index.ts` starts, from the same config, with its reads and callbacks stubbed;
  * backoff is a placeholder, since it never reaches the description.
  */
 const declared = () => {
-  const config = loadConfig(WRITER_ENV)
-  const logger = createLogger('error', { env: {} })
-  const account = reallocatorAccount(config)
-  const kernel = reallocatorKernel({ config, account, logger })
+  const config = loadConfig(WRITER_ENV);
+  const logger = createLogger('error', { env: {} });
+  const account = reallocatorAccount(config);
+  const kernel = reallocatorKernel({ config, account, logger });
   return declareReallocator({
     kernel: kernel.live,
     world: { vaults: config.vaultWhitelist, fetchVaults: unused },
@@ -47,9 +47,9 @@ const declared = () => {
     runId: 'run',
     maxReservations: TRANSACTION_KERNEL_RESERVATIONS,
     onHead: () => {},
-    logger
-  }).graph
-}
+    logger,
+  }).graph;
+};
 
 describe('the reallocator graph', () => {
   it('is the one GRAPH.md lists', async () => {
@@ -57,8 +57,8 @@ describe('the reallocator graph', () => {
       graphMarkdown(describeGraph(declared()), {
         declaration: './src/graph.ts',
         fixture: './test/graph-listing.test.ts',
-        spec: '../../framework/engine/SPEC.md'
-      })
-    ).toMatchFileSnapshot('../GRAPH.md')
-  })
-})
+        spec: '../../framework/engine/SPEC.md',
+      }),
+    ).toMatchFileSnapshot('../GRAPH.md');
+  });
+});

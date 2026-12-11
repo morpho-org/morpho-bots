@@ -195,12 +195,13 @@ carries trailing bytes ("refuses %s").
 
 ## 5. Midnight redemption
 
-`midnightOffersValidator`, id `midnight-offers`, version 5, is specified in
+`midnightOffersValidator`, id `midnight-offers`, version 6, is specified in
 [kernel SPEC §9.2](../kernel/SPEC.md#92-midnight-offers), except for this rule, which version 3
-added, and the options in §6, which version 5 added. Version 5 reads every case recorded under
-versions 2, 3 and 4 the same way, so it accepts ledgers recorded under any of them ("accepts ledgers
-recorded under versions 2, 3 and 4"). Without options, its readings are checked against the
-version 4 recording, which holds every one of those cases ("reads as recorded under"). Assumes
+added, and the options in §6, which version 5 added. Version 6 only adds a refusal of a buy capped
+in assets at the cancellation sentinel (kernel SPEC §9.2; "refuses %s": a buy capped in assets at
+the cancellation sentinel), and reads every case recorded under versions 2 to 5 the same way, so
+it accepts ledgers recorded under any of them ("accepts ledgers recorded under versions 2 to 5").
+Without options, its readings are checked against the version 6 recording, which holds every one of those cases ("reads as recorded under"). Assumes
 Midnight `withdraw(Market market, uint256 units, address onBehalf, address receiver)`
 as encoded by `@repo/contracts` and `@morpho-org/midnight-sdk`. It takes `units` from the
 position's `credit` and from the market's `withdrawable` and `totalUnits`, and transfers `units` of
@@ -236,10 +237,11 @@ to any target but this chain's Midnight ("refuses %s"). The quoter's signer poli
 
 ## 6. Midnight offers: Blue callback and inflows to the signer
 
-Version 5 of `midnightOffersValidator` takes two options, each optional and independent of the other
-("binds each option on its own"). Without either, it reads every case as version 4 did, and its
-replay takes the version 4 recording as its reference ("reads as recorded under", "accepts ledgers
-recorded under versions 2, 3 and 4"). Assumes Midnight's `take` and `BlueBuyCallback.onBuy`
+Since version 5, `midnightOffersValidator` takes two options, each optional and independent of the
+other ("binds each option on its own"). Without either, it reads every case as §5 describes. With
+them, its replay takes the version 5 recording as its reference, since version 6 reads every
+recorded callback-funded case the same way ("reads as recorded under"). The sentinel refusal of §5
+binds a callback-funded buy too. Assumes Midnight's `take` and `BlueBuyCallback.onBuy`
 as summarized in
 [kernel SPEC §9.2](../kernel/SPEC.md#92-midnight-offers), and Blue's `MarketParams` tuple as
 `marketParamsAbi` in `@morpho-org/morpho-ts` 2.10.0 encodes it (review).

@@ -1,18 +1,18 @@
-import type { Address, Client, Hex } from 'viem'
+import type { Address, Client, Hex } from 'viem';
 
-import { tryCatch } from '@repo/utils'
-import { call } from 'viem/actions'
+import { tryCatch } from '@repo/utils';
+import { call } from 'viem/actions';
 
-import { isCallRevert } from './revert.utils'
+import { isCallRevert } from './revert.utils';
 
 export type SimulateResult = {
   /**
    * `ok` — the call succeeds from this EOA, safe to broadcast. `revert` — the EVM reverted it, do not
    * send. Callers gate on `ok` only; the domain meaning of a revert belongs at the call site.
    */
-  status: 'ok' | 'revert'
-  reason?: string
-}
+  status: 'ok' | 'revert';
+  reason?: string;
+};
 
 /**
  * Simulates one transaction as an `eth_call` from `eoa`, byte-for-byte what would be broadcast
@@ -23,20 +23,20 @@ export type SimulateResult = {
  */
 export const simulateCall = async (
   client: Client,
-  params: { eoa: Address; to: Address; data: Hex; value?: bigint }
+  params: { eoa: Address; to: Address; data: Hex; value?: bigint },
 ): Promise<SimulateResult> => {
   const { error } = await tryCatch(
     call(client, {
       account: params.eoa,
       to: params.to,
       data: params.data,
-      value: params.value ?? 0n
-    })
-  )
-  if (!error) return { status: 'ok' }
-  if (!isCallRevert(error)) throw error
-  return { status: 'revert', reason: error.shortMessage }
-}
+      value: params.value ?? 0n,
+    }),
+  );
+  if (!error) return { status: 'ok' };
+  if (!isCallRevert(error)) throw error;
+  return { status: 'revert', reason: error.shortMessage };
+};
 
 /**
  * Simulates the liquidation's `Executor.exec_606BaXt(...)` calldata as an `eth_call` from the
@@ -53,11 +53,11 @@ export const simulateCall = async (
  */
 export const simulateLiquidationExec = (
   client: Client,
-  params: { executooor: Address; eoa: Address; data: Hex; value?: bigint }
+  params: { executooor: Address; eoa: Address; data: Hex; value?: bigint },
 ): Promise<SimulateResult> =>
   simulateCall(client, {
     eoa: params.eoa,
     to: params.executooor,
     data: params.data,
-    value: params.value
-  })
+    value: params.value,
+  });

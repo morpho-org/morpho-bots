@@ -1,35 +1,35 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import type { LadderDebtConfig } from './debt-ceiling'
-import type { MaturityPremiumConfig } from './maturity-premium'
-import type { RateRange } from './rate-range'
+import type { LadderDebtConfig } from './debt-ceiling';
+import type { MaturityPremiumConfig } from './maturity-premium';
+import type { RateRange } from './rate-range';
 
-import { LadderConfigurationError } from '../errors'
-import { isBytes32 } from './bytes32'
-import { CROSS_BOOK_CLEARANCE_BPS } from './cross-book'
-import { frozenCopy } from './frozen-copy'
-import { borrowingOpen } from './market-maturity'
+import { LadderConfigurationError } from '../errors';
+import { isBytes32 } from './bytes32';
+import { CROSS_BOOK_CLEARANCE_BPS } from './cross-book';
+import { frozenCopy } from './frozen-copy';
+import { borrowingOpen } from './market-maturity';
 import {
   hasAttainableMaturityPremiumBps,
   highestReachableMaturityPremiumBps,
   maturityPremiumConfigIssue,
-  resolveMaturityPremiumBps
-} from './maturity-premium'
-import { violatedRateBound } from './rate-range'
+  resolveMaturityPremiumBps,
+} from './maturity-premium';
+import { violatedRateBound } from './rate-range';
 
-const WEIGHT_SCALE_BPS = 10_000n
-const bigintAbs = (value: bigint) => (value < 0n ? -value : value)
-const bigintMin = (left: bigint, right: bigint) => (left < right ? left : right)
-const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right)
+const WEIGHT_SCALE_BPS = 10_000n;
+const bigintAbs = (value: bigint) => (value < 0n ? -value : value);
+const bigintMin = (left: bigint, right: bigint) => (left < right ? left : right);
+const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right);
 
 /**
  * Highest supported rung count per ladder side.
  * @remarks A two-sided ladder at this limit creates 1,024 offers, a height-10 tree. This remains
  * comfortably below the Midnight SDK's height-20 tree limit while bounding local allocation.
  */
-const MAX_LADDER_RUNG_COUNT = 512
+const MAX_LADDER_RUNG_COUNT = 512;
 /** Longest interval the runtime timer accepts; loop and cooldown intervals share it. */
-export const MAX_MONITOR_INTERVAL_SECONDS = 2_147_483
+export const MAX_MONITOR_INTERVAL_SECONDS = 2_147_483;
 
 /**
  * Raises every lend (higher-side) rate with the face credit held in the market.
@@ -38,50 +38,50 @@ export const MAX_MONITOR_INTERVAL_SECONDS = 2_147_483
  */
 export type InventorySkewConfig = {
   /** Face credit above `neutralCredit` that raises lend rates by one `stepBps`. */
-  unitsPerStep: bigint
+  unitsPerStep: bigint;
   /** Face credit held with no skew; defaults to zero. */
-  neutralCredit?: bigint
+  neutralCredit?: bigint;
   /** Highest skew applied, in basis points. */
-  maxSkewBps?: bigint
-}
+  maxSkewBps?: bigint;
+};
 
 /** Static shape, inventory and offer floors, cadence, and hard rate range for one ladder market. */
 export type LadderConfig = {
-  marketId: Hex
-  quotePremiumBps: bigint
+  marketId: Hex;
+  quotePremiumBps: bigint;
   /** Optional premium function of time to maturity added on top of `quotePremiumBps`. */
-  maturityPremium?: MaturityPremiumConfig
-  spreadBps: bigint
-  stepBps: bigint
-  rungCount: number
-  sizeSkewBps: bigint
+  maturityPremium?: MaturityPremiumConfig;
+  spreadBps: bigint;
+  stepBps: bigint;
+  rungCount: number;
+  sizeSkewBps: bigint;
   /** Zero makes the ladder {@link isLendOnlyLadder}. */
-  lowerRateBudgetAssets: bigint
-  higherRateBudgetAssets: bigint
-  targetMarketExposureAssets: bigint
-  maximumTotalExposureAssets: bigint
-  minimumOfferAssets: bigint
-  groupMode: 'shared-rung' | 'per-book'
-  loopIntervalSeconds: number
+  lowerRateBudgetAssets: bigint;
+  higherRateBudgetAssets: bigint;
+  targetMarketExposureAssets: bigint;
+  maximumTotalExposureAssets: bigint;
+  minimumOfferAssets: bigint;
+  groupMode: 'shared-rung' | 'per-book';
+  loopIntervalSeconds: number;
   /** Seconds one side waits between replacements a third-party crossing triggered. */
-  bookCrossedCooldownSeconds: number
-  movementToleranceBps: bigint
-  minimumRateBps: bigint
-  maximumRateBps: bigint
-  inventorySkew?: InventorySkewConfig
+  bookCrossedCooldownSeconds: number;
+  movementToleranceBps: bigint;
+  minimumRateBps: bigint;
+  maximumRateBps: bigint;
+  inventorySkew?: InventorySkewConfig;
   /** Present only on loan-as-collateral markets whose sells may borrow. */
-  debt?: LadderDebtConfig
+  debt?: LadderDebtConfig;
   /**
    * Present only on a member of the one lend budget its ladder block shares across markets; see
    * {@link SHARED_LEND_BUDGET_FIELDS} for what members agree on.
    */
-  sharedLendBudget?: true
+  sharedLendBudget?: true;
   /**
    * Block timestamp, in seconds, before which every buy expires; the market buys nothing and only
    * resells the credit it holds while {@link isSellOnly}.
    */
-  sellOnlyFrom?: bigint
-}
+  sellOnlyFrom?: bigint;
+};
 
 /** Fields every {@link LadderConfig.sharedLendBudget} member must set to the same value. */
 export const SHARED_LEND_BUDGET_FIELDS = [
@@ -89,18 +89,18 @@ export const SHARED_LEND_BUDGET_FIELDS = [
   'sizeSkewBps',
   'higherRateBudgetAssets',
   'minimumOfferAssets',
-  'maximumTotalExposureAssets'
-] as const
+  'maximumTotalExposureAssets',
+] as const;
 
-declare const validLadderConfig: unique symbol
+declare const validLadderConfig: unique symbol;
 /** A {@link LadderConfig} that passed {@link validateLadderConfig}, its only producer. */
-export type ValidLadderConfig = Readonly<LadderConfig> & { readonly [validLadderConfig]: true }
+export type ValidLadderConfig = Readonly<LadderConfig> & { readonly [validLadderConfig]: true };
 
 /**
  * Whether a third party crosses this strategy's resting ladder on one side, and whether the
  * configured rate window can still clear it.
  */
-export type LadderBookSideCrossing = { crossed: boolean; clearable: boolean }
+export type LadderBookSideCrossing = { crossed: boolean; clearable: boolean };
 
 /**
  * Fresh inventory by rate side plus exposure-increasing lend capacity for one ladder market.
@@ -134,28 +134,28 @@ export type LadderBookSideCrossing = { crossed: boolean; clearable: boolean }
  * then zero, so it quotes no higher side and no shared buy.
  */
 export type LadderMarketState = {
-  lowerRateCapacityAssets?: bigint
-  higherRateCapacityAssets?: bigint
-  targetMarketCapacityAssets?: bigint
-  maximumTotalCapacityAssets?: bigint
-  bootstrapBuyRateBps?: bigint
-  bookCrossing?: { lower: LadderBookSideCrossing; higher: LadderBookSideCrossing }
-  cashBalanceAssets?: bigint
+  lowerRateCapacityAssets?: bigint;
+  higherRateCapacityAssets?: bigint;
+  targetMarketCapacityAssets?: bigint;
+  maximumTotalCapacityAssets?: bigint;
+  bootstrapBuyRateBps?: bigint;
+  bookCrossing?: { lower: LadderBookSideCrossing; higher: LadderBookSideCrossing };
+  cashBalanceAssets?: bigint;
   /** The callback's supply in its Blue Market, and that market's liquidity; only with a callback. */
-  parkedAssets?: bigint
-  parkedLiquidityAssets?: bigint
-  creditAssets?: bigint
-  otherMarketCreditAssets?: bigint
-  reservedAssets?: bigint
-  marketReservedAssets?: bigint
-  maturityTimestamp?: bigint
-  observedTimestamp?: bigint
-  minimumOfferUnits?: bigint
-  withdrawnSides?: readonly LadderWithdrawnSide[]
-  debtAssets?: bigint
-  debtCeilingAssets?: bigint
-  sellOnly?: true
-}
+  parkedAssets?: bigint;
+  parkedLiquidityAssets?: bigint;
+  creditAssets?: bigint;
+  otherMarketCreditAssets?: bigint;
+  reservedAssets?: bigint;
+  marketReservedAssets?: bigint;
+  maturityTimestamp?: bigint;
+  observedTimestamp?: bigint;
+  minimumOfferUnits?: bigint;
+  withdrawnSides?: readonly LadderWithdrawnSide[];
+  debtAssets?: bigint;
+  debtCeilingAssets?: bigint;
+  sellOnly?: true;
+};
 
 /**
  * A ladder side withdrawn because no aligned tick encoded its rates, at the snapshot or the
@@ -163,33 +163,33 @@ export type LadderMarketState = {
  * @remarks Tick rounding moves with time to maturity, so a range that holds a tick at one block can
  * hold none at the next; the other side still publishes.
  */
-export type LadderWithdrawnSide = 'lower' | 'higher'
+export type LadderWithdrawnSide = 'lower' | 'higher';
 
 /**
  * One exact domain rung before protocol-specific tick and buy/sell conversion.
  * @remarks `assets` is face credit, published as the offer's `maxUnits`.
  */
 export type LadderRung = {
-  index: number
-  rateBps: bigint
-  assets: bigint
-}
+  index: number;
+  rateBps: bigint;
+  assets: bigint;
+};
 
 /** Complete desired lower/higher quote set at one retained or fresh center. */
 export type LadderQuoteSet = {
-  marketId: Hex
-  centerRateBps: bigint
-  referenceObservationId?: string
-  groupMode: LadderConfig['groupMode']
-  lower: readonly LadderRung[]
-  higher: readonly LadderRung[]
+  marketId: Hex;
+  centerRateBps: bigint;
+  referenceObservationId?: string;
+  groupMode: LadderConfig['groupMode'];
+  lower: readonly LadderRung[];
+  higher: readonly LadderRung[];
   /** Inventory skew added to every higher rung before the range check; absent means zero. */
-  higherSkewBps?: bigint
+  higherSkewBps?: bigint;
   /** Sells may borrow past credit; absent means every sell is reduce-only. */
-  debtCapable?: true
-}
+  debtCapable?: true;
+};
 
-type LadderOfferCapInput = Pick<LadderQuoteSet, 'groupMode' | 'lower' | 'higher'>
+type LadderOfferCapInput = Pick<LadderQuoteSet, 'groupMode' | 'lower' | 'higher'>;
 
 /**
  * Resolves the protocol `maxUnits` written onto every ladder offer.
@@ -201,83 +201,83 @@ type LadderOfferCapInput = Pick<LadderQuoteSet, 'groupMode' | 'lower' | 'higher'
  */
 export const offerCapsByRung = (quote: LadderOfferCapInput) => {
   const resolveSide = (rungs: readonly LadderRung[]) => {
-    if (quote.groupMode === 'shared-rung') return rungs.map(rung => rung.assets)
-    const sideTotal = rungs.reduce((total, rung) => total + rung.assets, 0n)
-    return rungs.map(() => sideTotal)
-  }
-  return { lower: resolveSide(quote.lower), higher: resolveSide(quote.higher) }
-}
+    if (quote.groupMode === 'shared-rung') return rungs.map((rung) => rung.assets);
+    const sideTotal = rungs.reduce((total, rung) => total + rung.assets, 0n);
+    return rungs.map(() => sideTotal);
+  };
+  return { lower: resolveSide(quote.lower), higher: resolveSide(quote.higher) };
+};
 
 type GenerateLadderParameters = {
-  config: ValidLadderConfig
-  referenceRateBps: bigint
-  capacities?: LadderMarketState
-  retainedCenterRateBps?: bigint
-  secondsToMaturity?: bigint
-}
+  config: ValidLadderConfig;
+  referenceRateBps: bigint;
+  capacities?: LadderMarketState;
+  retainedCenterRateBps?: bigint;
+  secondsToMaturity?: bigint;
+};
 
-const minimum = (values: readonly bigint[]) => values.reduce(bigintMin)
+const minimum = (values: readonly bigint[]) => values.reduce(bigintMin);
 
 const positive = (value: bigint, field: string) => {
-  if (value <= 0n) throw new LadderConfigurationError(field, 'must be positive')
-}
+  if (value <= 0n) throw new LadderConfigurationError(field, 'must be positive');
+};
 
 const nonnegative = (value: bigint, field: string) => {
-  if (value < 0n) throw new LadderConfigurationError(field, 'must not be negative')
-}
+  if (value < 0n) throw new LadderConfigurationError(field, 'must not be negative');
+};
 
 const safePositive = (value: number, field: string) => {
   if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new LadderConfigurationError(field, 'must be a positive safe integer')
+    throw new LadderConfigurationError(field, 'must be a positive safe integer');
   }
-}
+};
 
 const rungWeights = (config: LadderConfig) =>
   Array.from(
     { length: config.rungCount },
-    (_, index) => WEIGHT_SCALE_BPS + BigInt(index) * config.sizeSkewBps
-  )
+    (_, index) => WEIGHT_SCALE_BPS + BigInt(index) * config.sizeSkewBps,
+  );
 
 const allocateBudget = (budget: bigint, weights: readonly bigint[], minimumOfferSize: bigint) => {
-  const fundedRungCount = Number(minimum([BigInt(weights.length), budget / minimumOfferSize]))
-  const fundedWeights = weights.slice(0, fundedRungCount)
-  if (fundedWeights.length === 0) return []
+  const fundedRungCount = Number(minimum([BigInt(weights.length), budget / minimumOfferSize]));
+  const fundedWeights = weights.slice(0, fundedRungCount);
+  if (fundedWeights.length === 0) return [];
 
-  const reservedAssets = minimumOfferSize * BigInt(fundedWeights.length)
-  const weightedAssets = budget - reservedAssets
-  const totalWeight = fundedWeights.reduce((sum, weight) => sum + weight, 0n)
+  const reservedAssets = minimumOfferSize * BigInt(fundedWeights.length);
+  const weightedAssets = budget - reservedAssets;
+  const totalWeight = fundedWeights.reduce((sum, weight) => sum + weight, 0n);
   const allocations = fundedWeights.map(
-    weight => minimumOfferSize + (weightedAssets * weight) / totalWeight
-  )
-  const allocated = allocations.reduce((sum, allocation) => sum + allocation, 0n)
-  allocations[allocations.length - 1] = (allocations.at(-1) ?? 0n) + budget - allocated
-  return allocations
-}
+    (weight) => minimumOfferSize + (weightedAssets * weight) / totalWeight,
+  );
+  const allocated = allocations.reduce((sum, allocation) => sum + allocation, 0n);
+  allocations[allocations.length - 1] = (allocations.at(-1) ?? 0n) + budget - allocated;
+  return allocations;
+};
 
 const sideBudget = (configured: bigint, capacity: bigint | undefined) => {
-  if (capacity === undefined) return configured
-  nonnegative(capacity, 'capacityAssets')
-  return minimum([configured, capacity])
-}
+  if (capacity === undefined) return configured;
+  nonnegative(capacity, 'capacityAssets');
+  return minimum([configured, capacity]);
+};
 
 const aggregateBudget = (config: LadderConfig, capacities: LadderMarketState) => {
-  const values = [config.targetMarketExposureAssets, config.maximumTotalExposureAssets]
+  const values = [config.targetMarketExposureAssets, config.maximumTotalExposureAssets];
   for (const capacity of [
     capacities.targetMarketCapacityAssets,
-    capacities.maximumTotalCapacityAssets
+    capacities.maximumTotalCapacityAssets,
   ]) {
     if (capacity !== undefined) {
-      nonnegative(capacity, 'capacityAssets')
-      values.push(capacity)
+      nonnegative(capacity, 'capacityAssets');
+      values.push(capacity);
     }
   }
-  return minimum(values)
-}
+  return minimum(values);
+};
 
 const clearedSellRateBps = (rate: bigint, bootstrapBuyRateBps: bigint | undefined) =>
   bootstrapBuyRateBps === undefined
     ? rate
-    : bigintMin(rate, bootstrapBuyRateBps - CROSS_BOOK_CLEARANCE_BPS)
+    : bigintMin(rate, bootstrapBuyRateBps - CROSS_BOOK_CLEARANCE_BPS);
 
 /**
  * Whether a ladder quotes lend buys only, configured as a zero `lowerRateBudgetAssets`.
@@ -287,10 +287,10 @@ const clearedSellRateBps = (rate: bigint, bootstrapBuyRateBps: bigint | undefine
  * higher side alone; credit it buys is held to maturity.
  */
 export const isLendOnlyLadder = (config: Pick<LadderConfig, 'lowerRateBudgetAssets'>) =>
-  config.lowerRateBudgetAssets === 0n
+  config.lowerRateBudgetAssets === 0n;
 
 /** The Midnight API's `min_duration` on every chain: it refuses an offer that lives less. */
-const MINIMUM_OFFER_LIFE_SECONDS = 300n
+const MINIMUM_OFFER_LIFE_SECONDS = 300n;
 
 /**
  * Whether a ladder market posts no buy at one block timestamp.
@@ -300,7 +300,7 @@ const MINIMUM_OFFER_LIFE_SECONDS = 300n
  * the ladder posts lives at least that long before it expires, the second before `sellOnlyFrom`.
  */
 export const isSellOnly = (sellOnlyFrom: bigint | undefined, timestamp: bigint) =>
-  sellOnlyFrom !== undefined && timestamp + MINIMUM_OFFER_LIFE_SECONDS >= sellOnlyFrom
+  sellOnlyFrom !== undefined && timestamp + MINIMUM_OFFER_LIFE_SECONDS >= sellOnlyFrom;
 
 /**
  * Whether a `sellOnlyFrom` comes at least {@link MINIMUM_OFFER_LIFE_SECONDS} before maturity.
@@ -310,50 +310,50 @@ export const isSellOnly = (sellOnlyFrom: bigint | undefined, timestamp: bigint) 
  * still repost sells, which expire at maturity, that the API accepts.
  */
 export const sellOnlyFromLeavesOfferLife = (sellOnlyFrom: bigint, maturity: bigint) =>
-  sellOnlyFrom + MINIMUM_OFFER_LIFE_SECONDS <= maturity
+  sellOnlyFrom + MINIMUM_OFFER_LIFE_SECONDS <= maturity;
 
 const assertSideBudgetsCoverOfferFloor = (config: LadderConfig) => {
   if (!isLendOnlyLadder(config) && config.lowerRateBudgetAssets < config.minimumOfferAssets) {
     throw new LadderConfigurationError(
       'lowerRateBudgetAssets',
-      'must be zero or at least minimumOfferAssets'
-    )
+      'must be zero or at least minimumOfferAssets',
+    );
   }
   if (config.higherRateBudgetAssets < config.minimumOfferAssets) {
     throw new LadderConfigurationError(
       'higherRateBudgetAssets',
-      'must be at least minimumOfferAssets'
-    )
+      'must be at least minimumOfferAssets',
+    );
   }
-}
+};
 
 const assertDebtLimit = (config: LadderConfig) => {
-  if (config.debt === undefined) return
-  positive(config.debt.maximumDebtUnits, 'debt.maximumDebtUnits')
-  const stop = config.debt.stopBorrowingBeforeMaturitySeconds
+  if (config.debt === undefined) return;
+  positive(config.debt.maximumDebtUnits, 'debt.maximumDebtUnits');
+  const stop = config.debt.stopBorrowingBeforeMaturitySeconds;
   if (!Number.isSafeInteger(stop) || stop < 0) {
     throw new LadderConfigurationError(
       'debt.stopBorrowingBeforeMaturitySeconds',
-      'must be a non-negative safe integer'
-    )
+      'must be a non-negative safe integer',
+    );
   }
   if (isLendOnlyLadder(config)) {
-    throw new LadderConfigurationError('debt', 'requires a nonzero lowerRateBudgetAssets')
+    throw new LadderConfigurationError('debt', 'requires a nonzero lowerRateBudgetAssets');
   }
   if (config.sellOnlyFrom !== undefined) {
-    throw new LadderConfigurationError('debt', 'cannot be set with sellOnlyFrom')
+    throw new LadderConfigurationError('debt', 'cannot be set with sellOnlyFrom');
   }
-}
+};
 
 const assertSharedLendBudgetMember = (config: LadderConfig) => {
-  if (!config.sharedLendBudget) return
+  if (!config.sharedLendBudget) return;
   if (config.groupMode !== 'shared-rung') {
-    throw new LadderConfigurationError('groupMode', 'must be shared-rung with sharedLendBudget')
+    throw new LadderConfigurationError('groupMode', 'must be shared-rung with sharedLendBudget');
   }
   if (config.debt !== undefined) {
-    throw new LadderConfigurationError('debt', 'cannot be set with sharedLendBudget')
+    throw new LadderConfigurationError('debt', 'cannot be set with sharedLendBudget');
   }
-}
+};
 
 /**
  * Validates one complete static ladder shape before any provider read.
@@ -364,89 +364,89 @@ const assertSharedLendBudgetMember = (config: LadderConfig) => {
  * @remarks Pure validation; it performs no environment, provider, logging, or publication access.
  */
 export const validateLadderConfig = <Config extends LadderConfig>(input: Config) => {
-  const config = frozenCopy(input)
+  const config = frozenCopy(input);
   if (!isBytes32(config.marketId)) {
-    throw new LadderConfigurationError('marketId', 'must be a 0x-prefixed bytes32 hex value')
+    throw new LadderConfigurationError('marketId', 'must be a 0x-prefixed bytes32 hex value');
   }
   if (config.maturityPremium !== undefined) {
-    const issue = maturityPremiumConfigIssue(config.maturityPremium)
-    if (issue) throw new LadderConfigurationError(issue.field, issue.reason)
+    const issue = maturityPremiumConfigIssue(config.maturityPremium);
+    if (issue) throw new LadderConfigurationError(issue.field, issue.reason);
   }
-  positive(config.spreadBps, 'spreadBps')
+  positive(config.spreadBps, 'spreadBps');
   if (config.spreadBps % 2n !== 0n) {
-    throw new LadderConfigurationError('spreadBps', 'must be even')
+    throw new LadderConfigurationError('spreadBps', 'must be even');
   }
-  positive(config.stepBps, 'stepBps')
-  safePositive(config.rungCount, 'rungCount')
+  positive(config.stepBps, 'stepBps');
+  safePositive(config.rungCount, 'rungCount');
   if (config.rungCount > MAX_LADDER_RUNG_COUNT) {
-    throw new LadderConfigurationError('rungCount', `must not exceed ${MAX_LADDER_RUNG_COUNT}`)
+    throw new LadderConfigurationError('rungCount', `must not exceed ${MAX_LADDER_RUNG_COUNT}`);
   }
-  nonnegative(config.lowerRateBudgetAssets, 'lowerRateBudgetAssets')
-  positive(config.higherRateBudgetAssets, 'higherRateBudgetAssets')
-  positive(config.targetMarketExposureAssets, 'targetMarketExposureAssets')
-  positive(config.maximumTotalExposureAssets, 'maximumTotalExposureAssets')
-  positive(config.minimumOfferAssets, 'minimumOfferAssets')
-  assertSideBudgetsCoverOfferFloor(config)
-  assertDebtLimit(config)
+  nonnegative(config.lowerRateBudgetAssets, 'lowerRateBudgetAssets');
+  positive(config.higherRateBudgetAssets, 'higherRateBudgetAssets');
+  positive(config.targetMarketExposureAssets, 'targetMarketExposureAssets');
+  positive(config.maximumTotalExposureAssets, 'maximumTotalExposureAssets');
+  positive(config.minimumOfferAssets, 'minimumOfferAssets');
+  assertSideBudgetsCoverOfferFloor(config);
+  assertDebtLimit(config);
   if (config.targetMarketExposureAssets > config.maximumTotalExposureAssets) {
     throw new LadderConfigurationError(
       'targetMarketExposureAssets',
-      'must not exceed maximumTotalExposureAssets'
-    )
+      'must not exceed maximumTotalExposureAssets',
+    );
   }
   if (config.groupMode !== 'shared-rung' && config.groupMode !== 'per-book') {
-    throw new LadderConfigurationError('groupMode', 'must be shared-rung or per-book')
+    throw new LadderConfigurationError('groupMode', 'must be shared-rung or per-book');
   }
-  assertSharedLendBudgetMember(config)
-  if (config.sellOnlyFrom !== undefined) positive(config.sellOnlyFrom, 'sellOnlyFrom')
-  safePositive(config.loopIntervalSeconds, 'loopIntervalSeconds')
+  assertSharedLendBudgetMember(config);
+  if (config.sellOnlyFrom !== undefined) positive(config.sellOnlyFrom, 'sellOnlyFrom');
+  safePositive(config.loopIntervalSeconds, 'loopIntervalSeconds');
   if (config.loopIntervalSeconds > MAX_MONITOR_INTERVAL_SECONDS) {
     throw new LadderConfigurationError(
       'loopIntervalSeconds',
-      `must not exceed ${MAX_MONITOR_INTERVAL_SECONDS}`
-    )
+      `must not exceed ${MAX_MONITOR_INTERVAL_SECONDS}`,
+    );
   }
-  safePositive(config.bookCrossedCooldownSeconds, 'bookCrossedCooldownSeconds')
+  safePositive(config.bookCrossedCooldownSeconds, 'bookCrossedCooldownSeconds');
   if (config.bookCrossedCooldownSeconds > MAX_MONITOR_INTERVAL_SECONDS) {
     throw new LadderConfigurationError(
       'bookCrossedCooldownSeconds',
-      `must not exceed ${MAX_MONITOR_INTERVAL_SECONDS}`
-    )
+      `must not exceed ${MAX_MONITOR_INTERVAL_SECONDS}`,
+    );
   }
-  nonnegative(config.movementToleranceBps, 'movementToleranceBps')
-  nonnegative(config.minimumRateBps, 'minimumRateBps')
-  positive(config.maximumRateBps, 'maximumRateBps')
+  nonnegative(config.movementToleranceBps, 'movementToleranceBps');
+  nonnegative(config.minimumRateBps, 'minimumRateBps');
+  positive(config.maximumRateBps, 'maximumRateBps');
   if (config.minimumRateBps >= config.maximumRateBps) {
-    throw new LadderConfigurationError('minimumRateBps', 'must be less than maximumRateBps')
+    throw new LadderConfigurationError('minimumRateBps', 'must be less than maximumRateBps');
   }
   if (config.inventorySkew !== undefined) {
-    const { unitsPerStep, neutralCredit, maxSkewBps } = config.inventorySkew
-    positive(unitsPerStep, 'inventorySkew.unitsPerStep')
-    if (neutralCredit !== undefined) nonnegative(neutralCredit, 'inventorySkew.neutralCredit')
+    const { unitsPerStep, neutralCredit, maxSkewBps } = config.inventorySkew;
+    positive(unitsPerStep, 'inventorySkew.unitsPerStep');
+    if (neutralCredit !== undefined) nonnegative(neutralCredit, 'inventorySkew.neutralCredit');
     if (maxSkewBps !== undefined) {
-      positive(maxSkewBps, 'inventorySkew.maxSkewBps')
+      positive(maxSkewBps, 'inventorySkew.maxSkewBps');
       if (maxSkewBps > config.maximumRateBps - config.minimumRateBps) {
         throw new LadderConfigurationError(
           'inventorySkew.maxSkewBps',
-          'must not exceed maximumRateBps minus minimumRateBps'
-        )
+          'must not exceed maximumRateBps minus minimumRateBps',
+        );
       }
     }
   }
-  const weights = rungWeights(config)
-  if (weights.some(weight => weight <= 0n)) {
-    throw new LadderConfigurationError('sizeSkewBps', 'every rung weight must be positive')
+  const weights = rungWeights(config);
+  if (weights.some((weight) => weight <= 0n)) {
+    throw new LadderConfigurationError('sizeSkewBps', 'every rung weight must be positive');
   }
-  const rungSpan = BigInt(config.rungCount - 1) * config.stepBps
-  const shapeWidth = isLendOnlyLadder(config) ? rungSpan : (config.spreadBps / 2n + rungSpan) * 2n
+  const rungSpan = BigInt(config.rungCount - 1) * config.stepBps;
+  const shapeWidth = isLendOnlyLadder(config) ? rungSpan : (config.spreadBps / 2n + rungSpan) * 2n;
   if (shapeWidth > config.maximumRateBps - config.minimumRateBps) {
     throw new LadderConfigurationError(
       'spreadBps',
-      'full ladder shape cannot fit in the hard range'
-    )
+      'full ladder shape cannot fit in the hard range',
+    );
   }
-  return config as Config & ValidLadderConfig
-}
+  return config as Config & ValidLadderConfig;
+};
 
 /**
  * Validates that the full ladder shape quoted at one exact reference can fit the hard range.
@@ -467,48 +467,48 @@ export const validateLadderConfig = <Config extends LadderConfig>(input: Config)
  */
 export const assertLadderShapeAtReference = (
   config: ValidLadderConfig,
-  referenceRateBps: bigint
+  referenceRateBps: bigint,
 ): void => {
-  const centerRateBps = referenceRateBps + config.quotePremiumBps
-  const outerOffsetBps = config.spreadBps / 2n + BigInt(config.rungCount - 1) * config.stepBps
+  const centerRateBps = referenceRateBps + config.quotePremiumBps;
+  const outerOffsetBps = config.spreadBps / 2n + BigInt(config.rungCount - 1) * config.stepBps;
   const highestCenterRateBps =
     config.maturityPremium === undefined
       ? centerRateBps
-      : centerRateBps + highestReachableMaturityPremiumBps(config.maturityPremium)
-  const lendOnly = isLendOnlyLadder(config)
-  const innerHigherOffsetBps = config.spreadBps / 2n
+      : centerRateBps + highestReachableMaturityPremiumBps(config.maturityPremium);
+  const lendOnly = isLendOnlyLadder(config);
+  const innerHigherOffsetBps = config.spreadBps / 2n;
   if (lendOnly && highestCenterRateBps + innerHigherOffsetBps < config.minimumRateBps) {
     throw new LadderConfigurationError(
       'higherRateBps',
-      'higher rung is outside the configured hard range'
-    )
+      'higher rung is outside the configured hard range',
+    );
   }
   if (!lendOnly && highestCenterRateBps - outerOffsetBps < config.minimumRateBps) {
     throw new LadderConfigurationError(
       'lowerRateBps',
-      'lower rung is outside the configured hard range'
-    )
+      'lower rung is outside the configured hard range',
+    );
   }
   if (centerRateBps + outerOffsetBps > config.maximumRateBps) {
     throw new LadderConfigurationError(
       'higherRateBps',
-      'higher rung is outside the configured hard range'
-    )
+      'higher rung is outside the configured hard range',
+    );
   }
   if (
     config.maturityPremium !== undefined &&
     !hasAttainableMaturityPremiumBps(
       config.maturityPremium,
       config.minimumRateBps - centerRateBps + (lendOnly ? -innerHigherOffsetBps : outerOffsetBps),
-      config.maximumRateBps - centerRateBps - outerOffsetBps
+      config.maximumRateBps - centerRateBps - outerOffsetBps,
     )
   ) {
     throw new LadderConfigurationError(
       'centerRateBps',
-      'must be attainable with the full shape inside the hard range'
-    )
+      'must be attainable with the full shape inside the hard range',
+    );
   }
-}
+};
 
 /**
  * Resolves the complete premium applied to the reference rate for one ladder center.
@@ -522,39 +522,39 @@ export const assertLadderShapeAtReference = (
  */
 export const effectiveLadderPremiumBps = (
   config: LadderConfig,
-  secondsToMaturity?: bigint
+  secondsToMaturity?: bigint,
 ): bigint => {
-  if (config.maturityPremium === undefined) return config.quotePremiumBps
+  if (config.maturityPremium === undefined) return config.quotePremiumBps;
   if (secondsToMaturity === undefined) {
-    throw new LadderConfigurationError('maturityPremium', 'requires a maturity observation')
+    throw new LadderConfigurationError('maturityPremium', 'requires a maturity observation');
   }
   return (
     config.quotePremiumBps + resolveMaturityPremiumBps(config.maturityPremium, secondsToMaturity)
-  )
-}
+  );
+};
 
 const resolveInventorySkew = (
   skew: InventorySkewConfig,
   stepBps: bigint,
-  creditAssets: bigint | undefined
+  creditAssets: bigint | undefined,
 ) => {
   if (typeof creditAssets !== 'bigint' || creditAssets < 0n) {
     throw new LadderConfigurationError(
       'inventorySkew',
-      'requires a non-negative credit observation'
-    )
+      'requires a non-negative credit observation',
+    );
   }
-  const neutralCredit = skew.neutralCredit ?? 0n
-  const excessCredit = creditAssets > neutralCredit ? creditAssets - neutralCredit : 0n
-  const unboundedBps = (stepBps * excessCredit) / skew.unitsPerStep
-  const clamped = skew.maxSkewBps !== undefined && unboundedBps > skew.maxSkewBps
+  const neutralCredit = skew.neutralCredit ?? 0n;
+  const excessCredit = creditAssets > neutralCredit ? creditAssets - neutralCredit : 0n;
+  const unboundedBps = (stepBps * excessCredit) / skew.unitsPerStep;
+  const clamped = skew.maxSkewBps !== undefined && unboundedBps > skew.maxSkewBps;
   return {
     skewBps: clamped ? skew.maxSkewBps! : unboundedBps,
     clamped,
     creditAssets,
-    neutralCredit
-  }
-}
+    neutralCredit,
+  };
+};
 
 /**
  * Resolves the basis points added to every higher (lend) rung for the face credit held.
@@ -567,17 +567,17 @@ const resolveInventorySkew = (
  */
 export const inventorySkewBps = (
   config: Pick<LadderConfig, 'stepBps' | 'inventorySkew'>,
-  creditAssets: bigint | undefined
+  creditAssets: bigint | undefined,
 ) =>
   config.inventorySkew === undefined
     ? 0n
-    : resolveInventorySkew(config.inventorySkew, config.stepBps, creditAssets).skewBps
+    : resolveInventorySkew(config.inventorySkew, config.stepBps, creditAssets).skewBps;
 
 const higherShapedRateBps = (
   config: LadderConfig,
   centerRateBps: bigint,
-  { index, skewBps }: { index: number; skewBps: bigint }
-) => centerRateBps + config.spreadBps / 2n + BigInt(index) * config.stepBps + skewBps
+  { index, skewBps }: { index: number; skewBps: bigint },
+) => centerRateBps + config.spreadBps / 2n + BigInt(index) * config.stepBps + skewBps;
 
 /**
  * Guardrail counts observed while generating one ladder side.
@@ -589,33 +589,33 @@ const higherShapedRateBps = (
  * below and above the range, present only when that group is non-empty.
  */
 export type LadderSideDiagnostics = {
-  configuredRungs: number
-  fundedRungs: number
-  omittedBelowMinimumRungs: number
-  omittedBelowMinimumAssets: bigint
-  lowestOmittedRateBps?: bigint
-  omittedAboveMaximumRungs: number
-  omittedAboveMaximumAssets: bigint
-  highestOmittedRateBps?: bigint
-  clearedRungs: number
-}
+  configuredRungs: number;
+  fundedRungs: number;
+  omittedBelowMinimumRungs: number;
+  omittedBelowMinimumAssets: bigint;
+  lowestOmittedRateBps?: bigint;
+  omittedAboveMaximumRungs: number;
+  omittedAboveMaximumAssets: bigint;
+  highestOmittedRateBps?: bigint;
+  clearedRungs: number;
+};
 
 /** Inventory skew applied to the higher side and the credit observation it was priced from. */
 export type LadderInventorySkewDiagnostics = {
-  inventorySkewBps: bigint
+  inventorySkewBps: bigint;
   /** Whether `maxSkewBps` bounded the skew. */
-  skewClamped: boolean
-  creditAssets: bigint
-  neutralCredit: bigint
-}
+  skewClamped: boolean;
+  creditAssets: bigint;
+  neutralCredit: bigint;
+};
 
 /** Guardrail counts for both sides of one generated quote set. */
 export type LadderDiagnostics = {
-  lower: LadderSideDiagnostics
-  higher: LadderSideDiagnostics
+  lower: LadderSideDiagnostics;
+  higher: LadderSideDiagnostics;
   /** Present only when the market configures an inventory skew. */
-  inventorySkew?: LadderInventorySkewDiagnostics
-}
+  inventorySkew?: LadderInventorySkewDiagnostics;
+};
 
 /**
  * Generates one ladder quote set alongside the guardrail counts that shaped it.
@@ -628,41 +628,41 @@ export type LadderDiagnostics = {
  * reaching into this pure module; see {@link generateLadder} for the generation contract.
  */
 export const generateLadderWithDiagnostics = (
-  parameters: GenerateLadderParameters
+  parameters: GenerateLadderParameters,
 ): { quote: LadderQuoteSet; diagnostics: LadderDiagnostics } => {
   const {
     config,
     referenceRateBps,
     capacities = {},
     retainedCenterRateBps,
-    secondsToMaturity
-  } = parameters
-  const effectivePremiumBps = effectiveLadderPremiumBps(config, secondsToMaturity)
-  const centerRateBps = retainedCenterRateBps ?? referenceRateBps + effectivePremiumBps
+    secondsToMaturity,
+  } = parameters;
+  const effectivePremiumBps = effectiveLadderPremiumBps(config, secondsToMaturity);
+  const centerRateBps = retainedCenterRateBps ?? referenceRateBps + effectivePremiumBps;
   const skew =
     config.inventorySkew === undefined
       ? undefined
-      : resolveInventorySkew(config.inventorySkew, config.stepBps, capacities.creditAssets)
-  const higherSkewBps = skew?.skewBps ?? 0n
-  const weights = rungWeights(config)
-  const minimumOfferSize = capacities.minimumOfferUnits ?? config.minimumOfferAssets
-  positive(minimumOfferSize, 'minimumOfferUnits')
-  const lowerBudget = sideBudget(config.lowerRateBudgetAssets, capacities.lowerRateCapacityAssets)
+      : resolveInventorySkew(config.inventorySkew, config.stepBps, capacities.creditAssets);
+  const higherSkewBps = skew?.skewBps ?? 0n;
+  const weights = rungWeights(config);
+  const minimumOfferSize = capacities.minimumOfferUnits ?? config.minimumOfferAssets;
+  positive(minimumOfferSize, 'minimumOfferUnits');
+  const lowerBudget = sideBudget(config.lowerRateBudgetAssets, capacities.lowerRateCapacityAssets);
   const higherBudget = minimum([
     sideBudget(config.higherRateBudgetAssets, capacities.higherRateCapacityAssets),
-    aggregateBudget(config, capacities)
-  ])
-  const lowerAllocations = allocateBudget(lowerBudget, weights, minimumOfferSize)
-  const higherAllocations = allocateBudget(higherBudget, weights, minimumOfferSize)
-  const halfSpread = config.spreadBps / 2n
+    aggregateBudget(config, capacities),
+  ]);
+  const lowerAllocations = allocateBudget(lowerBudget, weights, minimumOfferSize);
+  const higherAllocations = allocateBudget(higherBudget, weights, minimumOfferSize);
+  const halfSpread = config.spreadBps / 2n;
   const rateRange: RateRange = {
     minimumRateBps: config.minimumRateBps,
-    maximumRateBps: config.maximumRateBps
-  }
+    maximumRateBps: config.maximumRateBps,
+  };
   const buildRungs = (
     side: 'lower' | 'higher',
     allocations: readonly bigint[],
-    range: RateRange
+    range: RateRange,
   ) => {
     const diagnostics: LadderSideDiagnostics = {
       configuredRungs: side === 'lower' && isLendOnlyLadder(config) ? 0 : config.rungCount,
@@ -671,45 +671,45 @@ export const generateLadderWithDiagnostics = (
       omittedBelowMinimumAssets: 0n,
       omittedAboveMaximumRungs: 0,
       omittedAboveMaximumAssets: 0n,
-      clearedRungs: 0
-    }
+      clearedRungs: 0,
+    };
     const rungs = allocations.flatMap((assets, index) => {
-      if (assets === 0n) return []
+      if (assets === 0n) return [];
       const shapedRateBps =
         side === 'lower'
           ? centerRateBps - halfSpread - BigInt(index) * config.stepBps
-          : higherShapedRateBps(config, centerRateBps, { index, skewBps: higherSkewBps })
+          : higherShapedRateBps(config, centerRateBps, { index, skewBps: higherSkewBps });
       const rateBps =
         side === 'lower'
           ? clearedSellRateBps(shapedRateBps, capacities.bootstrapBuyRateBps)
-          : shapedRateBps
-      diagnostics.fundedRungs += 1
-      if (rateBps !== shapedRateBps) diagnostics.clearedRungs += 1
-      const violated = violatedRateBound(rateBps, range)
+          : shapedRateBps;
+      diagnostics.fundedRungs += 1;
+      if (rateBps !== shapedRateBps) diagnostics.clearedRungs += 1;
+      const violated = violatedRateBound(rateBps, range);
       if (violated === 'minimum') {
-        diagnostics.omittedBelowMinimumRungs += 1
-        diagnostics.omittedBelowMinimumAssets += assets
+        diagnostics.omittedBelowMinimumRungs += 1;
+        diagnostics.omittedBelowMinimumAssets += assets;
         diagnostics.lowestOmittedRateBps = bigintMin(
           diagnostics.lowestOmittedRateBps ?? rateBps,
-          rateBps
-        )
-        return []
+          rateBps,
+        );
+        return [];
       }
       if (violated === 'maximum') {
-        diagnostics.omittedAboveMaximumRungs += 1
-        diagnostics.omittedAboveMaximumAssets += assets
+        diagnostics.omittedAboveMaximumRungs += 1;
+        diagnostics.omittedAboveMaximumAssets += assets;
         diagnostics.highestOmittedRateBps = bigintMax(
           diagnostics.highestOmittedRateBps ?? rateBps,
-          rateBps
-        )
-        return []
+          rateBps,
+        );
+        return [];
       }
-      return [{ index, rateBps, assets }]
-    })
-    return { rungs, diagnostics }
-  }
-  const lower = buildRungs('lower', lowerAllocations, rateRange)
-  const higher = buildRungs('higher', higherAllocations, rateRange)
+      return [{ index, rateBps, assets }];
+    });
+    return { rungs, diagnostics };
+  };
+  const lower = buildRungs('lower', lowerAllocations, rateRange);
+  const higher = buildRungs('higher', higherAllocations, rateRange);
   return {
     quote: {
       marketId: config.marketId,
@@ -718,7 +718,7 @@ export const generateLadderWithDiagnostics = (
       lower: lower.rungs,
       higher: higher.rungs,
       ...(skew === undefined ? {} : { higherSkewBps }),
-      ...(borrowingOpen(config.debt, capacities) ? { debtCapable: true as const } : {})
+      ...(borrowingOpen(config.debt, capacities) ? { debtCapable: true as const } : {}),
     },
     diagnostics: {
       lower: lower.diagnostics,
@@ -730,12 +730,12 @@ export const generateLadderWithDiagnostics = (
               inventorySkewBps: skew.skewBps,
               skewClamped: skew.clamped,
               creditAssets: skew.creditAssets,
-              neutralCredit: skew.neutralCredit
-            }
-          })
-    }
-  }
-}
+              neutralCredit: skew.neutralCredit,
+            },
+          }),
+    },
+  };
+};
 
 /**
  * Generates exact lower/higher rates and deterministic bigint allocations for one market snapshot.
@@ -763,7 +763,7 @@ export const generateLadderWithDiagnostics = (
  * inventory. Use {@link generateLadderWithDiagnostics} when omissions must be observable.
  */
 export const generateLadder = (parameters: GenerateLadderParameters): LadderQuoteSet =>
-  generateLadderWithDiagnostics(parameters).quote
+  generateLadderWithDiagnostics(parameters).quote;
 
 /**
  * Determines whether a retained center must move after a fresh effective-center observation.
@@ -779,8 +779,8 @@ export const generateLadder = (parameters: GenerateLadderParameters): LadderQuot
 export const shouldRecenter = (
   activeCenterRateBps: bigint,
   effectiveCenterRateBps: bigint,
-  toleranceBps: bigint
+  toleranceBps: bigint,
 ) => {
-  nonnegative(toleranceBps, 'movementToleranceBps')
-  return bigintAbs(activeCenterRateBps - effectiveCenterRateBps) > toleranceBps
-}
+  nonnegative(toleranceBps, 'movementToleranceBps');
+  return bigintAbs(activeCenterRateBps - effectiveCenterRateBps) > toleranceBps;
+};

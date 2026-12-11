@@ -1,38 +1,38 @@
-import type { GraphBuilder, Keyed, Node, Stream } from '@repo/engine'
-import type { Fact, KernelRequest, KernelState, Plan } from '@repo/kernel'
+import type { GraphBuilder, Keyed, Node, Stream } from '@repo/engine';
+import type { Fact, KernelRequest, KernelState, Plan } from '@repo/kernel';
 
-import { emitTo, watch } from '@repo/engine'
-import { isChainFact } from '@repo/kernel'
+import { emitTo, watch } from '@repo/engine';
+import { isChainFact } from '@repo/kernel';
 
-import type { FactNode, FactReading, KernelDomain } from './act'
+import type { FactNode, FactReading, KernelDomain } from './act';
 
-import { advance, factOf } from './act'
-import { acceptsNewWork } from './view'
+import { advance, factOf } from './act';
+import { acceptsNewWork } from './view';
 
 /** An advance the workflow sent the kernel: a parked plan's next stage, on facts read at `block`. */
-export type WorkflowEvent = Readonly<{ intentId: string; stage: number; block: number }>
+export type WorkflowEvent = Readonly<{ intentId: string; stage: number; block: number }>;
 
 /** What the workflow reads of a plan the kernel parks at a stage boundary. */
 type Parked = Readonly<
   Pick<Plan, 'intentId' | 'cursor' | 'evidence' | 'lastInclusion' | 'validUntil' | 'decision'>
->
+>;
 
 type Workflow = Readonly<{
-  parked: readonly Parked[]
-  accepting: boolean
-  facts: Readonly<Record<string, Keyed<unknown>>>
+  parked: readonly Parked[];
+  accepting: boolean;
+  facts: Readonly<Record<string, Keyed<unknown>>>;
   /** Per parked plan, the fingerprint of the advance last sent for it. */
-  sent: Readonly<Record<string, string>>
-}>
+  sent: Readonly<Record<string, string>>;
+}>;
 
 export type WorkflowOptions<D extends string> = Readonly<{
-  domain: KernelDomain<D>
-  state: Node<KernelState>
+  domain: KernelDomain<D>;
+  state: Node<KernelState>;
   /** The fact nodes plans' evidence names. */
-  facts: readonly FactNode<NoInfer<D>>[]
+  facts: readonly FactNode<NoInfer<D>>[];
   /** Where advances go: a node the kernel takes as one of its `requests`, which this fold writes. */
-  requests: Stream<KernelRequest>
-}>
+  requests: Stream<KernelRequest>;
+}>;
 
 /**
  * The current reading of every fact `plan` rests on, if each still holds the version the plan was
@@ -42,23 +42,23 @@ export type WorkflowOptions<D extends string> = Readonly<{
 const freshEvidence = <D extends string>(
   workflow: Workflow,
   nodes: readonly FactNode<D>[],
-  plan: Parked
+  plan: Parked,
 ): readonly FactReading<D>[] | undefined => {
-  const facts = plan.evidence ?? []
-  if (facts.length === 0) return undefined
+  const facts = plan.evidence ?? [];
+  if (facts.length === 0) return undefined;
   const read = facts.map((fact: Fact) => {
-    const node = nodes.find(candidate => fact.id.startsWith(`${candidate.id}/`))
-    if (node === undefined) return undefined
-    const current = factOf(node, workflow.facts[node.id], fact.id.slice(node.id.length + 1))
-    if (current?.fact.version !== fact.version || current.expiry === undefined) return undefined
-    const stale = isChainFact(current.fact) && current.fact.basis.block < (plan.lastInclusion ?? 0)
-    return stale ? undefined : current
-  })
-  return read.every(current => current !== undefined) ? read : undefined
-}
+    const node = nodes.find((candidate) => fact.id.startsWith(`${candidate.id}/`));
+    if (node === undefined) return undefined;
+    const current = factOf(node, workflow.facts[node.id], fact.id.slice(node.id.length + 1));
+    if (current?.fact.version !== fact.version || current.expiry === undefined) return undefined;
+    const stale = isChainFact(current.fact) && current.fact.basis.block < (plan.lastInclusion ?? 0);
+    return stale ? undefined : current;
+  });
+  return read.every((current) => current !== undefined) ? read : undefined;
+};
 
 const parkedOf = (state: KernelState | undefined): readonly Parked[] =>
-  Object.values(state?.plans ?? {}).flatMap(plan =>
+  Object.values(state?.plans ?? {}).flatMap((plan) =>
     plan.status === 'executing' && plan.phase === 'awaiting-advance'
       ? [
           {
@@ -67,11 +67,11 @@ const parkedOf = (state: KernelState | undefined): readonly Parked[] =>
             ...(plan.evidence !== undefined && { evidence: plan.evidence }),
             ...(plan.lastInclusion !== undefined && { lastInclusion: plan.lastInclusion }),
             ...(plan.validUntil !== undefined && { validUntil: plan.validUntil }),
-            ...(plan.decision !== undefined && { decision: plan.decision })
-          }
+            ...(plan.decision !== undefined && { decision: plan.decision }),
+          },
         ]
-      : []
-  )
+      : [],
+  );
 
 /**
  * Advances each plan the kernel parks at a stage boundary once every fact its evidence names reads
@@ -83,63 +83,63 @@ const parkedOf = (state: KernelState | undefined): readonly Parked[] =>
 export const declareWorkflow = <D extends string>(
   g: GraphBuilder,
   id: string,
-  options: WorkflowOptions<D>
+  options: WorkflowOptions<D>,
 ) => {
-  const events = g.node<WorkflowEvent>(`${id}.events`)
-  const { requests } = options
+  const events = g.node<WorkflowEvent>(`${id}.events`);
+  const { requests } = options;
 
   const advances = (workflow: Workflow) => {
-    const emit = []
-    const sent: Record<string, string> = {}
+    const emit = [];
+    const sent: Record<string, string> = {};
     for (const plan of workflow.parked) {
-      const evidence = freshEvidence(workflow, options.facts, plan)
+      const evidence = freshEvidence(workflow, options.facts, plan);
       if (evidence === undefined) {
         if (workflow.sent[plan.intentId] !== undefined)
-          sent[plan.intentId] = workflow.sent[plan.intentId]!
-        continue
+          sent[plan.intentId] = workflow.sent[plan.intentId]!;
+        continue;
       }
       const sending = JSON.stringify([
         plan.cursor,
-        evidence.map(({ fact, expiry }) => [fact, expiry])
-      ])
-      sent[plan.intentId] = sending
-      if (workflow.sent[plan.intentId] === sending) continue
+        evidence.map(({ fact, expiry }) => [fact, expiry]),
+      ]);
+      sent[plan.intentId] = sending;
+      if (workflow.sent[plan.intentId] === sending) continue;
       const request = advance(options.domain, {
         intentId: plan.intentId,
         stage: plan.cursor,
         restsOn: evidence,
         ...(plan.lastInclusion !== undefined && { readAt: plan.lastInclusion }),
         ...(plan.validUntil !== undefined && { validUntil: plan.validUntil }),
-        ...(plan.decision && { decision: plan.decision })
-      })
+        ...(plan.decision && { decision: plan.decision }),
+      });
       emit.push(
         emitTo(requests, request),
-        emitTo(events, { intentId: plan.intentId, stage: plan.cursor, block: request.basisBlock })
-      )
+        emitTo(events, { intentId: plan.intentId, stage: plan.cursor, block: request.basisBlock }),
+      );
     }
-    return { state: { ...workflow, sent }, emit }
-  }
+    return { state: { ...workflow, sent }, emit };
+  };
 
   const state = g.fold(id, {
     reads: {
       kernel: watch(options.state),
-      ...Object.fromEntries(options.facts.map((node, i) => [`fact${i}`, watch(node)]))
+      ...Object.fromEntries(options.facts.map((node, i) => [`fact${i}`, watch(node)])),
     },
     emits: [requests, events],
     initial: { parked: [], accepting: false, facts: {}, sent: {} },
     applyInput: (workflow, input) => {
       if (input.from === 'kernel') {
-        const kernel = input.value.value
-        const accepting = kernel !== undefined && acceptsNewWork(kernel)
-        const sent = accepting && !workflow.accepting ? {} : workflow.sent
-        return { state: { ...workflow, parked: parkedOf(kernel), accepting, sent } }
+        const kernel = input.value.value;
+        const accepting = kernel !== undefined && acceptsNewWork(kernel);
+        const sent = accepting && !workflow.accepting ? {} : workflow.sent;
+        return { state: { ...workflow, parked: parkedOf(kernel), accepting, sent } };
       }
-      const node = options.facts[Number(String(input.from).slice(4))]!
-      const keyed = (input.value as { value?: Keyed<unknown> }).value
-      const { [node.id]: _, ...facts } = workflow.facts
-      return { state: { ...workflow, facts: keyed ? { ...facts, [node.id]: keyed } : facts } }
+      const node = options.facts[Number(String(input.from).slice(4))]!;
+      const keyed = (input.value as { value?: Keyed<unknown> }).value;
+      const { [node.id]: _, ...facts } = workflow.facts;
+      return { state: { ...workflow, facts: keyed ? { ...facts, [node.id]: keyed } : facts } };
     },
-    afterInputs: advances
-  })
-  return { state, events }
-}
+    afterInputs: advances,
+  });
+  return { state, events };
+};

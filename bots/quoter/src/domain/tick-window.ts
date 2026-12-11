@@ -1,12 +1,12 @@
-import { TickLib } from '@morpho-org/midnight-sdk'
-import { MathLib, Time } from '@morpho-org/morpho-ts'
+import { TickLib } from '@morpho-org/midnight-sdk';
+import { MathLib, Time } from '@morpho-org/morpho-ts';
 
-import type { RateRange } from './rate-range'
+import type { RateRange } from './rate-range';
 
-import { violatedRateBound } from './rate-range'
+import { violatedRateBound } from './rate-range';
 
-const YEAR_SECONDS = Time.s.from.y(1n)
-const BPS_WAD = MathLib.WAD / 10_000n
+const YEAR_SECONDS = Time.s.from.y(1n);
+const BPS_WAD = MathLib.WAD / 10_000n;
 
 /**
  * Inclusive aligned-tick range whose encoded rates stay inside the configured hard rate bounds.
@@ -14,12 +14,12 @@ const BPS_WAD = MathLib.WAD / 10_000n
  * `highestTick` the minimum rate. An absent side leaves that direction unbounded.
  */
 export type TickWindow = {
-  lowestTick?: bigint
-  highestTick?: bigint
-}
+  lowestTick?: bigint;
+  highestTick?: bigint;
+};
 
 /** Lowest tick the protocol encodes; `TickLib.priceToTick` never returns a negative tick. */
-export const LOWEST_TICK = 0n
+export const LOWEST_TICK = 0n;
 
 /**
  * Rounds a tick up onto the market's tick spacing.
@@ -28,7 +28,7 @@ export const LOWEST_TICK = 0n
  * @returns The lowest aligned tick at or above `tick`.
  */
 export const alignTickUp = (tick: bigint, spacing: bigint) =>
-  ((tick + spacing - 1n) / spacing) * spacing
+  ((tick + spacing - 1n) / spacing) * spacing;
 
 /**
  * Rounds a tick down onto the market's tick spacing.
@@ -36,7 +36,7 @@ export const alignTickUp = (tick: bigint, spacing: bigint) =>
  * @param spacing - Market tick spacing; must be positive.
  * @returns The highest aligned tick at or below `tick`.
  */
-export const alignTickDown = (tick: bigint, spacing: bigint) => (tick / spacing) * spacing
+export const alignTickDown = (tick: bigint, spacing: bigint) => (tick / spacing) * spacing;
 
 /**
  * Converts an annual rate into the lowest spacing-aligned tick whose price covers the rate.
@@ -47,19 +47,19 @@ export const alignTickDown = (tick: bigint, spacing: bigint) => (tick / spacing)
  * @throws SDK validation errors for a negative rate, an exhausted maturity, or invalid spacing.
  */
 export const alignedRateTick = (rateBps: bigint, timeToMaturity: bigint, tickSpacing: bigint) => {
-  const periodRateWad = (rateBps * BPS_WAD * timeToMaturity) / YEAR_SECONDS
-  return TickLib.priceToTick(TickLib.rateToPrice(periodRateWad), tickSpacing)
-}
+  const periodRateWad = (rateBps * BPS_WAD * timeToMaturity) / YEAR_SECONDS;
+  return TickLib.priceToTick(TickLib.rateToPrice(periodRateWad), tickSpacing);
+};
 
 type RateTickParameters = {
-  minimumRateBps?: bigint
-  maximumRateBps?: bigint
-  timeToMaturity: bigint
-  tickSpacing: bigint
-}
+  minimumRateBps?: bigint;
+  maximumRateBps?: bigint;
+  timeToMaturity: bigint;
+  tickSpacing: bigint;
+};
 
 const encodesRateAbove = (tick: bigint, rateBps: bigint, timeToMaturity: bigint) =>
-  TickLib.tickToPrice(tick) === 0n || TickLib.tickToApr(tick, timeToMaturity) > rateBps * BPS_WAD
+  TickLib.tickToPrice(tick) === 0n || TickLib.tickToApr(tick, timeToMaturity) > rateBps * BPS_WAD;
 
 /**
  * Derives the aligned-tick window equivalent to a configured inclusive hard rate range.
@@ -72,27 +72,27 @@ const encodesRateAbove = (tick: bigint, rateBps: bigint, timeToMaturity: bigint)
  * every tick inside the window encodes an APR within the bounds exactly, however coarse the spacing.
  */
 export const rateTickWindow = (parameters: RateTickParameters): TickWindow => {
-  const { minimumRateBps, maximumRateBps, timeToMaturity, tickSpacing } = parameters
-  let lowestTick: bigint | undefined
+  const { minimumRateBps, maximumRateBps, timeToMaturity, tickSpacing } = parameters;
+  let lowestTick: bigint | undefined;
   if (maximumRateBps !== undefined) {
-    const aligned = alignedRateTick(maximumRateBps, timeToMaturity, tickSpacing)
+    const aligned = alignedRateTick(maximumRateBps, timeToMaturity, tickSpacing);
     lowestTick = encodesRateAbove(aligned, maximumRateBps, timeToMaturity)
       ? aligned + tickSpacing
-      : aligned
+      : aligned;
   }
-  let highestTick: bigint | undefined
+  let highestTick: bigint | undefined;
   if (minimumRateBps !== undefined) {
-    const aligned = alignedRateTick(minimumRateBps, timeToMaturity, tickSpacing)
+    const aligned = alignedRateTick(minimumRateBps, timeToMaturity, tickSpacing);
     highestTick =
       TickLib.tickToApr(aligned, timeToMaturity) >= minimumRateBps * BPS_WAD
         ? aligned
-        : aligned - tickSpacing
+        : aligned - tickSpacing;
   }
   return {
     ...(lowestTick === undefined ? {} : { lowestTick }),
-    ...(highestTick === undefined ? {} : { highestTick })
-  }
-}
+    ...(highestTick === undefined ? {} : { highestTick }),
+  };
+};
 
 /**
  * Reports whether a bounded window contains no aligned tick.
@@ -102,7 +102,7 @@ export const rateTickWindow = (parameters: RateTickParameters): TickWindow => {
 export const isEmptyTickWindow = (window: TickWindow) =>
   window.lowestTick !== undefined &&
   window.highestTick !== undefined &&
-  window.lowestTick > window.highestTick
+  window.lowestTick > window.highestTick;
 
 /**
  * Applies {@link violatedRateBound} to an exact encoded APR at full precision.
@@ -114,8 +114,8 @@ export const isEmptyTickWindow = (window: TickWindow) =>
 export const isAprWadInRange = (aprWad: bigint, range: RateRange) =>
   violatedRateBound(aprWad, {
     minimumRateBps: range.minimumRateBps * BPS_WAD,
-    maximumRateBps: range.maximumRateBps * BPS_WAD
-  }) === undefined
+    maximumRateBps: range.maximumRateBps * BPS_WAD,
+  }) === undefined;
 
 /**
  * Encodes an admissible rate at an aligned tick whose APR stays inside the same bounds.
@@ -129,15 +129,15 @@ export const isAprWadInRange = (aprWad: bigint, range: RateRange) =>
 export const admissibleRateTick = (
   rateBps: bigint,
   parameters: RateTickParameters,
-  window: TickWindow
+  window: TickWindow,
 ) => {
   const bound = violatedRateBound(rateBps, {
     minimumRateBps: parameters.minimumRateBps ?? rateBps,
-    maximumRateBps: parameters.maximumRateBps ?? rateBps
-  })
-  if (bound !== undefined) return undefined
-  const tick = alignedRateTick(rateBps, parameters.timeToMaturity, parameters.tickSpacing)
-  if (window.lowestTick !== undefined && tick < window.lowestTick) return window.lowestTick
-  if (window.highestTick !== undefined && tick > window.highestTick) return window.highestTick
-  return tick
-}
+    maximumRateBps: parameters.maximumRateBps ?? rateBps,
+  });
+  if (bound !== undefined) return undefined;
+  const tick = alignedRateTick(rateBps, parameters.timeToMaturity, parameters.tickSpacing);
+  if (window.lowestTick !== undefined && tick < window.lowestTick) return window.lowestTick;
+  if (window.highestTick !== undefined && tick > window.highestTick) return window.highestTick;
+  return tick;
+};

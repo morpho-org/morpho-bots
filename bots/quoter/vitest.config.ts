@@ -1,9 +1,9 @@
-import { fileURLToPath } from 'node:url'
-import soltag from 'soltag/vite'
-import { loadEnv } from 'vite'
-import { defineConfig } from 'vitest/config'
+import { fileURLToPath } from 'node:url';
+import soltag from 'soltag/vite';
+import { loadEnv } from 'vite';
+import { defineConfig } from 'vitest/config';
 
-const BOT_DIR = fileURLToPath(new URL('.', import.meta.url))
+const BOT_DIR = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   plugins: [soltag({ solc: { optimizer: { enabled: true, runs: 200 } } })],
@@ -18,7 +18,7 @@ export default defineConfig({
     env: {
       QUOTER_BOT_BUILD_REVISION: 'abcdef0123456789',
       QUOTER_BOT_BUILD_IMAGE_TAG: 'test-deployment',
-      ...loadEnv('test', BOT_DIR, '')
-    }
-  }
-})
+      ...loadEnv('test', BOT_DIR, ''),
+    },
+  },
+});

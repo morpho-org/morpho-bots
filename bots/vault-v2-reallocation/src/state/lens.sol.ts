@@ -1,9 +1,9 @@
-import type { InputMarketParams } from '@morpho-org/blue-sdk'
-import type { Address, Client, Hex, Transport } from 'viem'
+import type { InputMarketParams } from '@morpho-org/blue-sdk';
+import type { Address, Client, Hex, Transport } from 'viem';
 
-import { blockTagAt } from '@repo/kit'
-import { type BatchLensTransportType, readDeploylessBatchLens } from '@repo/utils'
-import { sol, solFile } from 'soltag'
+import { blockTagAt } from '@repo/kit';
+import { type BatchLensTransportType, readDeploylessBatchLens } from '@repo/utils';
+import { sol, solFile } from 'soltag';
 
 // Read against one pinned block. STATICCALL requires read-only accrual via `borrowRateView`.
 // Vault V2's `totalAssets()` supplies the transaction's first-accrual relative-cap basis.
@@ -286,61 +286,61 @@ contract VaultV2ReallocationLens {
     o.collateralCap = _caps(vault, keccak256(abi.encode("collateralToken", params.collateralToken)));
   }
 }
-`
+`;
 
 /** One vault to read, plus the EOA whose `isAllocator` bit is wanted alongside its snapshot. */
-type LensInput = { vault: Address; eoa: Address }
+type LensInput = { vault: Address; eoa: Address };
 
 /** The decoded Solidity `CapsOut` struct. */
 export type LensCapsOut = {
-  absoluteCap: bigint
-  relativeCap: bigint
-  allocation: bigint
-}
+  absoluteCap: bigint;
+  relativeCap: bigint;
+  allocation: bigint;
+};
 
 /** The decoded Solidity `AdapterOut` struct; `kind` follows the lens's KIND_* constants. */
 export type LensAdapterOut = {
-  adapter: Address
-  kind: number
-}
+  adapter: Address;
+  kind: number;
+};
 
 /** The decoded Solidity `MarketOut` struct (uint* → bigint per viem). */
 export type LensMarketOut = {
-  id: Hex
-  capId: Hex
-  params: InputMarketParams
-  totalSupplyAssets: bigint
-  totalSupplyShares: bigint
-  totalBorrowAssets: bigint
-  cap: LensCapsOut
-  collateralCap: LensCapsOut
-  vaultAssets: bigint
+  id: Hex;
+  capId: Hex;
+  params: InputMarketParams;
+  totalSupplyAssets: bigint;
+  totalSupplyShares: bigint;
+  totalBorrowAssets: bigint;
+  cap: LensCapsOut;
+  collateralCap: LensCapsOut;
+  vaultAssets: bigint;
   /**
    * The IRM's **stored** rate at target, before accrual — only Blue calling `borrowRate` advances
    * it, which a read-only lens cannot do. `toVaultV2Data` finishes the advance with
    * `advanceRateAtTarget` from `@repo/utils`; nothing else should read this field raw.
    */
-  rateAtTargetStored: bigint
-  utilizationBefore: bigint
-  elapsed: bigint
-  vaultShares: bigint
-}
+  rateAtTargetStored: bigint;
+  utilizationBefore: bigint;
+  elapsed: bigint;
+  vaultShares: bigint;
+};
 
 /** The decoded Solidity `VaultOut` struct. */
 export type LensVaultOut = {
-  isVaultV2: boolean
-  isAllocator: boolean
-  totalAssets: bigint
-  idleAssets: bigint
-  adapters: readonly LensAdapterOut[]
-  adapterCap: LensCapsOut
-  markets: readonly LensMarketOut[]
-}
+  isVaultV2: boolean;
+  isAllocator: boolean;
+  totalAssets: bigint;
+  idleAssets: bigint;
+  adapters: readonly LensAdapterOut[];
+  adapterCap: LensCapsOut;
+  markets: readonly LensMarketOut[];
+};
 
-export const KIND_UNKNOWN = 0
+export const KIND_UNKNOWN = 0;
 
 /** The block a read is pinned to: by hash, so it can never answer from another fork, or by number. */
-export type ReadAt = Readonly<{ blockHash: Hex }> | Readonly<{ blockNumber: bigint }>
+export type ReadAt = Readonly<{ blockHash: Hex }> | Readonly<{ blockNumber: bigint }>;
 
 /**
  * Reads the reallocation lens for every vault in one deployless batch, pinned to `at` so the whole
@@ -355,21 +355,21 @@ export type ReadAt = Readonly<{ blockHash: Hex }> | Readonly<{ blockNumber: bigi
 export const readVaultV2Lens = async (
   client: Client<Transport<BatchLensTransportType>>,
   addresses: {
-    morpho: Address
-    adaptiveCurveIrm: Address
-    vaultV2Factory: Address
-    marketV1AdapterFactory: Address
-    marketV1AdapterV2Factory: Address
+    morpho: Address;
+    adaptiveCurveIrm: Address;
+    vaultV2Factory: Address;
+    marketV1AdapterFactory: Address;
+    marketV1AdapterV2Factory: Address;
   },
-  { vaults, at }: { vaults: readonly LensInput[]; at: ReadAt }
+  { vaults, at }: { vaults: readonly LensInput[]; at: ReadAt },
 ): Promise<Map<string, LensVaultOut>> => {
   const compiled = VaultV2ReallocationLens.with(
     addresses.morpho,
     addresses.adaptiveCurveIrm,
     addresses.vaultV2Factory,
     addresses.marketV1AdapterFactory,
-    addresses.marketV1AdapterV2Factory
-  )
+    addresses.marketV1AdapterV2Factory,
+  );
   // Leave gas adaptive until it is calibrated from observed `fixed_gas`, `item_gas_avg`, and
   // `item_gas_stddev`. Unseeded calls resize from page feedback; this costs extra rounds, not
   // coverage.
@@ -379,9 +379,9 @@ export const readVaultV2Lens = async (
       ...compiled,
       functionName: 'lens',
       args: vaults,
-      ...('blockHash' in at ? { blockTag: blockTagAt(at.blockHash) } : at)
+      ...('blockHash' in at ? { blockTag: blockTagAt(at.blockHash) } : at),
     },
     key: ({ vault }) => vault.toLowerCase(),
-    value: (_input, out): LensVaultOut => out
-  })
-}
+    value: (_input, out): LensVaultOut => out,
+  });
+};

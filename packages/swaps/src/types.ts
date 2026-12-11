@@ -1,17 +1,17 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
 // Pure types shared across the quoting layer and the bots' call encoders. This module has NO runtime
 // imports, so an encoder can `import type { Swap }` from here without creating a runtime cycle.
 
 /** A swap venue the operator can route a collateral through. */
-export type Venue = 'uniswap-v3' | '0x' | '1inch' | 'lifi' | 'liquidswap' | 'rialto'
+export type Venue = 'uniswap-v3' | '0x' | '1inch' | 'lifi' | 'liquidswap' | 'rialto';
 
 /**
  * Reads `tokenIn` decimals. Only decimal-denominated venues call it (LiquidSwap and Rialto, whose APIs
  * take a human-readable sell amount), so a base-unit venue never waits on the read. A venue that needs
  * it and finds it absent fails loud.
  */
-type TokenInDecimals = { tokenInDecimals?: () => Promise<number> }
+type TokenInDecimals = { tokenInDecimals?: () => Promise<number> };
 
 /**
  * Input to a venue's quote. Raw integer token units throughout — the protocol oracle price converts
@@ -20,20 +20,20 @@ type TokenInDecimals = { tokenInDecimals?: () => Promise<number> }
  * the loan token for the repay.
  */
 export type QuoteParameters = TokenInDecimals & {
-  chainId: number
-  tokenIn: Address // seized collateral
-  tokenOut: Address // loan token
-  amountIn: bigint // the seized collateral the Executor will hold — exactly `plan.seizedAssets` (seize-exact)
+  chainId: number;
+  tokenIn: Address; // seized collateral
+  tokenOut: Address; // loan token
+  amountIn: bigint; // the seized collateral the Executor will hold — exactly `plan.seizedAssets` (seize-exact)
   /**
    * Max output discount the venue may accept, in bps. **Derived**, not operator-set: the quoting layer
    * computes it from the liquidation's break-even output (`QuoteRequest.minAcceptableAmountOut`) so the
    * resulting floor is economic. Most venues accept only a percentage; the ones that take an absolute
    * minimum read {@link QuoteParameters.minAcceptableAmountOut} instead.
    */
-  slippageBps: number
-  executor: Address
+  slippageBps: number;
+  executor: Address;
   /** Oracle-priced expected output (no DEX slippage) — the no-route-quality reference. */
-  referenceAmountOut: bigint
+  referenceAmountOut: bigint;
   /**
    * The break-even output the quote must clear, in `tokenOut` units.
    *
@@ -42,8 +42,8 @@ export type QuoteParameters = TokenInDecimals & {
    * ABSOLUTE `minReturn` and so needs the value itself. A venue that can pass this straight through can
    * report the bound faithfully instead of reconstructing it — see {@link Swap.minOutSource}.
    */
-  minAcceptableAmountOut: bigint
-}
+  minAcceptableAmountOut: bigint;
+};
 
 /**
  * An executable swap, ready to drop into the Executor's callback queue. Venue-agnostic: the min-out
@@ -52,21 +52,21 @@ export type QuoteParameters = TokenInDecimals & {
  */
 export type Swap = {
   /** ERC20 `approve` target for `tokenIn`. */
-  spender: Address
+  spender: Address;
   /** Swap call target (often === spender). */
-  target: Address
+  target: Address;
   /** Native value to forward (0 for ERC20 → ERC20). */
-  value: bigint
+  value: bigint;
   /** Pre-built swap calldata; the min-out floor is already encoded inside it. */
-  callData: Hex
+  callData: Hex;
   /** How the onchain input amount is bound. */
   amountIn:
     | { source: 'balance'; offset: bigint } // splice the Executor's live `tokenIn` balance at `offset`
-    | { source: 'fixed'; value: bigint } // `callData` commits to `value`; do NOT splice
+    | { source: 'fixed'; value: bigint }; // `callData` commits to `value`; do NOT splice
   /** The venue's quoted output — route-quality check + logging. */
-  expectedAmountOut: bigint
+  expectedAmountOut: bigint;
   /** The min-out floor encoded in `callData` — logging/observability. */
-  amountOutMinimum: bigint
+  amountOutMinimum: bigint;
   /**
    * Whether {@link Swap.amountOutMinimum} is the floor the venue actually encoded in `callData`
    * (`'venue'`) or our own reconstruction of what it probably encoded (`'derived'`).
@@ -76,8 +76,8 @@ export type Swap = {
    * agrees, whatever the venue actually baked — so a caller enforcing a floor must reject `'derived'`
    * rather than trust it.
    */
-  minOutSource: 'venue' | 'derived'
-}
+  minOutSource: 'venue' | 'derived';
+};
 
 /**
  * Input to a venue's *indicative* price probe. A lighter cousin of {@link QuoteParameters}: no
@@ -86,14 +86,14 @@ export type Swap = {
  * across venues to rank them (see the venue selector), not checked against the oracle.
  */
 export type PriceParameters = TokenInDecimals & {
-  chainId: number
-  tokenIn: Address // sell token (collateral)
-  tokenOut: Address // buy token (loan)
-  amountIn: bigint // the sell size to price
-}
+  chainId: number;
+  tokenIn: Address; // sell token (collateral)
+  tokenOut: Address; // buy token (loan)
+  amountIn: bigint; // the sell size to price
+};
 
 /** A venue's indicative output for a {@link PriceParameters} probe — raw integer `tokenOut` units. */
-export type PriceQuote = { expectedAmountOut: bigint }
+export type PriceQuote = { expectedAmountOut: bigint };
 
 /**
  * One executable conversion call — a vault redeem, a PT redeem/swap, or a venue swap — ready for
@@ -102,24 +102,24 @@ export type PriceQuote = { expectedAmountOut: bigint }
  * encoder needs; amounts for observability and route-quality live on {@link SwapPlan}.
  */
 export type SwapStep = {
-  tokenIn: Address
-  tokenOut: Address
+  tokenIn: Address;
+  tokenOut: Address;
   /** Call target. */
-  target: Address
+  target: Address;
   /** Native value to forward (0 for ERC20 → ERC20). */
-  value: bigint
+  value: bigint;
   /** Pre-built calldata; any min-out floor is already encoded inside it. */
-  callData: Hex
+  callData: Hex;
   /** How the onchain input amount is bound — same binding union as {@link Swap.amountIn}. */
   amountIn:
     | { source: 'balance'; offset: bigint } // splice the Executor's live `tokenIn` balance at `offset`
-    | { source: 'fixed'; value: bigint } // `callData` commits to `value`; do NOT splice
+    | { source: 'fixed'; value: bigint }; // `callData` commits to `value`; do NOT splice
   /**
    * Approve `tokenIn` to this spender (zero-then-balance pair) before the call. Omitted when the
    * target burns the caller's own balance (ERC-4626 redeem).
    */
-  approvalSpender?: Address
-}
+  approvalSpender?: Address;
+};
 
 /**
  * The full sell path for one liquidation: ordered steps chaining `tokenIn` → `tokenOut` until the
@@ -135,12 +135,12 @@ export type SwapStep = {
  * found. `expectedAmountOut` and `amountOutMinimum` are then both the seized amount itself.
  */
 export type SwapPlan = {
-  steps: SwapStep[]
+  steps: SwapStep[];
   /** Final loan-token output, expected — route-quality + logging only. */
-  expectedAmountOut: bigint
+  expectedAmountOut: bigint;
   /** Final loan-token output, worst-case — logging/observability. */
-  amountOutMinimum: bigint
-}
+  amountOutMinimum: bigint;
+};
 
 /**
  * Why an executable quote could not be produced. Two classes, and callers must not conflate them:
@@ -156,7 +156,7 @@ export type QuoteFailureReason =
   | 'no_route'
   | 'api_error'
   | 'bad_route'
-  | 'floor_unmet'
+  | 'floor_unmet';
 
 /**
  * The result of resolving a swap for one liquidatable position:
@@ -179,5 +179,5 @@ export type QuoteOutcome = (
    * falls through venues, and each venue attempt may take a second pass to land its min-out floor.
    * Optional because only the multi-venue composer counts; treat an absent value as unknown, not 0.
    */
-  firmCalls?: number
-}
+  firmCalls?: number;
+};

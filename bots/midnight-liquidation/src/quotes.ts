@@ -1,21 +1,21 @@
-import type { Logger } from '@repo/kit'
+import type { Logger } from '@repo/kit';
 import type {
   QuoteOutcome,
   RateLimitedClient,
   Unwrapper,
   Venue,
   VenuePair,
-  VenueSelector
-} from '@repo/swaps'
-import type { Address } from 'viem'
+  VenueSelector,
+} from '@repo/swaps';
+import type { Address } from 'viem';
 
-import { composeMultiVenueQuoting, previewUnwrapChain } from '@repo/swaps'
-import { isAddressEqual } from 'viem'
+import { composeMultiVenueQuoting, previewUnwrapChain } from '@repo/swaps';
+import { isAddressEqual } from 'viem';
 
-import type { LiquidationPlan } from './sizing/plan'
-import type { LensOut } from './state/lens.sol'
+import type { LiquidationPlan } from './sizing/plan';
+import type { LensOut } from './state/lens.sol';
 
-import { expectedLoanOut } from './execution/swap-step'
+import { expectedLoanOut } from './execution/swap-step';
 
 /**
  * What separates one position's `(slot, mode)` alternatives in a log row, for `@repo/swaps`'
@@ -23,8 +23,8 @@ import { expectedLoanOut } from './execution/swap-step'
  */
 const candidateOf = (plan: LiquidationPlan) => ({
   collateralIndex: plan.collateralIndex,
-  postMaturityMode: plan.postMaturityMode
-})
+  postMaturityMode: plan.postMaturityMode,
+});
 
 /**
  * The Midnight-shaped adapter over `@repo/swaps`' {@link composeMultiVenueQuoting}: keeps the
@@ -41,22 +41,22 @@ const candidateOf = (plan: LiquidationPlan) => ({
  * the TTL-cached markets list and a vault share's off the memoized `asset()`.
  */
 export function composeQuoting(deps: {
-  httpClient: RateLimitedClient
-  selector: Pick<VenueSelector, 'refresh' | 'select' | 'decimalsOf'>
-  chainId: number
-  executor: Address
-  venues: readonly Venue[]
-  baseUrls: Partial<Record<Venue, string>>
-  maxRouteImpactBps: number
-  unwrappers: readonly Unwrapper[]
-  excludeCollaterals: readonly Address[]
-  logger: Logger
+  httpClient: RateLimitedClient;
+  selector: Pick<VenueSelector, 'refresh' | 'select' | 'decimalsOf'>;
+  chainId: number;
+  executor: Address;
+  venues: readonly Venue[];
+  baseUrls: Partial<Record<Venue, string>>;
+  maxRouteImpactBps: number;
+  unwrappers: readonly Unwrapper[];
+  excludeCollaterals: readonly Address[];
+  logger: Logger;
 }): {
   quoteFor: (
     plan: LiquidationPlan,
     out: LensOut,
-    context: Readonly<{ label: string; signal?: AbortSignal }>
-  ) => Promise<QuoteOutcome>
+    context: Readonly<{ label: string; signal?: AbortSignal }>,
+  ) => Promise<QuoteOutcome>;
   /**
    * The pair `collateral` is sold through for `loan`, through the same unwrap chain and operator
    * opt-out `quoteFor` applies, so the graph prices the pair the firm quote will really use. Its size
@@ -66,11 +66,11 @@ export function composeQuoting(deps: {
    * in the loan token, or an unwrap chain whose pair only a size-dependent resolve can name, which is
    * left to the preparation's firm quote. Callers read it as unknown route cost, never as free.
    */
-  resolvePair: (collateral: Address, loan: Address) => Promise<VenuePair | null>
+  resolvePair: (collateral: Address, loan: Address) => Promise<VenuePair | null>;
 } {
-  const { selector, excludeCollaterals, logger, executor, unwrappers, ...rest } = deps
+  const { selector, excludeCollaterals, logger, executor, unwrappers, ...rest } = deps;
   const excluded = (token: Address) =>
-    excludeCollaterals.some(candidate => isAddressEqual(candidate, token))
+    excludeCollaterals.some((candidate) => isAddressEqual(candidate, token));
   const { quoteFor: quoteRequest } = composeMultiVenueQuoting({
     ...rest,
     executor,
@@ -82,30 +82,30 @@ export function composeQuoting(deps: {
     refresh: selector.refresh,
     select: selector.select,
     decimalsOf: selector.decimalsOf,
-    logger
-  })
+    logger,
+  });
 
   return {
     async resolvePair(collateral, loan) {
-      if (excluded(collateral)) return null
-      const token = await previewUnwrapChain(unwrappers, { token: collateral, stopToken: loan })
-      return token === null || isAddressEqual(token, loan) ? null : { collateral: token, loan }
+      if (excluded(collateral)) return null;
+      const token = await previewUnwrapChain(unwrappers, { token: collateral, stopToken: loan });
+      return token === null || isAddressEqual(token, loan) ? null : { collateral: token, loan };
     },
 
     async quoteFor(plan, out, { label, signal }) {
-      const collateral = out.market.collateralParams[plan.collateralIndex]
+      const collateral = out.market.collateralParams[plan.collateralIndex];
       // `firmCalls: 0` explicitly: an absent count reads as UNKNOWN, and these paths provably spent
       // nothing (see {@link QuoteOutcome.firmCalls}).
-      if (!collateral) return { kind: 'no_config', firmCalls: 0 }
+      if (!collateral) return { kind: 'no_config', firmCalls: 0 };
       // The operator opt-out applies to the RAW collateral — midnight has no per-collateral config
       // file, so this is its escape hatch from the auto-unwrap path too.
       if (excluded(collateral.token)) {
         logger.info('quote.excluded_collateral', {
           id: label,
           ...candidateOf(plan),
-          collateral: collateral.token
-        })
-        return { kind: 'no_config', firmCalls: 0 }
+          collateral: collateral.token,
+        });
+        return { kind: 'no_config', firmCalls: 0 };
       }
 
       return quoteRequest({
@@ -119,8 +119,8 @@ export function composeQuoting(deps: {
         minAcceptableAmountOut: plan.impliedRepaidUnits,
         id: label,
         candidate: candidateOf(plan),
-        signal
-      })
-    }
-  }
+        signal,
+      });
+    },
+  };
 }

@@ -1,17 +1,17 @@
-import type { MonitoringEvent } from './monitoring-event'
+import type { MonitoringEvent } from './monitoring-event';
 
-import { setupMonitoringEvents } from './setup-monitoring.utils'
+import { setupMonitoringEvents } from './setup-monitoring.utils';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 
 const isSetupReport = (value: unknown) =>
-  isRecord(value) && typeof value.ready === 'boolean' && Array.isArray(value.checks)
+  isRecord(value) && typeof value.ready === 'boolean' && Array.isArray(value.checks);
 
 /** Reasons whose report names its own cause: a failed decision graph, or a kernel that could not clean up. */
-const SELF_CLASSIFIED = new Set(['graph-error', 'cleanup-failed'])
+const SELF_CLASSIFIED = new Set(['graph-error', 'cleanup-failed']);
 
 /**
  * Projects a terminal failure report into flat records explaining why the process is stopping.
@@ -26,16 +26,16 @@ const SELF_CLASSIFIED = new Set(['graph-error', 'cleanup-failed'])
  */
 export const terminalMonitoringEvents = (
   report: unknown,
-  errorName: string
+  errorName: string,
 ): readonly MonitoringEvent[] => {
   if (isSetupReport(report)) {
     return [
       { event: 'bot.failed', workflow: 'setup-check', reason: 'setup-failed', errorName },
-      ...setupMonitoringEvents(report as Parameters<typeof setupMonitoringEvents>[0])
-    ]
+      ...setupMonitoringEvents(report as Parameters<typeof setupMonitoringEvents>[0]),
+    ];
   }
-  if (!isRecord(report)) return [{ event: 'bot.failed', reason: 'unclassified', errorName }]
-  const reason = text(report.reason) ?? 'halted'
+  if (!isRecord(report)) return [{ event: 'bot.failed', reason: 'unclassified', errorName }];
+  const reason = text(report.reason) ?? 'halted';
   return [
     {
       event: 'bot.failed',
@@ -43,7 +43,7 @@ export const terminalMonitoringEvents = (
       errorName:
         text(report.cycleErrorName) ??
         (SELF_CLASSIFIED.has(reason) ? text(report.errorName) : undefined) ??
-        errorName
-    }
-  ]
-}
+        errorName,
+    },
+  ];
+};

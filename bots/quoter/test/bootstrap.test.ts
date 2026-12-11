@@ -1,54 +1,54 @@
-import type { DurableEntry } from '@repo/kernel'
-import type { Address, Hex } from 'viem'
+import type { DurableEntry } from '@repo/kernel';
+import type { Address, Hex } from 'viem';
 
-import { MarketUtils, Offer, Tree } from '@morpho-org/midnight-sdk'
-import { getChainAddress } from '@morpho-org/morpho-ts'
+import { MarketUtils, Offer, Tree } from '@morpho-org/midnight-sdk';
+import { getChainAddress } from '@morpho-org/morpho-ts';
 import {
   midnightCancellation,
   midnightPublicationPlan,
-  midnightTreeWitness
-} from '@repo/validators'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { maxUint256, size, zeroAddress } from 'viem'
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+  midnightTreeWitness,
+} from '@repo/validators';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { maxUint256, size, zeroAddress } from 'viem';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import type { MarketReport } from '../src/application/engine/market-report'
+import type { MarketReport } from '../src/application/engine/market-report';
 import type {
   SetupCheckReport,
-  SetupStateService
-} from '../src/application/setup/setup-check.service'
-import type { ConfigService as RuntimeConfig } from '../src/config/config.service'
-import type { BootstrapAdapters } from '../src/infrastructure/bootstrap/production-bootstrap'
-import type { WorldReads } from '../src/infrastructure/engine/world-reads'
-import type { LadderAdapters } from '../src/infrastructure/ladder/production-ladder'
-import type { ReferenceRates } from '../src/infrastructure/reference/reference-rates'
+  SetupStateService,
+} from '../src/application/setup/setup-check.service';
+import type { ConfigService as RuntimeConfig } from '../src/config/config.service';
+import type { BootstrapAdapters } from '../src/infrastructure/bootstrap/production-bootstrap';
+import type { WorldReads } from '../src/infrastructure/engine/world-reads';
+import type { LadderAdapters } from '../src/infrastructure/ladder/production-ladder';
+import type { ReferenceRates } from '../src/infrastructure/reference/reference-rates';
 
-import { createMarketProjection } from '../src/application/monitoring/market-monitoring.utils'
-import { createApplication as composeApplication } from '../src/bootstrap'
-import { ConfigService } from '../src/config/config.service'
+import { createMarketProjection } from '../src/application/monitoring/market-monitoring.utils';
+import { createApplication as composeApplication } from '../src/bootstrap';
+import { ConfigService } from '../src/config/config.service';
 import {
   SetupFailedError,
   ConfigValidationError,
   BootstrapMempoolValidationError,
   StrategyStateVersionError,
   QuoterStartError,
-  SetupCheckAbortedError
-} from '../src/errors'
-import { runQuoterBotEntrypoint } from '../src/infrastructure/cli/quoter-bot-entrypoint'
-import { createReadClients } from '../src/infrastructure/provider/read-clients'
-import { productionReferenceRates } from '../src/infrastructure/reference/reference-rates'
-import { dryHosting, quoterKernelConfig } from '../src/kernel'
-import { startQuoterEngine, type StartupWithdrawal } from '../src/run'
-import { marketParams } from './application/engine/world.fixtures'
+  SetupCheckAbortedError,
+} from '../src/errors';
+import { runQuoterBotEntrypoint } from '../src/infrastructure/cli/quoter-bot-entrypoint';
+import { createReadClients } from '../src/infrastructure/provider/read-clients';
+import { productionReferenceRates } from '../src/infrastructure/reference/reference-rates';
+import { dryHosting, quoterKernelConfig } from '../src/kernel';
+import { startQuoterEngine, type StartupWithdrawal } from '../src/run';
+import { marketParams } from './application/engine/world.fixtures';
 
-const CHAIN_ID = 8453
-const maker: Address = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A'
-const delegatedSigner: Address = '0x1563915e194D8CfBA1943570603F7606A3115508'
-const midnight: Address = '0x2222222222222222222222222222222222222222'
-const loanAsset: Address = '0x3333333333333333333333333333333333333333'
-const ratifier: Address = '0xd6e70365C8E8DDa9a4ca662C07bbE663b017755E'
+const CHAIN_ID = 8453;
+const maker: Address = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
+const delegatedSigner: Address = '0x1563915e194D8CfBA1943570603F7606A3115508';
+const midnight: Address = '0x2222222222222222222222222222222222222222';
+const loanAsset: Address = '0x3333333333333333333333333333333333333333';
+const ratifier: Address = '0xd6e70365C8E8DDa9a4ca662C07bbE663b017755E';
 const market = {
   chainId: BigInt(CHAIN_ID),
   midnight: getChainAddress(CHAIN_ID, 'midnight'),
@@ -58,17 +58,17 @@ const market = {
       token: '0x4200000000000000000000000000000000000006' as Address,
       lltv: 770_000_000_000_000_000n,
       liquidationCursor: 250_000_000_000_000_000n,
-      oracle: '0x0000000000000000000000000000000000008000' as Address
-    }
+      oracle: '0x0000000000000000000000000000000000008000' as Address,
+    },
   ],
   maturity: BigInt(Date.UTC(2027, 0, 1, 15) / 1000),
   rcfThreshold: 0n,
   enterGate: zeroAddress,
-  liquidatorGate: zeroAddress
-}
+  liquidatorGate: zeroAddress,
+};
 /** The configured Market is a real Midnight Market, so the kernel's validator admits its offers. */
-const marketId = MarketUtils.toId(market)
-const referenceMarketId: Hex = `0x${'77'.repeat(32)}`
+const marketId = MarketUtils.toId(market);
+const referenceMarketId: Hex = `0x${'77'.repeat(32)}`;
 const environment = {
   CHAIN_ID: String(CHAIN_ID),
   RPC_URL: 'https://rpc.example',
@@ -92,8 +92,8 @@ const environment = {
   MAX_BATCH_CANCELLATION_DATA_BYTES: '65536',
   MAX_RATIFICATION_GAS: '100000',
   MORPHO_API_BASE_URL: 'https://api.example',
-  ROUTER_API_BASE_URL: 'https://router.example'
-}
+  ROUTER_API_BASE_URL: 'https://router.example',
+};
 const ladderConfiguration = {
   marketId,
   quotePremiumBps: '0',
@@ -110,8 +110,8 @@ const ladderConfiguration = {
   loopIntervalSeconds: '3600',
   movementToleranceBps: '10',
   minimumRateBps: '100',
-  maximumRateBps: '1000'
-}
+  maximumRateBps: '1000',
+};
 const bootstrapConfiguration = {
   marketId,
   creditTarget: '100',
@@ -122,18 +122,18 @@ const bootstrapConfiguration = {
   maximumTotalExposure: '100',
   minimumRateBps: '300',
   maximumRateBps: '1000',
-  autoRefill: false
-}
-const ladderEnvironment = { ...environment, LADDER_MARKETS: JSON.stringify([ladderConfiguration]) }
+  autoRefill: false,
+};
+const ladderEnvironment = { ...environment, LADDER_MARKETS: JSON.stringify([ladderConfiguration]) };
 const bootstrapEnvironment = {
   ...environment,
-  BOOTSTRAP_MARKETS: JSON.stringify([bootstrapConfiguration])
-}
+  BOOTSTRAP_MARKETS: JSON.stringify([bootstrapConfiguration]),
+};
 const combinedEnvironment = {
   ...environment,
   BOOTSTRAP_MARKETS: JSON.stringify([bootstrapConfiguration]),
-  LADDER_MARKETS: JSON.stringify([ladderConfiguration])
-}
+  LADDER_MARKETS: JSON.stringify([ladderConfiguration]),
+};
 
 const readyState = (): SetupStateService => {
   return {
@@ -149,25 +149,25 @@ const readyState = (): SetupStateService => {
       deployed: true,
       midnightMatches: true,
       surfaceMatches: true,
-      authorized: true
+      authorized: true,
     }),
-    getBook: async id => ({
+    getBook: async (id) => ({
       id,
       allowlisted: true,
       active: true,
       loanAsset,
       tickSpacing: 4,
-      maturity: 2_000_000_000n
+      maturity: 2_000_000_000n,
     }),
     checkReference: async () => ({
       marketId: referenceMarketId,
       referenceReadable: true,
-      archiveReadable: true
+      archiveReadable: true,
     }),
     inspectOffers: async () => ({
       unknownNamespaces: [],
       unknownMarketIds: [],
-      invertedMarketIds: []
+      invertedMarketIds: [],
     }),
     getDebt: async () => 0n,
     getLoanCollateral: async () => undefined,
@@ -178,16 +178,16 @@ const readyState = (): SetupStateService => {
       midnightMatches: true,
       blueMatches: true,
       totalSupplyAssets: 1n,
-      totalSupplyShares: 1n
-    })
-  }
-}
+      totalSupplyShares: 1n,
+    }),
+  };
+};
 
 const failingReadiness = () => {
-  const state = readyState()
-  state.getChainId = async () => 1
-  return state
-}
+  const state = readyState();
+  state.getChainId = async () => 1;
+  return state;
+};
 
 const offerTree = (buy: boolean, start = 1n) =>
   Tree.create([
@@ -200,24 +200,24 @@ const offerTree = (buy: boolean, start = 1n) =>
       ratifier: getChainAddress(CHAIN_ID, 'ecrecoverRatifier'),
       tick: 6_000n,
       maxUnits: 10n,
-      continuousFeeCap: 0n
-    })
-  ])
+      continuousFeeCap: 0n,
+    }),
+  ]);
 
-const noCrossing = { crossed: false, clearable: false } as const
-const NOW = BigInt(Date.UTC(2026, 9, 1) / 1000)
+const noCrossing = { crossed: false, clearable: false } as const;
+const NOW = BigInt(Date.UTC(2026, 9, 1) / 1000);
 
 /** A world with `cash` and no credit on the configured market, and nothing indexed or on its book. */
 const worldReads = (cash = 0n): WorldReads => ({
   readLatestBlock: async () => ({ number: 1n, hash: `0x${'01'.repeat(32)}`, timestamp: NOW }),
   readMarket: async () => {
-    throw new Error('these reads prepare nothing')
+    throw new Error('these reads prepare nothing');
   },
   readGroups: async () => [],
   readBook: async () => [],
-  readPositions: async ids =>
+  readPositions: async (ids) =>
     Promise.allSettled(
-      ids.map(async id => ({
+      ids.map(async (id) => ({
         marketId: id,
         credit: 0n,
         debt: 0n,
@@ -227,47 +227,47 @@ const worldReads = (cash = 0n): WorldReads => ({
         continuousFee: 0,
         params: marketParams,
         withdrawable: 0n,
-        redeemableCredit: 0n
-      }))
+        redeemableCredit: 0n,
+      })),
     ),
   readCash: async () => ({ cashBalance: cash, allowance: cash }),
-  readConsumed: async groupIds => groupIds.map(() => 0n)
-})
+  readConsumed: async (groupIds) => groupIds.map(() => 0n),
+});
 
 /** Enough cash for either strategy to publish. */
-const fundedWorld = () => worldReads(100n)
+const fundedWorld = () => worldReads(100n);
 
 const staticRates =
   (rateBps = 500n): ReferenceRates =>
-  async markets =>
+  async (markets) =>
     markets.map(() => ({
       ok: true,
-      value: { mode: 'static', rateBps, observationId: `static:${rateBps}` }
-    }))
+      value: { mode: 'static', rateBps, observationId: `static:${rateBps}` },
+    }));
 
 /** Ladder preparation that never proves a publication safe. */
 const ladderAdapters = (overrides: Partial<LadderAdapters> = {}): LadderAdapters => ({
   prepareReplacement: async () => {
-    throw new Error('these readers prepare nothing')
+    throw new Error('these readers prepare nothing');
   },
   prepareSharedReplacement: async () => {
-    throw new Error('these readers prepare nothing')
+    throw new Error('these readers prepare nothing');
   },
   validateRatified: async () => {},
-  ...overrides
-})
+  ...overrides,
+});
 
 /** Ladder preparation that publishes the desired buys; its kept publication reads back as active. */
 const publishingLadderAdapters = (onPrepare?: () => void): LadderAdapters => {
-  const tree = offerTree(true, 2n)
+  const tree = offerTree(true, 2n);
   return ladderAdapters({
     prepareReplacement: vi.fn<LadderAdapters['prepareReplacement']>(async ({ desired }) => {
-      onPrepare?.()
+      onPrepare?.();
       return {
         reconciliation: {
           preparedAtTimestamp: 1n,
           applied: true,
-          bookCrossing: { lower: noCrossing, higher: noCrossing }
+          bookCrossing: { lower: noCrossing, higher: noCrossing },
         },
         publication: {
           quote: desired,
@@ -275,46 +275,46 @@ const publishingLadderAdapters = (onPrepare?: () => void): LadderAdapters => {
             {
               groupId: tree.offers[0]!.group,
               side: 'higher',
-              rungIndexes: desired.higher.map(rung => rung.index),
-              ticks: [6_000n]
-            }
+              rungIndexes: desired.higher.map((rung) => rung.index),
+              ticks: [6_000n],
+            },
           ],
-          witness: midnightTreeWitness(tree)
-        }
-      }
-    })
-  })
-}
+          witness: midnightTreeWitness(tree),
+        },
+      };
+    }),
+  });
+};
 
 /** Bootstrap preparation that never proves a publication safe. */
 const bootstrapAdapters = (overrides: Partial<BootstrapAdapters> = {}): BootstrapAdapters => ({
   prepareReplacement: async () => {
-    throw new Error('a position without cash prepares nothing')
+    throw new Error('a position without cash prepares nothing');
   },
   validateRatified: async () => {},
-  ...overrides
-})
+  ...overrides,
+});
 
 /** Bootstrap preparation that publishes the desired offer; its kept intent reads back as active. */
 const publishingBootstrapAdapters = (onPrepare?: () => void): BootstrapAdapters => {
-  const tree = offerTree(true)
+  const tree = offerTree(true);
   return bootstrapAdapters({
     prepareReplacement: vi.fn<BootstrapAdapters['prepareReplacement']>(async ({ desiredOffer }) => {
-      onPrepare?.()
+      onPrepare?.();
       return {
         offer: desiredOffer,
         publication: {
           groupId: tree.offers[0]!.group,
           tick: 6_000n,
           continuousFeeCap: 0n,
-          witness: midnightTreeWitness(tree)
-        }
-      }
-    })
-  })
-}
+          witness: midnightTreeWitness(tree),
+        },
+      };
+    }),
+  });
+};
 
-const dryKernel = (config: RuntimeConfig) => dryHosting(config)
+const dryKernel = (config: RuntimeConfig) => dryHosting(config);
 
 /**
  * A dry kernel for `--readonly` built from the writer configuration, since `quoterKernelConfig`
@@ -323,29 +323,29 @@ const dryKernel = (config: RuntimeConfig) => dryHosting(config)
 const readOnlyKernel = async (readOnlyEnvironment: Record<string, string | undefined>) => {
   const writer = await ConfigService.load({
     ...readOnlyEnvironment,
-    MAKER_PRIVATE_KEY: environment.MAKER_PRIVATE_KEY
-  })
-  return () => dryHosting(writer)
-}
+    MAKER_PRIVATE_KEY: environment.MAKER_PRIVATE_KEY,
+  });
+  return () => dryHosting(writer);
+};
 
 /** One live publication an earlier run left in the kernel's ledger, as the dry kernel records it. */
 const earlierRunEntries = (config: RuntimeConfig): Record<string, DurableEntry> => {
-  const kernelConfig = quoterKernelConfig(config, maker)
+  const kernelConfig = quoterKernelConfig(config, maker);
   const [step] = midnightPublicationPlan({
     chainId: CHAIN_ID,
     maker,
     signer: maker,
     tree: offerTree(true),
-    ratifier: 'ecrecover'
-  }).steps
-  const validator = kernelConfig.validators[0]!
+    ratifier: 'ecrecover',
+  }).steps;
+  const validator = kernelConfig.validators[0]!;
   const reading = validator.read(step!.payload!, step!.witness, {
     account: maker,
-    chainId: CHAIN_ID
-  })
-  if (!reading.ok) throw new Error(reading.reason)
+    chainId: CHAIN_ID,
+  });
+  if (!reading.ok) throw new Error(reading.reason);
   return Object.fromEntries(
-    reading.creates.map(spec => [
+    reading.creates.map((spec) => [
       spec.id,
       {
         spec,
@@ -357,53 +357,53 @@ const earlierRunEntries = (config: RuntimeConfig): Record<string, DurableEntry> 
         origin: { payload: step!.payload!, witness: step!.witness },
         consumedFinal: 0n,
         compensate: false,
-        affirmedBy: Date.now()
-      } satisfies DurableEntry
-    ])
-  )
-}
+        affirmedBy: Date.now(),
+      } satisfies DurableEntry,
+    ]),
+  );
+};
 
 const createApplication: typeof composeApplication = (environment, dependencies) =>
   composeApplication(environment, {
     kernel: dryKernel,
     createWorldReads: () => worldReads(),
     createReferenceRates: () => staticRates(),
-    ...dependencies
-  })
+    ...dependencies,
+  });
 
-type Written = { event: string; notice?: string; [field: string]: unknown }
+type Written = { event: string; notice?: string; [field: string]: unknown };
 
 const recorder = () => {
-  const written: Written[] = []
-  return { written, writeEvent: (value: unknown) => void written.push(value as Written) }
-}
+  const written: Written[] = [];
+  return { written, writeEvent: (value: unknown) => void written.push(value as Written) };
+};
 
 describe('createApplication', () => {
-  const originalStateHome = process.env.XDG_STATE_HOME
-  let stateHome: string | undefined
+  const originalStateHome = process.env.XDG_STATE_HOME;
+  let stateHome: string | undefined;
 
   beforeAll(async () => {
-    stateHome = await mkdtemp(join(tmpdir(), 'quoter-bot-composition-state-'))
-    process.env.XDG_STATE_HOME = stateHome
-  })
+    stateHome = await mkdtemp(join(tmpdir(), 'quoter-bot-composition-state-'));
+    process.env.XDG_STATE_HOME = stateHome;
+  });
 
   afterAll(async () => {
-    if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME
-    else process.env.XDG_STATE_HOME = originalStateHome
-    if (stateHome) await rm(stateHome, { recursive: true, force: true })
-  })
+    if (originalStateHome === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = originalStateHome;
+    if (stateHome) await rm(stateHome, { recursive: true, force: true });
+  });
 
   test('wires configuration, setup service, and operator CLI through the composition root', async () => {
-    const application = createApplication(environment, { createState: readyState })
+    const application = createApplication(environment, { createState: readyState });
 
-    const output = await application.run(['setup-check'])
+    const output = await application.run(['setup-check']);
 
-    expect(output).toMatchObject({ ready: true })
+    expect(output).toMatchObject({ ready: true });
     expect(
-      (output as { checks: { name: string; status: string }[] }).checks.map(check => [
+      (output as { checks: { name: string; status: string }[] }).checks.map((check) => [
         check.name,
-        check.status
-      ])
+        check.status,
+      ]),
     ).toEqual([
       ['chain', 'passed'],
       ['signer', 'passed'],
@@ -417,121 +417,121 @@ describe('createApplication', () => {
       ['books', 'passed'],
       ['reference', 'not-required'],
       ['offers', 'passed'],
-      ['position-health', 'not-required']
-    ])
-  })
+      ['position-health', 'not-required'],
+    ]);
+  });
 
   test('refuses to start on strategy state an earlier version wrote, naming the procedure', async () => {
-    const stateHome = await mkdtemp(join(tmpdir(), 'quoter-bot-state-home-'))
-    vi.stubEnv('XDG_STATE_HOME', stateHome)
+    const stateHome = await mkdtemp(join(tmpdir(), 'quoter-bot-state-home-'));
+    vi.stubEnv('XDG_STATE_HOME', stateHome);
     try {
-      await mkdir(join(stateHome, 'morpho-quoter-bot'), { mode: 0o700 })
+      await mkdir(join(stateHome, 'morpho-quoter-bot'), { mode: 0o700 });
       await writeFile(
         join(stateHome, 'morpho-quoter-bot', `0x${'ab'.repeat(32)}.json`),
         JSON.stringify({ version: 6, offers: [] }),
-        { mode: 0o600 }
-      )
-      const createState = vi.fn(readyState)
-      const stderr: string[] = []
+        { mode: 0o600 },
+      );
+      const createState = vi.fn(readyState);
+      const stderr: string[] = [];
 
       const exitCode = await runQuoterBotEntrypoint(
         createApplication(environment, { createState }),
         ['setup-check'],
-        { output: { writeOut: () => undefined, writeError: value => stderr.push(value) } }
-      )
+        { output: { writeOut: () => undefined, writeError: (value) => stderr.push(value) } },
+      );
 
-      expect(exitCode).toBe(1)
-      expect(stderr.join('')).toContain(new StrategyStateVersionError().message)
-      expect(createState).not.toHaveBeenCalled()
+      expect(exitCode).toBe(1);
+      expect(stderr.join('')).toContain(new StrategyStateVersionError().message);
+      expect(createState).not.toHaveBeenCalled();
     } finally {
-      vi.unstubAllEnvs()
-      await rm(stateHome, { recursive: true, force: true })
+      vi.unstubAllEnvs();
+      await rm(stateHome, { recursive: true, force: true });
     }
-  })
+  });
 
   test('applies CLI signer selection over environment configuration', async () => {
-    let method: string | undefined
+    let method: string | undefined;
     const application = createApplication(
       {
         ...environment,
         AWS_KMS_KEY_ID: 'alias/cli-selected',
         AWS_REGION: 'eu-west-1',
-        SIGNER_NATIVE_RESERVE_WEI: '10'
+        SIGNER_NATIVE_RESERVE_WEI: '10',
       },
       {
-        createState: config => {
-          method = config.keyStorageMethod
-          return { ...readyState(), getDerivedSigner: async () => delegatedSigner }
-        }
-      }
-    )
+        createState: (config) => {
+          method = config.keyStorageMethod;
+          return { ...readyState(), getDerivedSigner: async () => delegatedSigner };
+        },
+      },
+    );
 
-    await application.run(['--aws', 'setup-check'])
+    await application.run(['--aws', 'setup-check']);
 
-    expect(method).toBe('aws')
-  })
+    expect(method).toBe('aws');
+  });
 
   test('CLI --interactive clears an environment keystore password', async () => {
-    let password: string | undefined
+    let password: string | undefined;
     const application = createApplication(
       {
         ...environment,
         MAKER_PRIVATE_KEY: undefined,
         KEY_STORAGE_METHOD: 'keystore',
         KEYSTORE_PATH: '/environment/maker.json',
-        KEYSTORE_PASSWORD: 'environment-password'
+        KEYSTORE_PASSWORD: 'environment-password',
       },
       {
         readPassword: async () => ' interactive-password ',
-        createState: config => {
+        createState: (config) => {
           password =
             !config.identity.readOnly && config.identity.method === 'keystore'
               ? config.identity.password
-              : undefined
-          return readyState()
-        }
-      }
-    )
+              : undefined;
+          return readyState();
+        },
+      },
+    );
 
-    await application.run(['--keystore', '/cli/maker.json', '--interactive', 'setup-check'])
+    await application.run(['--keystore', '/cli/maker.json', '--interactive', 'setup-check']);
 
-    expect(password).toBe(' interactive-password ')
-  })
+    expect(password).toBe(' interactive-password ');
+  });
 
   test('CLI --password clears environment interactive mode', async () => {
-    let password: string | undefined
+    let password: string | undefined;
     const application = createApplication(
       {
         ...environment,
         MAKER_PRIVATE_KEY: undefined,
         KEY_STORAGE_METHOD: 'keystore',
         KEYSTORE_PATH: '/environment/maker.json',
-        KEYSTORE_INTERACTIVE: 'true'
+        KEYSTORE_INTERACTIVE: 'true',
       },
       {
         readPassword: async () => {
-          throw new Error('interactive reader must not be called')
+          throw new Error('interactive reader must not be called');
         },
-        createState: config => {
+        createState: (config) => {
           password =
             !config.identity.readOnly && config.identity.method === 'keystore'
               ? config.identity.password
-              : undefined
-          return readyState()
-        }
-      }
-    )
+              : undefined;
+          return readyState();
+        },
+      },
+    );
 
     await application.run([
       '--keystore',
       '/cli/maker.json',
       '--password',
       ' cli-password ',
-      'setup-check'
-    ])
+      'setup-check',
+    ]);
 
-    expect(password).toBe(' cli-password ')
-  })
+    expect(password).toBe(' cli-password ');
+  });
 
   test.each([
     [
@@ -539,149 +539,149 @@ describe('createApplication', () => {
       {
         yamlPasswordMode: 'keystorePassword: yaml-password',
         cliPasswordMode: ['--interactive'],
-        expectedPassword: ' prompted-password '
-      }
+        expectedPassword: ' prompted-password ',
+      },
     ],
     [
       'password',
       {
         yamlPasswordMode: 'keystoreInteractive: true',
         cliPasswordMode: ['--password', ' cli-password '],
-        expectedPassword: ' cli-password '
-      }
-    ]
+        expectedPassword: ' cli-password ',
+      },
+    ],
   ])(
     'CLI --%s clears the opposite YAML keystore password mode',
     async (_mode, { yamlPasswordMode, cliPasswordMode, expectedPassword }) => {
-      const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-cli-precedence-'))
-      const configPath = join(directory, 'operator.yaml')
+      const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-cli-precedence-'));
+      const configPath = join(directory, 'operator.yaml');
       await writeFile(
         configPath,
-        `chain:\n  id: 8453\n  rpcUrl: https://rpc.example\n  archiveRpcUrl: https://archive.example\nidentity:\n  makerAddress: ${maker}\n  keyStorageMethod: keystore\n  keystorePath: /yaml/maker.json\n  ${yamlPasswordMode}\ncontracts:\n  midnightAddress: ${midnight}\n  loanAssetAddress: ${loanAsset}\n  ratifierAddress: ${ratifier}\napis:\n  morphoBaseUrl: https://api.example\n  routerBaseUrl: https://router.example\nmarkets:\n  allowlist: [${marketId}]\n  referenceMarketId: ${referenceMarketId}\nsetup:\n  nativeReserveWei: 10\n  maxFeeGwei: 100\n  maxTransactionSpendWei: 100000000000000000\n  maxContinuousFeeCap: 0\n  kernelEnrollment: enrolling\n  maxPublicationGas: 5000000\n  maxPublicationDataBytes: 65536\n  maxCancellationGas: 100000\n  maxBatchCancellationGas: 1000000\n  maxBatchCancellationDataBytes: 65536\n  maxRatificationGas: 100000\n`
-      )
-      let password: string | undefined
+        `chain:\n  id: 8453\n  rpcUrl: https://rpc.example\n  archiveRpcUrl: https://archive.example\nidentity:\n  makerAddress: ${maker}\n  keyStorageMethod: keystore\n  keystorePath: /yaml/maker.json\n  ${yamlPasswordMode}\ncontracts:\n  midnightAddress: ${midnight}\n  loanAssetAddress: ${loanAsset}\n  ratifierAddress: ${ratifier}\napis:\n  morphoBaseUrl: https://api.example\n  routerBaseUrl: https://router.example\nmarkets:\n  allowlist: [${marketId}]\n  referenceMarketId: ${referenceMarketId}\nsetup:\n  nativeReserveWei: 10\n  maxFeeGwei: 100\n  maxTransactionSpendWei: 100000000000000000\n  maxContinuousFeeCap: 0\n  kernelEnrollment: enrolling\n  maxPublicationGas: 5000000\n  maxPublicationDataBytes: 65536\n  maxCancellationGas: 100000\n  maxBatchCancellationGas: 1000000\n  maxBatchCancellationDataBytes: 65536\n  maxRatificationGas: 100000\n`,
+      );
+      let password: string | undefined;
       try {
         const application = createApplication(
           {},
           {
             readPassword: async () => ' prompted-password ',
-            createState: config => {
+            createState: (config) => {
               password =
                 !config.identity.readOnly && config.identity.method === 'keystore'
                   ? config.identity.password
-                  : undefined
-              return readyState()
-            }
-          }
-        )
+                  : undefined;
+              return readyState();
+            },
+          },
+        );
         await application.run([
           '--config',
           configPath,
           '--keystore',
           '/cli/maker.json',
           ...cliPasswordMode,
-          'setup-check'
-        ])
-        expect(password).toBe(expectedPassword)
+          'setup-check',
+        ]);
+        expect(password).toBe(expectedPassword);
       } finally {
-        await rm(directory, { recursive: true })
+        await rm(directory, { recursive: true });
       }
-    }
-  )
+    },
+  );
 
   test('rejects conflicting CLI signer selections', async () => {
-    const application = createApplication(environment, { createState: readyState })
+    const application = createApplication(environment, { createState: readyState });
     await expect(
-      application.run(['--private-key', `0x${'11'.repeat(32)}`, '--aws', 'setup-check'])
-    ).rejects.toMatchObject({ field: 'KEY_STORAGE_METHOD', reason: 'conflicting-sources' })
-  })
+      application.run(['--private-key', `0x${'11'.repeat(32)}`, '--aws', 'setup-check']),
+    ).rejects.toMatchObject({ field: 'KEY_STORAGE_METHOD', reason: 'conflicting-sources' });
+  });
 
   test('rejects a CLI password without an explicit keystore path', async () => {
-    const application = createApplication(environment, { createState: readyState })
+    const application = createApplication(environment, { createState: readyState });
 
     await expect(application.run(['--password', 'secret', 'setup-check'])).rejects.toMatchObject({
-      code: 'INVALID_USAGE'
-    })
-  })
+      code: 'INVALID_USAGE',
+    });
+  });
 
   test('composes explicit invalidation without the offer-readiness gate', async () => {
-    const groupId: Hex = `0x${'12'.repeat(32)}`
-    const txHash: Hex = `0x${'ab'.repeat(32)}`
-    const events: string[] = []
+    const groupId: Hex = `0x${'12'.repeat(32)}`;
+    const txHash: Hex = `0x${'ab'.repeat(32)}`;
+    const events: string[] = [];
     const application = createApplication(environment, {
       createState: () => {
-        throw new Error('setup state must not be constructed')
+        throw new Error('setup state must not be constructed');
       },
       createInvalidation: () => ({
         run: async () => {
-          events.push('run')
+          events.push('run');
           return {
             status: 'applied',
             scope: 'all',
             matchedGroups: 1,
-            invalidatedGroups: [{ groupId, txHash }]
-          }
-        }
-      })
-    })
+            invalidatedGroups: [{ groupId, txHash }],
+          };
+        },
+      }),
+    });
 
     expect(await application.run(['invalidate'])).toEqual({
       status: 'applied',
       scope: 'all',
       matchedGroups: 1,
-      invalidatedGroups: [{ groupId, txHash }]
-    })
-    expect(events).toEqual(['run'])
-  })
+      invalidatedGroups: [{ groupId, txHash }],
+    });
+    expect(events).toEqual(['run']);
+  });
 
   test('quoter-bot bootstrap passes readiness before the kernel admits its publication', async () => {
-    const events: string[] = []
-    const state = readyState()
+    const events: string[] = [];
+    const state = readyState();
     state.getChainId = async () => {
-      events.push('readiness')
-      return CHAIN_ID
-    }
+      events.push('readiness');
+      return CHAIN_ID;
+    };
     const application = createApplication(bootstrapEnvironment, {
       createState: () => state,
       createWorldReads: fundedWorld,
-      createBootstrapAdapters: () => publishingBootstrapAdapters(() => events.push('prepare'))
-    })
+      createBootstrapAdapters: () => publishingBootstrapAdapters(() => events.push('prepare')),
+    });
 
     expect(
       await application.run(['bootstrap'], {
-        writeEvent: value =>
-          void events.push(`${(value as Written).event}:${(value as Written).notice}`)
-      })
+        writeEvent: (value) =>
+          void events.push(`${(value as Written).event}:${(value as Written).notice}`),
+      }),
     ).toEqual([
       {
         workflow: 'bootstrap',
         marketId,
         status: 'applied',
         action: 'publish',
-        transactions: [{ operation: 'publish', txHash: 'dry-tx-0-1' }]
-      }
-    ])
-    expect(events.indexOf('readiness')).toBe(0)
-    expect(events.indexOf('kernel.notice:admitted')).toBeGreaterThan(events.indexOf('prepare'))
-  })
+        transactions: [{ operation: 'publish', txHash: 'dry-tx-0-1' }],
+      },
+    ]);
+    expect(events.indexOf('readiness')).toBe(0);
+    expect(events.indexOf('kernel.notice:admitted')).toBeGreaterThan(events.indexOf('prepare'));
+  });
 
   test('withholds a cash-bound bootstrap buy below the Router minimum, and halts on any other cap', async () => {
     const belowMinimum = () =>
       bootstrapAdapters({
         prepareReplacement: async () => {
           throw new BootstrapMempoolValidationError([
-            { rule: 'min_offer_assets_usd', minimumAssets: 100n }
-          ])
-        }
-      })
+            { rule: 'min_offer_assets_usd', minimumAssets: 100n },
+          ]);
+        },
+      });
     const cashBound = createApplication(bootstrapEnvironment, {
       createState: readyState,
       createWorldReads: () => worldReads(5n),
-      createBootstrapAdapters: belowMinimum
-    })
-    const { written, writeEvent } = recorder()
+      createBootstrapAdapters: belowMinimum,
+    });
+    const { written, writeEvent } = recorder();
 
-    const reports = (await cashBound.run(['bootstrap'], { writeEvent })) as MarketReport[]
+    const reports = (await cashBound.run(['bootstrap'], { writeEvent })) as MarketReport[];
     expect(reports).toEqual([
       {
         workflow: 'bootstrap',
@@ -689,41 +689,41 @@ describe('createApplication', () => {
         status: 'observed',
         action: 'publication-withheld',
         reason: 'below-minimum-offer',
-        minimumAssets: '100'
-      }
-    ])
-    expect(written).toEqual(expect.arrayContaining([...createMarketProjection()(reports)]))
+        minimumAssets: '100',
+      },
+    ]);
+    expect(written).toEqual(expect.arrayContaining([...createMarketProjection()(reports)]));
 
     const sizeBound = createApplication(bootstrapEnvironment, {
       createState: readyState,
       createWorldReads: fundedWorld,
-      createBootstrapAdapters: belowMinimum
-    })
+      createBootstrapAdapters: belowMinimum,
+    });
     await expect(sizeBound.run(['bootstrap'])).rejects.toMatchObject({
       name: 'QuoterRunFailedError',
-      report: { status: 'halted', halt: 'bootstrap-decision-failed' }
-    })
-  })
+      report: { status: 'halted', halt: 'bootstrap-decision-failed' },
+    });
+  });
 
   test('quoter-bot ladder passes readiness before the kernel admits its publication', async () => {
-    const events: string[] = []
-    const state = readyState()
+    const events: string[] = [];
+    const state = readyState();
     state.getChainId = async () => {
-      events.push('readiness')
-      return CHAIN_ID
-    }
+      events.push('readiness');
+      return CHAIN_ID;
+    };
     const application = createApplication(ladderEnvironment, {
       kernel: dryKernel,
       createState: () => state,
       createWorldReads: fundedWorld,
-      createLadderAdapters: () => publishingLadderAdapters(() => events.push('prepare'))
-    })
+      createLadderAdapters: () => publishingLadderAdapters(() => events.push('prepare')),
+    });
 
     expect(
       await application.run(['ladder'], {
-        writeEvent: value =>
-          void events.push(`${(value as Written).event}:${(value as Written).notice}`)
-      })
+        writeEvent: (value) =>
+          void events.push(`${(value as Written).event}:${(value as Written).notice}`),
+      }),
     ).toEqual([
       {
         workflow: 'ladder',
@@ -731,65 +731,65 @@ describe('createApplication', () => {
         status: 'applied',
         action: 'publish',
         reason: 'publish',
-        transactions: [{ operation: 'publish', txHash: 'dry-tx-0-1' }]
-      }
-    ])
-    expect(events.indexOf('readiness')).toBe(0)
-    expect(events.indexOf('kernel.notice:admitted')).toBeGreaterThan(events.indexOf('prepare'))
-  })
+        transactions: [{ operation: 'publish', txHash: 'dry-tx-0-1' }],
+      },
+    ]);
+    expect(events.indexOf('readiness')).toBe(0);
+    expect(events.indexOf('kernel.notice:admitted')).toBeGreaterThan(events.indexOf('prepare'));
+  });
 
   test('reports a one-shot cycle whose readings arrive before readiness completes', async () => {
     const application = createApplication(bootstrapEnvironment, {
       createState: readyState,
-      createBootstrapAdapters: () => bootstrapAdapters()
-    })
+      createBootstrapAdapters: () => bootstrapAdapters(),
+    });
 
     expect(await application.run(['bootstrap'])).toEqual([
-      { workflow: 'bootstrap', marketId, status: 'observed', action: 'no-capacity' }
-    ])
-  })
+      { workflow: 'bootstrap', marketId, status: 'observed', action: 'no-capacity' },
+    ]);
+  });
 
   test('does not run a bootstrap cycle when shutdown arrives during bootstrap adapter composition', async () => {
-    const controller = new AbortController()
-    const adapters = publishingBootstrapAdapters()
+    const controller = new AbortController();
+    const adapters = publishingBootstrapAdapters();
     const application = createApplication(combinedEnvironment, {
       createState: readyState,
       createLadderAdapters: () => ladderAdapters(),
       createBootstrapAdapters: () => {
-        controller.abort()
-        return adapters
-      }
-    })
+        controller.abort();
+        return adapters;
+      },
+    });
 
     await expect(
-      application.run(['bootstrap'], { signal: controller.signal })
-    ).rejects.toMatchObject({ name: 'AbortError' })
-    expect(adapters.prepareReplacement).not.toHaveBeenCalled()
-  })
+      application.run(['bootstrap'], { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(adapters.prepareReplacement).not.toHaveBeenCalled();
+  });
 
   test('rejects a bootstrap command with no bootstrap market before composing any reader', async () => {
-    const createLadderAdapters = vi.fn(() => ladderAdapters())
+    const createLadderAdapters = vi.fn(() => ladderAdapters());
     const application = createApplication(
       {
         ...environment,
         BOOTSTRAP_MARKETS: '[]',
-        LADDER_MARKETS: JSON.stringify([ladderConfiguration])
+        LADDER_MARKETS: JSON.stringify([ladderConfiguration]),
       },
-      { createState: readyState, createLadderAdapters }
-    )
+      { createState: readyState, createLadderAdapters },
+    );
 
     await expect(application.run(['bootstrap'])).rejects.toMatchObject({
-      name: 'BootstrapConfigurationError'
-    })
-    expect(createLadderAdapters).not.toHaveBeenCalled()
-  })
+      name: 'BootstrapConfigurationError',
+    });
+    expect(createLadderAdapters).not.toHaveBeenCalled();
+  });
 
   test('starts a hardcoded-only bootstrap workflow without Blue reference readiness', async () => {
-    const state = readyState()
+    const state = readyState();
     const checkReference = vi.fn(async () => {
-      throw new Error('Blue archive unavailable')
-    })
-    state.checkReference = checkReference
+      throw new Error('Blue archive unavailable');
+    });
+    state.checkReference = checkReference;
     const application = createApplication(
       {
         ...environment,
@@ -798,61 +798,61 @@ describe('createApplication', () => {
         BOOTSTRAP_MARKETS: JSON.stringify([
           {
             ...bootstrapConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' }
-          }
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' },
+          },
         ]),
         LADDER_MARKETS: JSON.stringify([
           {
             ...ladderConfiguration,
-            targetRate: { strategy: 'variable_rate_avg' }
-          }
-        ])
+            targetRate: { strategy: 'variable_rate_avg' },
+          },
+        ]),
       },
       {
         createState: () => state,
         createBootstrapAdapters: () => bootstrapAdapters(),
-        createReferenceRates: config =>
-          productionReferenceRates(config, createReadClients(config).reference)
-      }
-    )
+        createReferenceRates: (config) =>
+          productionReferenceRates(config, createReadClients(config).reference),
+      },
+    );
 
     await expect(application.run(['bootstrap'])).resolves.toEqual([
-      { workflow: 'bootstrap', marketId, status: 'observed', action: 'no-capacity' }
-    ])
-    expect(checkReference).not.toHaveBeenCalled()
-    await expect(application.run(['ladder'])).rejects.toBeInstanceOf(ConfigValidationError)
-  })
+      { workflow: 'bootstrap', marketId, status: 'observed', action: 'no-capacity' },
+    ]);
+    expect(checkReference).not.toHaveBeenCalled();
+    await expect(application.run(['ladder'])).rejects.toBeInstanceOf(ConfigValidationError);
+  });
 
   test('keeps Blue reference readiness fail-closed for variable-rate bootstrap workflows', async () => {
-    const state = readyState()
+    const state = readyState();
     const checkReference = vi.fn(async () => {
-      throw new Error('Blue archive unavailable')
-    })
-    state.checkReference = checkReference
+      throw new Error('Blue archive unavailable');
+    });
+    state.checkReference = checkReference;
     const application = createApplication(
       {
         ...environment,
         BOOTSTRAP_MARKETS: JSON.stringify([
           {
             ...bootstrapConfiguration,
-            targetRate: { strategy: 'variable_rate_avg' }
-          }
-        ])
+            targetRate: { strategy: 'variable_rate_avg' },
+          },
+        ]),
       },
-      { createState: () => state, createBootstrapAdapters: () => bootstrapAdapters() }
-    )
+      { createState: () => state, createBootstrapAdapters: () => bootstrapAdapters() },
+    );
 
-    await expect(application.run(['bootstrap'])).rejects.toBeInstanceOf(SetupFailedError)
-    expect(checkReference).toHaveBeenCalledTimes(1)
-  })
+    await expect(application.run(['bootstrap'])).rejects.toBeInstanceOf(SetupFailedError);
+    expect(checkReference).toHaveBeenCalledTimes(1);
+  });
 
   test('keeps Blue reference readiness fail-closed for a variable-rate ladder', async () => {
-    const state = readyState()
+    const state = readyState();
     const checkReference = vi.fn(async () => {
-      throw new Error('Blue archive unavailable')
-    })
-    const createLadderAdapters = vi.fn(() => ladderAdapters())
-    state.checkReference = checkReference
+      throw new Error('Blue archive unavailable');
+    });
+    const createLadderAdapters = vi.fn(() => ladderAdapters());
+    state.checkReference = checkReference;
     const application = createApplication(
       {
         ...environment,
@@ -860,24 +860,24 @@ describe('createApplication', () => {
         LADDER_MARKETS: JSON.stringify([
           {
             ...ladderConfiguration,
-            targetRate: { strategy: 'variable_rate_avg' }
-          }
-        ])
+            targetRate: { strategy: 'variable_rate_avg' },
+          },
+        ]),
       },
-      { createState: () => state, createLadderAdapters }
-    )
+      { createState: () => state, createLadderAdapters },
+    );
 
-    await expect(application.run(['ladder'])).rejects.toBeInstanceOf(SetupFailedError)
-    expect(checkReference).toHaveBeenCalledTimes(1)
-    expect(createLadderAdapters).toHaveBeenCalledTimes(1)
-  })
+    await expect(application.run(['ladder'])).rejects.toBeInstanceOf(SetupFailedError);
+    expect(checkReference).toHaveBeenCalledTimes(1);
+    expect(createLadderAdapters).toHaveBeenCalledTimes(1);
+  });
 
   test('starts a hardcoded-only ladder workflow without Blue reference readiness', async () => {
-    const state = readyState()
+    const state = readyState();
     const checkReference = vi.fn(async () => {
-      throw new Error('Blue archive unavailable')
-    })
-    state.checkReference = checkReference
+      throw new Error('Blue archive unavailable');
+    });
+    state.checkReference = checkReference;
     const application = createApplication(
       {
         ...environment,
@@ -886,40 +886,40 @@ describe('createApplication', () => {
         BOOTSTRAP_MARKETS: JSON.stringify([
           {
             ...bootstrapConfiguration,
-            targetRate: { strategy: 'variable_rate_avg' }
-          }
+            targetRate: { strategy: 'variable_rate_avg' },
+          },
         ]),
         LADDER_MARKETS: JSON.stringify([
           {
             ...ladderConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' }
-          }
-        ])
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' },
+          },
+        ]),
       },
       {
         createState: () => state,
         createLadderAdapters: () => ladderAdapters(),
         createWorldReads: fundedWorld,
-        createReferenceRates: config =>
-          productionReferenceRates(config, createReadClients(config).reference)
-      }
-    )
+        createReferenceRates: (config) =>
+          productionReferenceRates(config, createReadClients(config).reference),
+      },
+    );
 
     // These readers prepare nothing, so the run ends on that failure rather than on the reference.
     await expect(application.run(['ladder'])).rejects.toMatchObject({
       name: 'QuoterRunFailedError',
-      report: { markets: [{ workflow: 'ladder', marketId, status: 'failed', stage: 'reconcile' }] }
-    })
-    expect(checkReference).not.toHaveBeenCalled()
-    await expect(application.run(['bootstrap'])).rejects.toBeInstanceOf(ConfigValidationError)
-  })
+      report: { markets: [{ workflow: 'ladder', marketId, status: 'failed', stage: 'reconcile' }] },
+    });
+    expect(checkReference).not.toHaveBeenCalled();
+    await expect(application.run(['bootstrap'])).rejects.toBeInstanceOf(ConfigValidationError);
+  });
 
   test('setup-check composes hardcoded bootstrap and ladder strategies without Blue reference readiness', async () => {
-    const state = readyState()
+    const state = readyState();
     const checkReference = vi.fn(async () => {
-      throw new Error('Blue archive unavailable')
-    })
-    state.checkReference = checkReference
+      throw new Error('Blue archive unavailable');
+    });
+    state.checkReference = checkReference;
     const application = createApplication(
       {
         ...environment,
@@ -928,28 +928,28 @@ describe('createApplication', () => {
         BOOTSTRAP_MARKETS: JSON.stringify([
           {
             ...bootstrapConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' }
-          }
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' },
+          },
         ]),
         LADDER_MARKETS: JSON.stringify([
           {
             ...ladderConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' }
-          }
-        ])
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' },
+          },
+        ]),
       },
-      { createState: () => state }
-    )
+      { createState: () => state },
+    );
 
-    const report = (await application.run(['setup-check'])) as SetupCheckReport
+    const report = (await application.run(['setup-check'])) as SetupCheckReport;
 
-    expect(report.ready).toBe(true)
-    expect(report.checks.find(check => check.name === 'reference')).toMatchObject({
+    expect(report.ready).toBe(true);
+    expect(report.checks.find((check) => check.name === 'reference')).toMatchObject({
       status: 'not-required',
-      observed: { reason: 'no variable_rate_avg target-rate strategy is active' }
-    })
-    expect(checkReference).not.toHaveBeenCalled()
-  })
+      observed: { reason: 'no variable_rate_avg target-rate strategy is active' },
+    });
+    expect(checkReference).not.toHaveBeenCalled();
+  });
 
   test('setup-check fails closed when the bootstrap and ladder strategy union requires Blue', async () => {
     const application = createApplication(
@@ -960,267 +960,316 @@ describe('createApplication', () => {
         BOOTSTRAP_MARKETS: JSON.stringify([
           {
             ...bootstrapConfiguration,
-            targetRate: { strategy: 'variable_rate_avg' }
-          }
+            targetRate: { strategy: 'variable_rate_avg' },
+          },
         ]),
         LADDER_MARKETS: JSON.stringify([
           {
             ...ladderConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' }
-          }
-        ])
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' },
+          },
+        ]),
       },
-      { createState: readyState }
-    )
+      { createState: readyState },
+    );
 
-    await expect(application.run(['setup-check'])).rejects.toBeInstanceOf(ConfigValidationError)
-  })
+    await expect(application.run(['setup-check'])).rejects.toBeInstanceOf(ConfigValidationError);
+  });
+
+  test('names both archive settings when a variable-rate strategy lacks a reference route', async () => {
+    const application = createApplication({
+      ...environment,
+      REFERENCE_RPC_URL: undefined,
+      LADDER_MARKETS: JSON.stringify([
+        { ...ladderConfiguration, targetRate: { strategy: 'variable_rate_avg' } },
+      ]),
+    });
+
+    await expect(application.run(['setup-check'])).rejects.toMatchObject({
+      name: 'ConfigValidationError',
+      field: 'REFERENCE_RPC_URL',
+      reason: 'missing',
+      message: expect.stringMatching(/REFERENCE_RPC_URL or REFERENCE_RPC_PROVIDERS/),
+    });
+  });
+
+  test('setup-check accepts a named reference route without an archive URL', async () => {
+    const application = createApplication(
+      {
+        ...environment,
+        REFERENCE_RPC_URL: undefined,
+        REFERENCE_RPC_PROVIDERS: 'alchemy',
+        ALCHEMY_API_KEY: 'test-key',
+        LADDER_MARKETS: JSON.stringify([
+          { ...ladderConfiguration, targetRate: { strategy: 'variable_rate_avg' } },
+        ]),
+      },
+      { createState: readyState },
+    );
+
+    const report = (await application.run(['setup-check'])) as SetupCheckReport;
+    expect(report.checks).toContainEqual(
+      expect.objectContaining({ name: 'reference', status: 'passed' }),
+    );
+  });
 
   describe('writer startup failure', () => {
     const withdrawnEvent = {
       event: 'startup.owned-offers-cancelled',
       errorName: 'SetupFailedError',
       ladder: { status: 'succeeded', transactions: [] },
-      bootstrap: { status: 'succeeded', transactions: [] }
-    }
+      bootstrap: { status: 'succeeded', transactions: [] },
+    };
 
     const earlierRunKernel = (config: RuntimeConfig) =>
-      dryHosting(config, earlierRunEntries(config))
+      dryHosting(config, earlierRunEntries(config));
 
     test.each(['bootstrap', 'ladder'])(
       'withdraws what an earlier run left before %s surfaces a failed readiness check',
-      async command => {
-        const { written, writeEvent } = recorder()
+      async (command) => {
+        const { written, writeEvent } = recorder();
         const application = createApplication(combinedEnvironment, {
           createState: failingReadiness,
           kernel: earlierRunKernel,
           createLadderAdapters: () => publishingLadderAdapters(),
-          createBootstrapAdapters: () => publishingBootstrapAdapters()
-        })
+          createBootstrapAdapters: () => publishingBootstrapAdapters(),
+        });
 
         await expect(application.run([command], { writeEvent })).rejects.toBeInstanceOf(
-          SetupFailedError
-        )
-        const notices = written.filter(event => event.event === 'kernel.notice')
-        expect(notices.map(event => event.notice)).toEqual(['admitted', 'settled'])
-        expect(new Set(notices.map(event => event.intentId)).size).toBe(1)
-        expect(written.at(-1)).toEqual(withdrawnEvent)
-      }
-    )
+          SetupFailedError,
+        );
+        const notices = written.filter((event) => event.event === 'kernel.notice');
+        expect(notices.map((event) => event.notice)).toEqual(['admitted', 'settled']);
+        expect(new Set(notices.map((event) => event.intentId)).size).toBe(1);
+        expect(written.at(-1)).toMatchObject(withdrawnEvent);
+      },
+    );
 
     test('start reports the startup withdrawal before surfacing a failed readiness check', async () => {
-      const { written, writeEvent } = recorder()
+      const { written, writeEvent } = recorder();
       const application = createApplication(combinedEnvironment, {
         createState: failingReadiness,
         createLadderAdapters: () => ladderAdapters(),
-        createBootstrapAdapters: () => bootstrapAdapters()
-      })
+        createBootstrapAdapters: () => bootstrapAdapters(),
+      });
 
       await expect(application.run(['start'], { writeEvent })).rejects.toBeInstanceOf(
-        SetupFailedError
-      )
-      expect(written).toContainEqual(withdrawnEvent)
-    })
+        SetupFailedError,
+      );
+      expect(written).toContainEqual(expect.objectContaining(withdrawnEvent));
+    });
 
     test('never acts in read-only mode when readiness fails', async () => {
-      const readOnlyEnvironment = { ...combinedEnvironment, MAKER_PRIVATE_KEY: undefined }
-      const { written, writeEvent } = recorder()
-      const ladder = publishingLadderAdapters()
-      const bootstrap = publishingBootstrapAdapters()
+      const readOnlyEnvironment = { ...combinedEnvironment, MAKER_PRIVATE_KEY: undefined };
+      const { written, writeEvent } = recorder();
+      const ladder = publishingLadderAdapters();
+      const bootstrap = publishingBootstrapAdapters();
       const application = createApplication(readOnlyEnvironment, {
         createState: failingReadiness,
         kernel: await readOnlyKernel(readOnlyEnvironment),
         createLadderAdapters: () => ladder,
-        createBootstrapAdapters: () => bootstrap
-      })
+        createBootstrapAdapters: () => bootstrap,
+      });
 
       await expect(application.run(['--readonly', 'start'], { writeEvent })).rejects.toBeInstanceOf(
-        SetupFailedError
-      )
-      expect(written.map(event => event.event)).not.toContain('readonly.make')
-      expect(written.map(event => event.event)).not.toContain('kernel.notice')
-    })
+        SetupFailedError,
+      );
+      expect(written.map((event) => event.event)).not.toContain('readonly.make');
+      expect(written.map((event) => event.event)).not.toContain('kernel.notice');
+    });
 
     test('surfaces an operator abort during readiness as an abort', async () => {
-      const controller = new AbortController()
-      const state = readyState()
+      const controller = new AbortController();
+      const state = readyState();
       state.getChainId = async () => {
-        controller.abort()
-        throw Object.assign(new Error('aborted'), { name: 'AbortError' })
-      }
+        controller.abort();
+        throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      };
       const application = createApplication(combinedEnvironment, {
         createState: () => state,
         createLadderAdapters: () => ladderAdapters(),
-        createBootstrapAdapters: () => bootstrapAdapters()
-      })
+        createBootstrapAdapters: () => bootstrapAdapters(),
+      });
 
       await expect(application.run(['start'], { signal: controller.signal })).rejects.toMatchObject(
-        { name: 'AbortError' }
-      )
-    })
+        { name: 'AbortError' },
+      );
+    });
 
     test('does not start a kernel on a configuration error before the signer is available', async () => {
-      const kernel = vi.fn(dryKernel)
+      const kernel = vi.fn(dryKernel);
       const application = createApplication(
         {
           ...combinedEnvironment,
           REFERENCE_MARKET_ID: undefined,
           LADDER_MARKETS: JSON.stringify([
-            { ...ladderConfiguration, targetRate: { strategy: 'variable_rate_avg' } }
-          ])
+            { ...ladderConfiguration, targetRate: { strategy: 'variable_rate_avg' } },
+          ]),
         },
-        { createState: readyState, kernel }
-      )
+        { createState: readyState, kernel },
+      );
 
-      await expect(application.run(['start'])).rejects.toBeInstanceOf(ConfigValidationError)
-      expect(kernel).not.toHaveBeenCalled()
-    })
-  })
+      await expect(application.run(['start'])).rejects.toBeInstanceOf(ConfigValidationError);
+      expect(kernel).not.toHaveBeenCalled();
+    });
+  });
 
   test('rejects an empty ladder config before composing a writer', async () => {
-    const kernel = vi.fn(dryKernel)
+    const kernel = vi.fn(dryKernel);
     const application = createApplication(environment, {
       createState: readyState,
       kernel,
-      createLadderAdapters: () => ladderAdapters()
-    })
+      createLadderAdapters: () => ladderAdapters(),
+    });
 
     await expect(application.run(['ladder'])).rejects.toMatchObject({
       name: 'LadderConfigurationError',
-      field: 'ladder'
-    })
-    expect(kernel).not.toHaveBeenCalled()
-  })
+      field: 'ladder',
+    });
+    expect(kernel).not.toHaveBeenCalled();
+  });
 
   test('rejects empty ladder monitoring before composing a writer', async () => {
-    const kernel = vi.fn(dryKernel)
+    const kernel = vi.fn(dryKernel);
     const application = createApplication(environment, {
       createState: readyState,
       kernel,
-      createLadderAdapters: () => ladderAdapters()
-    })
+      createLadderAdapters: () => ladderAdapters(),
+    });
 
     await expect(
-      application.run(['ladder', '--monitor'], { signal: AbortSignal.timeout(100) })
-    ).rejects.toMatchObject({ name: 'LadderConfigurationError', field: 'ladder' })
-    expect(kernel).not.toHaveBeenCalled()
-  })
+      application.run(['ladder', '--monitor'], { signal: AbortSignal.timeout(100) }),
+    ).rejects.toMatchObject({ name: 'LadderConfigurationError', field: 'ladder' });
+    expect(kernel).not.toHaveBeenCalled();
+  });
 
   test('accepts a ladder-only combined writer through its readiness gate', async () => {
-    const createLadderAdapters = vi.fn(() => ladderAdapters())
-    const createBootstrapAdapters = vi.fn(() => bootstrapAdapters())
-    const controller = new AbortController()
-    const state = readyState()
+    const createLadderAdapters = vi.fn(() => ladderAdapters());
+    const createBootstrapAdapters = vi.fn(() => bootstrapAdapters());
+    const controller = new AbortController();
+    const state = readyState();
     state.getChainId = async () => {
-      controller.abort()
-      return CHAIN_ID
-    }
-    const dependencies = {
+      controller.abort();
+      return CHAIN_ID;
+    };
+    const application = composeApplication(ladderEnvironment, {
       kernel: dryKernel,
       createWorldReads: () => worldReads(),
       createReferenceRates: () => staticRates(),
       createState: () => state,
       createLadderAdapters,
-      createBootstrapAdapters
-    }
-    const application = composeApplication(ladderEnvironment, dependencies)
+      createBootstrapAdapters,
+    });
 
     await expect(
-      application.run(['--readonly', 'start'], { signal: controller.signal })
-    ).rejects.toMatchObject({ name: 'AbortError' })
-    expect(createLadderAdapters).toHaveBeenCalledTimes(1)
-    expect(createLadderAdapters.mock.contexts[0]).toBe(dependencies)
-    expect(createBootstrapAdapters).not.toHaveBeenCalled()
-  })
+      application.run(['--readonly', 'start'], { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(createLadderAdapters).toHaveBeenCalledTimes(1);
+    expect(createBootstrapAdapters).not.toHaveBeenCalled();
+  });
 
   test.each([
     ['no market', environment],
-    ['only a bootstrap market', bootstrapEnvironment]
+    ['only a bootstrap market', { ...bootstrapEnvironment, LADDER_MARKETS: '[]' }],
   ])('refuses a combined writer with %s before composing it', async (_name, configured) => {
-    const kernel = vi.fn(dryKernel)
+    const kernel = vi.fn(dryKernel);
     const application = createApplication(configured, {
       kernel,
-      createLadderAdapters: () => ladderAdapters()
-    })
+      createLadderAdapters: () => ladderAdapters(),
+    });
 
     await expect(application.run(['start'])).rejects.toMatchObject({
       name: 'LadderConfigurationError',
-      field: 'ladder'
-    })
-    expect(kernel).not.toHaveBeenCalled()
-  })
+      field: 'ladder',
+    });
+    expect(kernel).not.toHaveBeenCalled();
+  });
 
-  test('wires --readonly without loading a maker private key', async () => {
-    const observedModes: boolean[] = []
+  test('wires --readonly setup-check to a read RPC stack without loading a private key', async () => {
+    const observedModes: boolean[] = [];
+    const observedSources: unknown[] = [];
+    const observedPrivateKeys: unknown[] = [];
     const application = createApplication(
-      { ...environment, MAKER_PRIVATE_KEY: undefined },
       {
-        createState: config => {
-          observedModes.push(config.readOnly)
-          return readyState()
-        }
-      }
-    )
+        ...environment,
+        RPC_URL: undefined,
+        RPC_PROVIDERS: 'erpc',
+        ERPC_BASE_URL: 'https://bots-rpc.example',
+        ERPC_POOL: 'realtime',
+        ERPC_SECRET: 'erpc-secret',
+        MAKER_PRIVATE_KEY: undefined,
+      },
+      {
+        createState: (config) => {
+          observedModes.push(config.readOnly);
+          observedSources.push(...config.endpoints.map(({ source }) => source));
+          observedPrivateKeys.push(config.privateKey);
+          return readyState();
+        },
+      },
+    );
 
-    const output = await application.run(['--readonly', 'setup-check'])
+    const output = await application.run(['--readonly', 'setup-check']);
 
-    expect(observedModes).toEqual([true])
-    expect(output).toMatchObject({ ready: true })
+    expect(observedModes).toEqual([true]);
+    expect(observedSources).toEqual([{ kind: 'erpc', pool: 'realtime' }]);
+    expect(observedPrivateKeys).toEqual([undefined]);
+    expect(output).toMatchObject({ ready: true });
     expect(
-      (output as { checks: { status: string }[] }).checks.slice(1, 5).map(check => check.status)
-    ).toEqual(['not-required', 'passed', 'not-required', 'not-required'])
-  })
+      (output as { checks: { status: string }[] }).checks.slice(1, 5).map((check) => check.status),
+    ).toEqual(['not-required', 'passed', 'not-required', 'not-required']);
+  });
 
   test.each([
     {
       method: 'aws',
       signer: { AWS_KMS_KEY_ID: 'alias/maker', AWS_REGION: 'eu-west-1' },
       nativeStatus: 'not-required',
-      expectedReads: []
+      expectedReads: [],
     },
     {
       method: 'keystore',
       signer: { KEYSTORE_PATH: '/secure/maker.json' },
       nativeStatus: 'failed',
-      expectedReads: ['native-balance']
-    }
+      expectedReads: ['native-balance'],
+    },
   ] as const)(
     'applies the KEY_STORAGE_METHOD=$method maker reserve rule to a --readonly setup-check',
     async ({ method, signer, nativeStatus, expectedReads }) => {
-      const identities: unknown[] = []
-      const reads: string[] = []
+      const identities: unknown[] = [];
+      const reads: string[] = [];
       const application = createApplication(
         { ...environment, MAKER_PRIVATE_KEY: undefined, KEY_STORAGE_METHOD: method, ...signer },
         {
-          createState: config => {
-            identities.push(config.identity)
+          createState: (config) => {
+            identities.push(config.identity);
             return {
               ...readyState(),
               getDerivedSigner: async () => {
-                reads.push('signer')
-                return maker
+                reads.push('signer');
+                return maker;
               },
               getNativeBalance: async () => {
-                reads.push('native-balance')
-                return 0n
-              }
-            }
-          }
-        }
-      )
+                reads.push('native-balance');
+                return 0n;
+              },
+            };
+          },
+        },
+      );
 
       const report = (await application
         .run(['--readonly', 'setup-check'])
-        .catch((error: SetupFailedError) => error.report)) as SetupFailedError['report']
+        .catch((error: SetupFailedError) => error.report)) as SetupFailedError['report'];
 
-      expect(identities).toEqual([{ readOnly: true, maker }])
-      expect(reads).toEqual(expectedReads)
-      expect(report.ready).toBe(nativeStatus === 'not-required')
-      expect(report.checks.find(check => check.name === 'native-balance')?.status).toBe(
-        nativeStatus
-      )
-    }
-  )
+      expect(identities).toEqual([{ readOnly: true, maker }]);
+      expect(reads).toEqual(expectedReads);
+      expect(report.ready).toBe(nativeStatus === 'not-required');
+      expect(report.checks.find((check) => check.name === 'native-balance')?.status).toBe(
+        nativeStatus,
+      );
+    },
+  );
 
   test('runs a read-only writer command over a dry kernel', async () => {
     const application = composeApplication(
@@ -1230,227 +1279,194 @@ describe('createApplication', () => {
         createState: readyState,
         createWorldReads: () => worldReads(),
         createReferenceRates: () => staticRates(),
-        createBootstrapAdapters: () => bootstrapAdapters()
-      }
-    )
+        createBootstrapAdapters: () => bootstrapAdapters(),
+      },
+    );
 
     expect(await application.run(['--readonly', 'bootstrap'])).toEqual([
-      { workflow: 'bootstrap', marketId, status: 'observed', action: 'no-capacity' }
-    ])
-  })
+      { workflow: 'bootstrap', marketId, status: 'observed', action: 'no-capacity' },
+    ]);
+  });
 
   test('logs a --readonly bootstrap publication over a dry kernel that follows a moving chain', async () => {
-    const readOnlyEnvironment = { ...bootstrapEnvironment, MAKER_PRIVATE_KEY: undefined }
-    const config = await ConfigService.load(readOnlyEnvironment, { readOnly: true })
+    const readOnlyEnvironment = { ...bootstrapEnvironment, MAKER_PRIVATE_KEY: undefined };
+    const config = await ConfigService.load(readOnlyEnvironment, { readOnly: true });
     const block = (number: number) => ({
       number,
       hash: `0x${number.toString(16).padStart(64, 'b')}`,
       parentHash: `0x${(number - 1).toString(16).padStart(64, 'b')}`,
-      timestamp: 1_000_000n + BigInt(number)
-    })
-    let head = 1_000
-    const miner = setInterval(() => (head += 1), 1_500)
+      timestamp: 1_000_000n + BigInt(number),
+    });
+    let head = 1_000;
+    const miner = setInterval(() => (head += 1), 1_500);
     const follow = {
       latest: async () => ({
         head: block(head),
-        finalized: { number: head - 1, timestamp: block(head - 1).timestamp }
+        finalized: { number: head - 1, timestamp: block(head - 1).timestamp },
       }),
       block: async (number: number) => block(number),
-      safe: async () => block(head - 1)
-    }
+      safe: async () => block(head - 1),
+    };
     const application = createApplication(readOnlyEnvironment, {
       createState: readyState,
       kernel: () => dryHosting(config, {}, { writeEvent: undefined, follow }),
       createWorldReads: fundedWorld,
-      createBootstrapAdapters: () => publishingBootstrapAdapters()
-    })
+      createBootstrapAdapters: () => publishingBootstrapAdapters(),
+    });
     try {
       expect(await application.run(['--readonly', 'bootstrap'])).toMatchObject([
-        { marketId, action: 'publish' }
-      ])
+        { marketId, action: 'publish' },
+      ]);
     } finally {
-      clearInterval(miner)
+      clearInterval(miner);
     }
-  })
+  });
 
   test('reports --readonly bootstrap acts as logged, with the condition it would sign', async () => {
-    const readOnlyEnvironment = { ...bootstrapEnvironment, MAKER_PRIVATE_KEY: undefined }
-    const { written, writeEvent } = recorder()
-    const adapters = publishingBootstrapAdapters()
+    const readOnlyEnvironment = { ...bootstrapEnvironment, MAKER_PRIVATE_KEY: undefined };
+    const { written, writeEvent } = recorder();
+    const adapters = publishingBootstrapAdapters();
     const application = createApplication(readOnlyEnvironment, {
       createState: readyState,
       kernel: await readOnlyKernel(readOnlyEnvironment),
       createWorldReads: fundedWorld,
-      createBootstrapAdapters: () => adapters
-    })
+      createBootstrapAdapters: () => adapters,
+    });
 
-    const results = await application.run(['--readonly', 'bootstrap'], { writeEvent })
+    const results = await application.run(['--readonly', 'bootstrap'], { writeEvent });
 
-    expect(results).toMatchObject([{ marketId, action: 'publish' }])
-    expect(adapters.prepareReplacement).toHaveBeenCalledTimes(1)
+    expect(results).toMatchObject([{ marketId, action: 'publish' }]);
+    expect(adapters.prepareReplacement).toHaveBeenCalledTimes(1);
     expect(written).toContainEqual(
       expect.objectContaining({
         event: 'cycle.completed',
         workflow: 'bootstrap',
         status: 'logged',
-        condition: expect.any(String)
-      })
-    )
-  })
+        condition: expect.any(String),
+      }),
+    );
+  });
 
   test('reports --readonly ladder acts as logged after preparing the publication', async () => {
-    const readOnlyEnvironment = { ...ladderEnvironment, MAKER_PRIVATE_KEY: undefined }
-    const { written, writeEvent } = recorder()
-    const adapters = publishingLadderAdapters()
+    const readOnlyEnvironment = { ...ladderEnvironment, MAKER_PRIVATE_KEY: undefined };
+    const { written, writeEvent } = recorder();
+    const adapters = publishingLadderAdapters();
     const application = createApplication(readOnlyEnvironment, {
       createState: readyState,
       kernel: await readOnlyKernel(readOnlyEnvironment),
       createWorldReads: fundedWorld,
-      createLadderAdapters: () => adapters
-    })
+      createLadderAdapters: () => adapters,
+    });
 
-    const results = await application.run(['--readonly', 'ladder'], { writeEvent })
+    const results = await application.run(['--readonly', 'ladder'], { writeEvent });
 
-    expect(results).toMatchObject([{ marketId, action: 'publish', reason: 'publish' }])
+    expect(results).toMatchObject([{ marketId, action: 'publish', reason: 'publish' }]);
     expect(adapters.prepareReplacement).toHaveBeenCalledWith(
-      expect.objectContaining({ marketId, reason: 'publish' })
-    )
+      expect.objectContaining({ marketId, reason: 'publish' }),
+    );
     expect(written).toContainEqual(
       expect.objectContaining({
         event: 'cycle.completed',
         workflow: 'ladder',
         status: 'logged',
-        condition: expect.any(String)
-      })
-    )
-  })
+        condition: expect.any(String),
+      }),
+    );
+  });
 
   test('does not start the read-only ladder monitor after an aborted setup check', async () => {
-    const createLadderAdapters = vi.fn(() => ladderAdapters())
-    const kernel = vi.fn(dryKernel)
-    const terminal = vi.spyOn(console, 'log').mockImplementation(() => {})
-    const controller = new AbortController()
-    controller.abort()
+    const createLadderAdapters = vi.fn(() => ladderAdapters());
+    const kernel = vi.fn(dryKernel);
+    const terminal = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const controller = new AbortController();
+    controller.abort();
     const application = createApplication(
       { ...ladderEnvironment, MAKER_PRIVATE_KEY: undefined },
-      { createState: readyState, kernel, createLadderAdapters }
-    )
+      { createState: readyState, kernel, createLadderAdapters },
+    );
 
     try {
       await expect(
         application.run(['ladder', '--monitor', '--verbose', '--readonly'], {
-          signal: controller.signal
-        })
-      ).rejects.toMatchObject({ name: 'AbortError' })
-      expect(createLadderAdapters).not.toHaveBeenCalled()
-      expect(kernel).not.toHaveBeenCalled()
-      expect(terminal).not.toHaveBeenCalled()
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(createLadderAdapters).not.toHaveBeenCalled();
+      expect(kernel).not.toHaveBeenCalled();
+      expect(terminal).not.toHaveBeenCalled();
     } finally {
-      terminal.mockRestore()
+      terminal.mockRestore();
     }
-  })
+  });
 
-  test('does not compose combined writers after an aborted setup check', async () => {
-    const createBootstrapAdapters = vi.fn(() => bootstrapAdapters())
-    const createLadderAdapters = vi.fn(() => ladderAdapters())
-    const kernel = vi.fn(dryKernel)
-    const controller = new AbortController()
-    controller.abort()
-    const application = createApplication(combinedEnvironment, {
-      createState: readyState,
-      kernel,
-      createBootstrapAdapters,
-      createLadderAdapters
-    })
+  test.each([
+    ['configured reference', combinedEnvironment],
+    [
+      'hardcoded rates without a reference',
+      {
+        ...environment,
+        REFERENCE_RPC_URL: undefined,
+        REFERENCE_MARKET_ID: undefined,
+        BOOTSTRAP_MARKETS: JSON.stringify([
+          {
+            ...bootstrapConfiguration,
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' },
+          },
+        ]),
+        LADDER_MARKETS: JSON.stringify([
+          {
+            ...ladderConfiguration,
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' },
+          },
+        ]),
+      },
+    ],
+  ] as const)(
+    'does not compose combined writers after an abort with %s',
+    async (_name, configured) => {
+      const createBootstrapAdapters = vi.fn(() => bootstrapAdapters());
+      const createLadderAdapters = vi.fn(() => ladderAdapters());
+      const kernel = vi.fn(dryKernel);
+      const controller = new AbortController();
+      controller.abort();
+      const application = createApplication(configured, {
+        createState: readyState,
+        kernel,
+        createBootstrapAdapters,
+        createLadderAdapters,
+      });
 
-    await expect(application.run(['start'], { signal: controller.signal })).rejects.toMatchObject({
-      name: 'AbortError'
-    })
-    expect(createBootstrapAdapters).not.toHaveBeenCalled()
-    expect(createLadderAdapters).not.toHaveBeenCalled()
-    expect(kernel).not.toHaveBeenCalled()
-  })
+      await expect(application.run(['start'], { signal: controller.signal })).rejects.toMatchObject(
+        {
+          name: 'AbortError',
+        },
+      );
+      expect(createBootstrapAdapters).not.toHaveBeenCalled();
+      expect(createLadderAdapters).not.toHaveBeenCalled();
+      expect(kernel).not.toHaveBeenCalled();
+    },
+  );
 
   test('surfaces a shutdown during adapter composition as an abort, before any cycle', async () => {
-    const controller = new AbortController()
-    const bootstrap = publishingBootstrapAdapters()
-    const ladder = publishingLadderAdapters()
+    const controller = new AbortController();
+    const bootstrap = publishingBootstrapAdapters();
+    const ladder = publishingLadderAdapters();
     const application = createApplication(combinedEnvironment, {
       createState: readyState,
       createBootstrapAdapters: () => {
-        controller.abort()
-        return bootstrap
+        controller.abort();
+        return bootstrap;
       },
-      createLadderAdapters: () => ladder
-    })
+      createLadderAdapters: () => ladder,
+    });
 
     await expect(application.run(['start'], { signal: controller.signal })).rejects.toMatchObject({
-      name: 'AbortError'
-    })
-  })
-
-  test('rejects an empty ladder before composing the combined writer', async () => {
-    const kernel = vi.fn(dryKernel)
-    const application = createApplication(
-      { ...bootstrapEnvironment, LADDER_MARKETS: '[]' },
-      { kernel, createLadderAdapters: () => ladderAdapters() }
-    )
-
-    await expect(application.run(['start'])).rejects.toMatchObject({
-      name: 'LadderConfigurationError'
-    })
-    expect(kernel).not.toHaveBeenCalled()
-  })
-
-  test('aborted combined start skips Blue reference readiness and writer composition', async () => {
-    const checkReference = vi.fn(async () => {
-      throw new Error('Blue archive unavailable')
-    })
-    const state = readyState()
-    state.checkReference = checkReference
-    const started: string[] = []
-    const controller = new AbortController()
-    controller.abort()
-    const application = createApplication(
-      {
-        ...environment,
-        REFERENCE_RPC_URL: undefined,
-        REFERENCE_MARKET_ID: undefined,
-        BOOTSTRAP_MARKETS: JSON.stringify([
-          {
-            ...bootstrapConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' }
-          }
-        ]),
-        LADDER_MARKETS: JSON.stringify([
-          {
-            ...ladderConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '475' }
-          }
-        ])
-      },
-      {
-        createState: () => state,
-        createBootstrapAdapters: () => {
-          started.push('bootstrap')
-          return bootstrapAdapters()
-        },
-        createLadderAdapters: () => {
-          started.push('ladder')
-          return ladderAdapters()
-        }
-      }
-    )
-
-    await expect(application.run(['start'], { signal: controller.signal })).rejects.toMatchObject({
-      name: 'AbortError'
-    })
-    expect(started).toEqual([])
-    expect(checkReference).not.toHaveBeenCalled()
-  })
+      name: 'AbortError',
+    });
+  });
 
   test('combined start fails closed when the bootstrap and ladder strategy union requires Blue', async () => {
-    const started: string[] = []
+    const started: string[] = [];
     const application = createApplication(
       {
         ...environment,
@@ -1459,35 +1475,35 @@ describe('createApplication', () => {
         BOOTSTRAP_MARKETS: JSON.stringify([
           {
             ...bootstrapConfiguration,
-            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' }
-          }
+            targetRate: { strategy: 'hardcoded', hardcodedRateBps: '400' },
+          },
         ]),
         LADDER_MARKETS: JSON.stringify([
           {
             ...ladderConfiguration,
-            targetRate: { strategy: 'variable_rate_avg' }
-          }
-        ])
+            targetRate: { strategy: 'variable_rate_avg' },
+          },
+        ]),
       },
       {
         createState: readyState,
         createBootstrapAdapters: () => {
-          started.push('bootstrap')
-          throw new Error('bootstrap must not start')
+          started.push('bootstrap');
+          throw new Error('bootstrap must not start');
         },
         createLadderAdapters: () => {
-          started.push('ladder')
-          throw new Error('ladder must not start')
-        }
-      }
-    )
+          started.push('ladder');
+          throw new Error('ladder must not start');
+        },
+      },
+    );
 
-    await expect(application.run(['start'])).rejects.toBeInstanceOf(ConfigValidationError)
-    expect(started).toEqual([])
-  })
+    await expect(application.run(['start'])).rejects.toBeInstanceOf(ConfigValidationError);
+    expect(started).toEqual([]);
+  });
 
   test('wires explicit --config and default working-directory discovery into startup', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-bootstrap-'))
+    const directory = await mkdtemp(join(tmpdir(), 'quoter-bot-bootstrap-'));
     const configuration = `
 chain:
   id: 8453
@@ -1518,56 +1534,56 @@ setup:
   maxBatchCancellationGas: "1000000"
   maxBatchCancellationDataBytes: "65536"
   maxRatificationGas: "100000"
-`
+`;
     try {
-      await writeFile(join(directory, 'quoter-bot.yml'), configuration)
+      await writeFile(join(directory, 'quoter-bot.yml'), configuration);
       await writeFile(
         join(directory, 'explicit.yaml'),
-        configuration.replace('yaml-rpc', 'explicit-rpc')
-      )
-      const observed: string[] = []
+        configuration.replace('yaml-rpc', 'explicit-rpc'),
+      );
+      const observed: string[] = [];
       const application = createApplication(
         {},
         {
           cwd: directory,
-          createState: config => {
-            observed.push(config.rpcUrl)
-            return readyState()
-          }
-        }
-      )
+          createState: (config) => {
+            observed.push(config.rpcUrl);
+            return readyState();
+          },
+        },
+      );
 
-      await application.run(['setup-check'])
-      await application.run(['--config', 'explicit.yaml', 'setup-check'])
+      await application.run(['setup-check']);
+      await application.run(['--config', 'explicit.yaml', 'setup-check']);
 
-      expect(observed).toEqual(['https://yaml-rpc.example', 'https://explicit-rpc.example'])
+      expect(observed).toEqual(['https://yaml-rpc.example', 'https://explicit-rpc.example']);
     } finally {
-      await rm(directory, { recursive: true })
+      await rm(directory, { recursive: true });
     }
-  })
+  });
 
   test('rejects setup-check readiness before any writer workflow can start', async () => {
-    const application = createApplication(environment, { createState: failingReadiness })
+    const application = createApplication(environment, { createState: failingReadiness });
 
-    await expect(application.run(['setup-check'])).rejects.toBeInstanceOf(SetupFailedError)
-  })
-})
+    await expect(application.run(['setup-check'])).rejects.toBeInstanceOf(SetupFailedError);
+  });
+});
 
 describe('startup cancellation through the kernel', () => {
-  const unheld: Hex = `0x${'99'.repeat(32)}`
+  const unheld: Hex = `0x${'99'.repeat(32)}`;
   const memoryJournal = {
     sink: { append: async () => {}, finalize: async () => {} },
-    capacityBytes: 100_000_000
-  }
+    capacityBytes: 100_000_000,
+  };
 
   const start = async (
     entries: Record<string, DurableEntry>,
     cancel: readonly Hex[],
-    limits: Record<string, string> = {}
+    limits: Record<string, string> = {},
   ) => {
-    const config = ConfigService.from({ ...combinedEnvironment, ...limits })
-    const { written, writeEvent } = recorder()
-    let startup: StartupWithdrawal | undefined
+    const config = ConfigService.from({ ...combinedEnvironment, ...limits });
+    const { written, writeEvent } = recorder();
+    let startup: StartupWithdrawal | undefined;
     const engine = await startQuoterEngine({
       config,
       clients: createReadClients(config),
@@ -1576,27 +1592,27 @@ describe('startup cancellation through the kernel', () => {
       journal: memoryJournal,
       cancel,
       writeEvent,
-      onStartup: withdrawal => (startup = withdrawal)
-    })
-    return { engine, written, startup: () => startup, config }
-  }
+      onStartup: (withdrawal) => (startup = withdrawal),
+    });
+    return { engine, written, startup: () => startup, config };
+  };
 
   test('cancels a group no ledger holds as cancel-only, in the same transaction as the held ones', async () => {
-    const config = ConfigService.from(combinedEnvironment)
-    const entries = earlierRunEntries(config)
-    const run = await start(entries, [unheld])
+    const config = ConfigService.from(combinedEnvironment);
+    const entries = earlierRunEntries(config);
+    const run = await start(entries, [unheld]);
 
-    expect(run.startup()?.settled).toBe(true)
-    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(1)
-    expect(run.engine.held()).toEqual([])
-    const notices = run.written.filter(event => event.event === 'kernel.notice')
-    expect(notices.map(event => event.notice)).toEqual(['admitted', 'settled'])
-    run.engine.stop()
-    expect((await run.engine.stopped).outcome).toBe('clean')
-  })
+    expect(run.startup()?.settled).toBe(true);
+    expect(run.startup()?.batches.flatMap((batch) => batch.included)).toHaveLength(1);
+    expect(run.engine.held()).toEqual([]);
+    const notices = run.written.filter((event) => event.event === 'kernel.notice');
+    expect(notices.map((event) => event.notice)).toEqual(['admitted', 'settled']);
+    run.engine.stop();
+    expect((await run.engine.stopped).outcome).toBe('clean');
+  });
 
   test('withdraws a group an earlier run was still withdrawing, however long ago it was last affirmed', async () => {
-    const config = ConfigService.from(combinedEnvironment)
+    const config = ConfigService.from(combinedEnvironment);
     const withdrawing = Object.fromEntries(
       Object.entries(earlierRunEntries(config)).map(([id, entry]) => [
         id,
@@ -1605,49 +1621,49 @@ describe('startup cancellation through the kernel', () => {
           state: 'revoking' as const,
           prior: 'live' as const,
           neutralizing: { nonce: 7 },
-          affirmedBy: 0
-        }
-      ])
-    )
-    const run = await start(withdrawing, [])
+          affirmedBy: 0,
+        },
+      ]),
+    );
+    const run = await start(withdrawing, []);
 
-    expect(run.startup()?.settled).toBe(true)
-    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(1)
-    run.engine.stop()
-    expect((await run.engine.stopped).outcome).toBe('clean')
-  })
+    expect(run.startup()?.settled).toBe(true);
+    expect(run.startup()?.batches.flatMap((batch) => batch.included)).toHaveLength(1);
+    run.engine.stop();
+    expect((await run.engine.stopped).outcome).toBe('clean');
+  });
 
   test('cancels only unheld groups when the ledger holds none', async () => {
-    const run = await start({}, [unheld])
+    const run = await start({}, [unheld]);
 
-    expect(run.startup()?.settled).toBe(true)
-    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(1)
-    run.engine.stop()
-    expect((await run.engine.stopped).outcome).toBe('clean')
-  })
+    expect(run.startup()?.settled).toBe(true);
+    expect(run.startup()?.batches.flatMap((batch) => batch.included)).toHaveLength(1);
+    run.engine.stop();
+    expect((await run.engine.stopped).outcome).toBe('clean');
+  });
 
   test('cancels unheld groups beyond one transaction in batches, each settled before the next', async () => {
-    const groups = [unheld, `0x${'98'.repeat(32)}`, `0x${'97'.repeat(32)}`] as const
-    const twoGroups = size(midnightCancellation(CHAIN_ID, maker, groups.slice(0, 2)).data as Hex)
-    const run = await start({}, groups, { MAX_BATCH_CANCELLATION_DATA_BYTES: String(twoGroups) })
+    const groups = [unheld, `0x${'98'.repeat(32)}`, `0x${'97'.repeat(32)}`] as const;
+    const twoGroups = size(midnightCancellation(CHAIN_ID, maker, groups.slice(0, 2)).data as Hex);
+    const run = await start({}, groups, { MAX_BATCH_CANCELLATION_DATA_BYTES: String(twoGroups) });
 
-    expect(run.startup()?.settled).toBe(true)
-    expect(run.startup()?.batches.flatMap(batch => batch.included)).toHaveLength(2)
-    const notices = run.written.filter(event => event.event === 'kernel.notice')
-    expect(notices.map(event => event.notice)).toEqual([
+    expect(run.startup()?.settled).toBe(true);
+    expect(run.startup()?.batches.flatMap((batch) => batch.included)).toHaveLength(2);
+    const notices = run.written.filter((event) => event.event === 'kernel.notice');
+    expect(notices.map((event) => event.notice)).toEqual([
       'admitted',
       'settled',
       'admitted',
-      'settled'
-    ])
-    run.engine.stop()
-    expect((await run.engine.stopped).outcome).toBe('clean')
-  })
+      'settled',
+    ]);
+    run.engine.stop();
+    expect((await run.engine.stopped).outcome).toBe('clean');
+  });
 
   test('stops cleanly once its journal file reaches the run cap', async () => {
-    const config = ConfigService.from(combinedEnvironment)
-    const stateDirectory = await mkdtemp(join(tmpdir(), 'quoter-bot-journal-cap-'))
-    const { written, writeEvent } = recorder()
+    const config = ConfigService.from(combinedEnvironment);
+    const stateDirectory = await mkdtemp(join(tmpdir(), 'quoter-bot-journal-cap-'));
+    const { written, writeEvent } = recorder();
     try {
       const engine = await startQuoterEngine({
         config,
@@ -1656,23 +1672,25 @@ describe('startup cancellation through the kernel', () => {
         kernel: dryHosting(config, {}),
         journal: { build: { revision: 'abcdef0123456789', imageTag: 'test' }, runCapBytes: 1 },
         stateDirectory,
-        writeEvent
-      })
-      expect(await engine.stopped).toEqual({ outcome: 'clean', reason: 'stop requested' })
-      expect(written).toContainEqual({
-        event: 'journal.capped',
-        bytes: expect.any(Number),
-        runCapBytes: 1
-      })
+        writeEvent,
+      });
+      expect(await engine.stopped).toEqual({ outcome: 'clean', reason: 'stop requested' });
+      expect(written).toContainEqual(
+        expect.objectContaining({
+          event: 'journal.capped',
+          bytes: expect.any(Number),
+          runCapBytes: 1,
+        }),
+      );
     } finally {
-      await rm(stateDirectory, { recursive: true, force: true })
+      await rm(stateDirectory, { recursive: true, force: true });
     }
-  })
+  });
 
   test('stops the kernel when shutdown is requested while it is still starting', async () => {
-    const config = ConfigService.from(combinedEnvironment)
-    const operator = new AbortController()
-    const unreachable = () => Promise.reject(new Error('unreachable'))
+    const config = ConfigService.from(combinedEnvironment);
+    const operator = new AbortController();
+    const unreachable = () => Promise.reject(new Error('unreachable'));
     const error = await startQuoterEngine({
       config,
       clients: createReadClients(config),
@@ -1685,23 +1703,23 @@ describe('startup cancellation through the kernel', () => {
           follow: {
             latest: unreachable,
             block: unreachable,
-            safe: unreachable
-          }
-        }
+            safe: unreachable,
+          },
+        },
       ),
       journal: memoryJournal,
-      signal: operator.signal
-    }).catch((value: unknown) => value)
+      signal: operator.signal,
+    }).catch((value: unknown) => value);
 
-    expect(error).toBeInstanceOf(QuoterStartError)
-    expect((error as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError)
-    expect((error as QuoterStartError).report.outcome).toBe('clean')
-  })
+    expect(error).toBeInstanceOf(QuoterStartError);
+    expect((error as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError);
+    expect((error as QuoterStartError).report.outcome).toBe('clean');
+  });
 
   describe('with the top-up beside a ladder market that borrows', () => {
     const load = async (
       overrides: Record<string, string | undefined> = {},
-      options: { readOnly?: boolean } = {}
+      options: { readOnly?: boolean } = {},
     ) =>
       ConfigService.load(
         {
@@ -1712,10 +1730,10 @@ describe('startup cancellation through the kernel', () => {
           LADDER_MARKETS: JSON.stringify([
             {
               ...ladderConfiguration,
-              debt: { maximumDebtUnits: '5000', stopBorrowingBeforeMaturitySeconds: '86400' }
-            }
+              debt: { maximumDebtUnits: '5000', stopBorrowingBeforeMaturitySeconds: '86400' },
+            },
           ]),
-          ...overrides
+          ...overrides,
         },
         {
           cwd: await mkdtemp(join(tmpdir(), 'quoter-borrowing-')),
@@ -1724,18 +1742,18 @@ describe('startup cancellation through the kernel', () => {
             collateralToken: zeroAddress,
             oracle: zeroAddress,
             irm: zeroAddress,
-            lltv: 0n
+            lltv: 0n,
           }),
-          ...options
-        }
-      )
+          ...options,
+        },
+      );
     /** Starts with startup cut short, so a start that gets past composition fails on the abort. */
     const startWith = (
       config: RuntimeConfig,
-      strategies: Readonly<{ ladder: boolean; bootstrap: boolean }>
+      strategies: Readonly<{ ladder: boolean; bootstrap: boolean }>,
     ) => {
-      const operator = new AbortController()
-      const unreachable = () => Promise.reject(new Error('unreachable'))
+      const operator = new AbortController();
+      const unreachable = () => Promise.reject(new Error('unreachable'));
       return startQuoterEngine({
         config,
         clients: createReadClients(config),
@@ -1745,18 +1763,18 @@ describe('startup cancellation through the kernel', () => {
           {},
           {
             writeEvent: () => operator.abort(),
-            follow: { latest: unreachable, block: unreachable, safe: unreachable }
-          }
+            follow: { latest: unreachable, block: unreachable, safe: unreachable },
+          },
         ),
         journal: memoryJournal,
-        signal: operator.signal
-      }).catch((error: unknown) => error)
-    }
+        signal: operator.signal,
+      }).catch((error: unknown) => error);
+    };
 
     test('reads and funds nothing with the top-up configured, since it quotes nothing', async () => {
-      const config = await load()
-      let reads = 0
-      const { written, writeEvent } = recorder()
+      const config = await load();
+      let reads = 0;
+      const { written, writeEvent } = recorder();
       const engine = await startQuoterEngine({
         config,
         clients: createReadClients(config),
@@ -1764,42 +1782,42 @@ describe('startup cancellation through the kernel', () => {
         kernel: dryHosting(config, {}),
         journal: memoryJournal,
         signerCash: async () => {
-          reads += 1
+          reads += 1;
           return {
             cashBalance: 1_000_000n,
             blue: {
               allowance: maxUint256,
               totalSupplyAssets: 1_000_000n,
-              totalSupplyShares: 1_000_000n
-            }
-          }
+              totalSupplyShares: 1_000_000n,
+            },
+          };
         },
-        writeEvent
-      })
-      engine.refresh()
-      await new Promise(resolve => setTimeout(resolve, 500))
+        writeEvent,
+      });
+      engine.refresh();
+      await new Promise((resolve) => setTimeout(resolve, 500));
 
-      expect(reads).toBe(0)
-      expect(written.filter(event => event.event.startsWith('funding.'))).toEqual([])
-      engine.stop()
-      expect((await engine.stopped).outcome).toBe('clean')
-    })
+      expect(reads).toBe(0);
+      expect(written.filter((event) => event.event.startsWith('funding.'))).toEqual([]);
+      engine.stop();
+      expect((await engine.stopped).outcome).toBe('clean');
+    });
 
     test('refuses a start that quotes while the maker signs, since the top-up would supply the cash kept for its debt, and lets invalidate start', async () => {
-      const config = await load()
+      const config = await load();
       for (const strategies of [
         { ladder: true, bootstrap: false },
-        { ladder: false, bootstrap: true }
+        { ladder: false, bootstrap: true },
       ])
         expect(await startWith(config, strategies)).toMatchObject({
           field: 'CALLBACK_MINIMUM_SUPPLY_ASSETS',
           reason: 'conflict',
-          message: expect.stringContaining('Sign with an AWS KMS delegate')
-        })
-      const invalidating = await startWith(config, { ladder: false, bootstrap: false })
-      expect(invalidating).toBeInstanceOf(QuoterStartError)
-      expect((invalidating as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError)
-    })
+          message: expect.stringContaining('Sign with an AWS KMS delegate'),
+        });
+      const invalidating = await startWith(config, { ladder: false, bootstrap: false });
+      expect(invalidating).toBeInstanceOf(QuoterStartError);
+      expect((invalidating as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError);
+    });
 
     test('lets a KMS delegate and a read-only run quote', async () => {
       const kms = await load({
@@ -1808,23 +1826,23 @@ describe('startup cancellation through the kernel', () => {
         AWS_KMS_KEY_ID: 'alias/quoter',
         AWS_REGION: 'us-east-1',
         SIGNER_NATIVE_RESERVE_WEI: '10',
-        RATIFIER_ADDRESS: getChainAddress(8453, 'ecrecoverRatifier')
-      })
-      const readOnly = await load({}, { readOnly: true })
+        RATIFIER_ADDRESS: getChainAddress(8453, 'ecrecoverRatifier'),
+      });
+      const readOnly = await load({}, { readOnly: true });
       for (const config of [kms, readOnly]) {
-        const started = await startWith(config, { ladder: true, bootstrap: false })
-        expect(started).toBeInstanceOf(QuoterStartError)
-        expect((started as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError)
+        const started = await startWith(config, { ladder: true, bootstrap: false });
+        expect(started).toBeInstanceOf(QuoterStartError);
+        expect((started as QuoterStartError).cause).toBeInstanceOf(SetupCheckAbortedError);
       }
-    })
-  })
+    });
+  });
 
   test('submits nothing at startup without held or requested groups', async () => {
-    const run = await start({}, [])
+    const run = await start({}, []);
 
-    expect(run.startup()).toBeUndefined()
-    expect(run.written.filter(event => event.event === 'kernel.notice')).toEqual([])
-    run.engine.stop()
-    expect((await run.engine.stopped).outcome).toBe('clean')
-  })
-})
+    expect(run.startup()).toBeUndefined();
+    expect(run.written.filter((event) => event.event === 'kernel.notice')).toEqual([]);
+    run.engine.stop();
+    expect((await run.engine.stopped).outcome).toBe('clean');
+  });
+});

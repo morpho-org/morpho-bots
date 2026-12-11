@@ -1,9 +1,9 @@
-import path from 'node:path'
+import path from 'node:path';
 
-import { noReplayInSrc } from '../src/no-replay-in-src'
-import { ruleTester } from './rule-tester'
+import { noReplayInSrc } from '../src/no-replay-in-src';
+import { ruleTester } from './rule-tester';
 
-const code = "import { replay } from '@repo/engine/replay'"
+const code = "import { replay } from '@repo/engine/replay'";
 
 ruleTester.run('no-replay-in-src', noReplayInSrc, {
   valid: [
@@ -13,8 +13,8 @@ ruleTester.run('no-replay-in-src', noReplayInSrc, {
     { code, filename: path.join('tools', 'journal', 'src', 'cli.ts') },
     {
       code: "import { createRunner } from '@repo/engine'",
-      filename: path.join('bots', 'blue', 'src', 'run.ts')
-    }
+      filename: path.join('bots', 'blue', 'src', 'run.ts'),
+    },
   ],
   invalid: [
     { code, filename: path.join('bots', 'blue', 'src', 'run.ts'), errors: 1 },
@@ -23,7 +23,7 @@ ruleTester.run('no-replay-in-src', noReplayInSrc, {
     {
       code: "import type { ReplayReport } from '@repo/engine/replay'",
       filename: path.join('bots', 'blue', 'src', 'journal.ts'),
-      errors: 1
-    }
-  ]
-})
+      errors: 1,
+    },
+  ],
+});

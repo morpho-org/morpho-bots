@@ -27,6 +27,7 @@ const KNOWN_NAMES = [
   'ReferenceAdapterError',
   'ConfigFileError',
   'ConfigValidationError',
+  'NamedRpcSourceConfigError',
   'ProviderReadError',
   'ProviderResponseError',
   'OfferGroupsReadError',
@@ -53,8 +54,8 @@ const KNOWN_NAMES = [
   'ContractFunctionExecutionError',
   'ContractFunctionRevertedError',
   'ContractFunctionZeroDataError',
-  'ChainMismatchError'
-] as const
+  'ChainMismatchError',
+] as const;
 
 const ADAPTER_OPERATIONS = [
   'book-response',
@@ -110,20 +111,20 @@ const ADAPTER_OPERATIONS = [
   'unexpected-requirement',
   'unknown-pending-nonce',
   'unowned-group',
-  'unsupported-ratifier'
-] as const
+  'unsupported-ratifier',
+] as const;
 
 /**
  * Stable operator-visible adapter failure reasons safe to use as a grouping dimension.
  * @remarks Adapter error constructors take this type, so a new reason must be listed here before it
  * can be thrown; that is what keeps the shipped `adapterOperation` free of provider text.
  */
-export type OperatorAdapterOperation = (typeof ADAPTER_OPERATIONS)[number]
+export type OperatorAdapterOperation = (typeof ADAPTER_OPERATIONS)[number];
 
 /** A strategy's adapter error, injected into readers both strategies share. */
-export type OperatorAdapterErrorClass = new (operation: OperatorAdapterOperation) => Error
+export type OperatorAdapterErrorClass = new (operation: OperatorAdapterOperation) => Error;
 
-const adapterOperations: ReadonlySet<string> = new Set(ADAPTER_OPERATIONS)
+const adapterOperations: ReadonlySet<string> = new Set(ADAPTER_OPERATIONS);
 
 /**
  * Projects an adapter failure's specific operation when it is an allowlisted reason.
@@ -134,12 +135,12 @@ const adapterOperations: ReadonlySet<string> = new Set(ADAPTER_OPERATIONS)
  * messages, URLs, credentials, or unrecognized operation names.
  */
 export const operatorAdapterOperation = (error: unknown): OperatorAdapterOperation | undefined => {
-  if (typeof error !== 'object' || error === null) return undefined
-  const operation = (error as { operation?: unknown }).operation
+  if (typeof error !== 'object' || error === null) return undefined;
+  const operation = (error as { operation?: unknown }).operation;
   return typeof operation === 'string' && adapterOperations.has(operation)
     ? (operation as OperatorAdapterOperation)
-    : undefined
-}
+    : undefined;
+};
 
 /**
  * Projects an adapter failure's allowlisted operation into an optional operator-visible field.
@@ -149,16 +150,16 @@ export const operatorAdapterOperation = (error: unknown): OperatorAdapterOperati
  * Sanitization rules are documented on {@link operatorAdapterOperation}.
  */
 export const adapterOperationField = (error: unknown) => {
-  const adapterOperation = operatorAdapterOperation(error)
-  return adapterOperation ? { adapterOperation } : {}
-}
+  const adapterOperation = operatorAdapterOperation(error);
+  return adapterOperation ? { adapterOperation } : {};
+};
 
 /** Stable operator-visible error classifications permitted at injected application boundaries. */
-type OperatorErrorName = (typeof KNOWN_NAMES)[number] | 'UnknownError'
+type OperatorErrorName = (typeof KNOWN_NAMES)[number] | 'UnknownError';
 
 const knownNames: ReadonlyMap<string, OperatorErrorName> = new Map(
-  KNOWN_NAMES.map(name => [name, name])
-)
+  KNOWN_NAMES.map((name) => [name, name]),
+);
 
 /**
  * Maps an untrusted thrown value to a fixed operator-visible classification.
@@ -167,4 +168,4 @@ const knownNames: ReadonlyMap<string, OperatorErrorName> = new Map(
  * @remarks This pure projection never returns messages, URLs, credentials, or raw custom names.
  */
 export const operatorErrorName = (error: unknown): OperatorErrorName =>
-  error instanceof Error ? (knownNames.get(error.name) ?? 'UnknownError') : 'UnknownError'
+  error instanceof Error ? (knownNames.get(error.name) ?? 'UnknownError') : 'UnknownError';

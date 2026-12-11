@@ -53,7 +53,7 @@ This package is operational code, but it is still intentionally narrow:
 The bot is one graph on the bot framework (`docs/framework/AUTHORING.md`). Its `src/` root is the
 framework skeleton: `graph.ts` declares the graph, `run.ts` starts it, `kernel.ts` loads the
 liquidator's key and builds its kernel, `report.ts` writes the operator log, `sources.ts` reads the
-world at each head, `routes.ts` resolves and prices each position's route, and `prepare.ts` quotes,
+world at each tip, `routes.ts` resolves and prices each position's route, and `prepare.ts` quotes,
 encodes and simulates one liquidation. Around them:
 
 - `discovery/` — candidate borrowers, listed markets and token prices from the Morpho API.
@@ -92,7 +92,7 @@ Environment variables:
 | Var                                                       | Required | Default                               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | --------------------------------------------------------- | -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `CHAIN_ID`                                                | yes      | —                                     | Must be in the chain map: `8453` (Base) or `1` (Ethereum mainnet). Selects the deployment address and the chain tuning row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `RPC_URL`                                                 | yes      | —                                     | RPC for the configured chain, used for reads, simulation, and sends. Must be a full RPC that relays `eth_sendRawTransaction` — a read-only relay that acks sends without forwarding them to the sequencer would leave every tx unmined.                                                                                                                                                                                                                                                                                                                                                                                        |
+| `RPC_URL`                                                 | cond.    | —                                     | RPC for the configured chain, used for reads, simulation, and sends. Required unless [`RPC_PROVIDERS`](../../packages/kit/RPC-SOURCES.md) selects named sources. Must be a full RPC that relays `eth_sendRawTransaction` — a read-only relay that acks sends without forwarding them to the sequencer would leave every tx unmined.                                                                                                                                                                                                                                                                                            |
 | `RPC_URL_FALLBACK`                                        | no       | —                                     | Optional failover RPC for reads, simulation, and transaction preparation. A signed transaction is broadcast through `RPC_URL` alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `LIQUIDATOR_PRIVATE_KEY`                                  | yes      | —                                     | `0x`-prefixed 32-byte private key for the sender EOA.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `EXECUTOOOR_ADDRESS`                                      | no       | derived                               | Override for the shared Executor address.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -290,7 +290,7 @@ the incentive ramps: below break-even it lets a shortfall through to fail at the
 it the router rejects fills that would have settled. There is no `SLIPPAGE_BPS`. A route is still
 rejected when its quote is more than `MAX_ROUTE_IMPACT_BPS` below the oracle reference, and every venue
 missing the floor is reported as `quote.floor_unmet` — an economic verdict, so the position is retried
-on the next block rather than backed off. API keys come from `ZEROX_API_KEY` / `ONEINCH_API_KEY` and
+at the next world read, one per new tip, rather than backed off. API keys come from `ZEROX_API_KEY` / `ONEINCH_API_KEY` and
 are never logged.
 
 ## Running locally
@@ -323,10 +323,12 @@ bunx vitest run --project midnight-liquidation
 
 - `bunx vitest run --project midnight-liquidation` — unit tests for the sizing planner, the deployless lens,
   discovery (the candidate + markets APIs and their shared retry loop), quoting / venue selection,
-  eligibility, the exec encoder against the shared validator (every refusal), the world read and the
+  eligibility, the exec encoder against the shared validator, the world read and the
   preparation, and scenarios that run the whole graph and its kernel against a fake chain: delisting
   and whitelist expiry, a liquidation's neutrality, and a send's life: re-bid when stuck, aged out at
-  its send life, and cancelled once its market is delisted.
+  its send life, and cancelled once its market is delisted. The
+  [shared validator tests](../../framework/validators/test/executor-liquidation.test.ts) cover
+  malformed payloads and account addresses.
 - **Fork suite** (`test/fork/`) — end-to-end on a Base fork; it skips unless `RPC_URL_8453` (an
   archive endpoint that serves the fork block) is set, and CI's Fork job fails without it. It
   **seeds its own liquidatable positions** ([test/fork/seed.ts](./test/fork/seed.ts)): Midnight has
@@ -519,8 +521,8 @@ the journal. The [operating guide](../../framework/kernel/OPERATING.md) covers b
 and the run cap, enrollment, the reorg window and stopping. What is particular to this bot:
 
 - The journal costs a few KB per head while no position is liquidatable, and about 1.5 KB more per
-  head for each position that stays liquidatable without being liquidated, since each world read
-  writes its whole reading again. Dev filled `10Gi` in about 37 hours with 128 such positions, about
+  world read, one per tip, for each position that stays liquidatable without being liquidated,
+  since each world read writes its whole reading again. Dev filled `10Gi` in about 37 hours with 128 such positions, about
   200 KB per head, at which rate a 1 GiB run lasts about 3 hours.
 - The bot exports `replayGraph` from `src/replay.ts`, so its journal replays.
 - On mainnet, `safe` lags the head by far more than the chart's 120-second grace, so a stop soon
@@ -564,9 +566,10 @@ set without `ALLOW_BAD_DEBT_ONLY=true`, or the configured Executor address has n
 [`GRAPH.md`](./GRAPH.md) lists every node, read and effect in the graph, generated from its listing
 fixture.
 
-[src/graph.ts](./src/graph.ts): each head the kernel's chain delivers starts a world
-read ([src/sources.ts](./src/sources.ts)) — discovery, filtered to the whitelist, then the
-lens for exactly those pairs pinned to that head by its hash — that writes every liquidatable position
+[src/graph.ts](./src/graph.ts): each tip the kernel's chain links, the head a poll's walk ended
+on rather than every block it walked through, starts a world read
+([src/sources.ts](./src/sources.ts)) — discovery, filtered to the whitelist, then the lens for
+exactly those pairs pinned to that head by its hash — that writes every liquidatable position
 as a keyed level. Only a discovery that walked its whole scope and a lens that validly read every pair
 vouch that a missing position is gone; a failed read changes no position, a pair the lens could not
 read is failed, and a read cut short carries just what it read.
@@ -615,8 +618,8 @@ one never are. The kernel refuses one read before its own last inclusion on that
 what keeps a lagging read from re-sending a position just liquidated, and lets a position with
 collateral left be liquidated again from a read after that inclusion.
 
-A position declined on its economics (a route short of its repay) is prepared again at the next head,
-since the post-maturity incentive ramps on wall clock without its fact changing, or sooner once its
+A position declined on its economics (a route short of its repay) is prepared again at the next world
+read, one per new tip, since the post-maturity incentive ramps on wall clock without its fact changing, or sooner once its
 loan token's price, its collaterals' routes or their pairs' curves are rewritten. Its preparation reads
 only those, so another market's curve sweep or route never retries it.
 

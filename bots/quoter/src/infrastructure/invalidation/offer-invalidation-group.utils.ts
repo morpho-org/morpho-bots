@@ -1,8 +1,8 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import type { MakerOfferGroup } from '../provider/offer-groups.utils'
+import type { MakerOfferGroup } from '../provider/offer-groups.utils';
 
-import { isGroupClosed } from '../../domain/offer-cap'
+import { isGroupClosed } from '../../domain/offer-cap';
 
 /**
  * Selects every indexed active or durably owned pending group for bulk invalidation.
@@ -14,19 +14,19 @@ import { isGroupClosed } from '../../domain/offer-cap'
 export const offerInvalidationGroupIds = (
   groups: readonly MakerOfferGroup[],
   bootstrapGroupIds: readonly Hex[],
-  ladderGroupIds: readonly Hex[]
+  ladderGroupIds: readonly Hex[],
 ) => [
   ...new Set([
     ...groups
       .filter(
-        group =>
+        (group) =>
           !isGroupClosed(
-            { cap: group.cap, buy: group.offers.some(offer => offer.buy) },
-            group.consumed
-          )
+            { cap: group.cap, buy: group.offers.some((offer) => offer.buy) },
+            group.consumed,
+          ),
       )
-      .map(group => group.id),
+      .map((group) => group.id),
     ...bootstrapGroupIds,
-    ...ladderGroupIds
-  ])
-]
+    ...ladderGroupIds,
+  ]),
+];

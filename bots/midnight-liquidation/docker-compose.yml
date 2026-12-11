@@ -5,8 +5,8 @@
 # journal names the source it ran.
 #
 # Set a LIQUIDATOR_PRIVATE_KEY and MAX_SPEND_ETH, and for whichever chains you run the
-# chainId-suffixed RPC_URL, FINALITY, KERNEL_ENROLLMENT, MAX_FEE_GWEI and MAX_GAS_LIMIT
-# (RPC_URL_8453, FINALITY_8453, …). KERNEL_ENROLLMENT_<id> is `enrolling` on a chain's first start
+# chainId-suffixed RPC source, FINALITY, KERNEL_ENROLLMENT, MAX_FEE_GWEI and MAX_GAS_LIMIT inputs.
+# KERNEL_ENROLLMENT_<id> is `enrolling` on a chain's first start
 # and `enrolled` after, so a lost volume refuses to start instead of starting blank. Venue keys are
 # chainId-suffixed with NO unsuffixed fallback, so arming one chain never arms the other. Compose
 # interpolates this whole file whatever service you name, so per-chain inputs use `:-` and the bot
@@ -30,6 +30,11 @@ services:
       MAX_GAS_LIMIT: ${MAX_GAS_LIMIT_8453:-}
       RPC_URL: ${RPC_URL_8453:-}
       RPC_URL_FALLBACK: ${RPC_URL_FALLBACK_8453:-}
+      RPC_PROVIDERS: ${RPC_PROVIDERS_8453:-}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY_8453:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL_8453:-}
+      ERPC_POOL: ${ERPC_POOL_8453:-}
+      ERPC_SECRET: ${ERPC_SECRET_8453:-}
       LIQUIDATOR_PRIVATE_KEY: ${LIQUIDATOR_PRIVATE_KEY:?set LIQUIDATOR_PRIVATE_KEY}
       EXECUTOOOR_ADDRESS: ${EXECUTOOOR_ADDRESS:-}
       MORPHO_API_KEY: ${MORPHO_API_KEY:-}
@@ -70,6 +75,11 @@ services:
       MAX_GAS_LIMIT: ${MAX_GAS_LIMIT_1:-}
       RPC_URL: ${RPC_URL_1:-}
       RPC_URL_FALLBACK: ${RPC_URL_FALLBACK_1:-}
+      RPC_PROVIDERS: ${RPC_PROVIDERS_1:-}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY_1:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL_1:-}
+      ERPC_POOL: ${ERPC_POOL_1:-}
+      ERPC_SECRET: ${ERPC_SECRET_1:-}
       LIQUIDATOR_PRIVATE_KEY: ${LIQUIDATOR_PRIVATE_KEY:?set LIQUIDATOR_PRIVATE_KEY}
       EXECUTOOOR_ADDRESS: ${EXECUTOOOR_ADDRESS:-}
       MORPHO_API_KEY: ${MORPHO_API_KEY:-}

@@ -1,8 +1,8 @@
 /** Inclusive rate bounds, in integer basis points, that every published offer rate must sit inside. */
 export type RateRange = {
-  minimumRateBps: bigint
-  maximumRateBps: bigint
-}
+  minimumRateBps: bigint;
+  maximumRateBps: bigint;
+};
 
 /**
  * Names the bound a derived rate falls outside of.
@@ -16,9 +16,9 @@ export type RateRange = {
  */
 export const violatedRateBound = (
   rateBps: bigint,
-  range: RateRange
+  range: RateRange,
 ): 'minimum' | 'maximum' | undefined => {
-  if (rateBps < range.minimumRateBps) return 'minimum'
-  if (rateBps > range.maximumRateBps) return 'maximum'
-  return undefined
-}
+  if (rateBps < range.minimumRateBps) return 'minimum';
+  if (rateBps > range.maximumRateBps) return 'maximum';
+  return undefined;
+};

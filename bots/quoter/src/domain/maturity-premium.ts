@@ -1,12 +1,12 @@
 /** Seconds in the 365-day year used to annualize maturity premiums, matching APR derivation. */
-export const MATURITY_PREMIUM_YEAR_SECONDS = 31_536_000n
+export const MATURITY_PREMIUM_YEAR_SECONDS = 31_536_000n;
 
 /**
  * Longest protocol-permitted time to maturity, bounding every reachable maturity premium.
  * @remarks Midnight's `touchMarket` rejects `maturity > block.timestamp + 100 * 365 days`
  * (`MaturityTooFar`), so no fresh observation can exceed one hundred 365-day years.
  */
-export const MATURITY_PREMIUM_MAX_MATURITY_SECONDS = 100n * MATURITY_PREMIUM_YEAR_SECONDS
+export const MATURITY_PREMIUM_MAX_MATURITY_SECONDS = 100n * MATURITY_PREMIUM_YEAR_SECONDS;
 
 /**
  * Operator-selected premium function of time to maturity added on top of a static premium.
@@ -15,10 +15,10 @@ export const MATURITY_PREMIUM_MAX_MATURITY_SECONDS = 100n * MATURITY_PREMIUM_YEA
  * union without changing existing configurations.
  */
 export type MaturityPremiumConfig = {
-  shape: 'linear'
-  premiumPerYearBps: bigint
-  maximumPremiumBps?: bigint
-}
+  shape: 'linear';
+  premiumPerYearBps: bigint;
+  maximumPremiumBps?: bigint;
+};
 
 /**
  * Reports the first structural problem in a maturity-premium configuration.
@@ -28,16 +28,16 @@ export type MaturityPremiumConfig = {
  * configuration errors so bootstrap and future ladder adopters keep consistent semantics.
  */
 export const maturityPremiumConfigIssue = (
-  config: MaturityPremiumConfig
+  config: MaturityPremiumConfig,
 ): { field: string; reason: string } | undefined => {
   if (config.premiumPerYearBps <= 0n) {
-    return { field: 'maturityPremium.premiumPerYearBps', reason: 'must be positive' }
+    return { field: 'maturityPremium.premiumPerYearBps', reason: 'must be positive' };
   }
   if (config.maximumPremiumBps !== undefined && config.maximumPremiumBps <= 0n) {
-    return { field: 'maturityPremium.maximumPremiumBps', reason: 'must be positive' }
+    return { field: 'maturityPremium.maximumPremiumBps', reason: 'must be positive' };
   }
-  return undefined
-}
+  return undefined;
+};
 
 /**
  * Resolves the premium contributed by a market's remaining time to maturity.
@@ -51,15 +51,15 @@ export const maturityPremiumConfigIssue = (
  */
 export const resolveMaturityPremiumBps = (
   config: MaturityPremiumConfig,
-  secondsToMaturity: bigint
+  secondsToMaturity: bigint,
 ): bigint => {
-  if (secondsToMaturity <= 0n) return 0n
-  const premiumBps = (config.premiumPerYearBps * secondsToMaturity) / MATURITY_PREMIUM_YEAR_SECONDS
+  if (secondsToMaturity <= 0n) return 0n;
+  const premiumBps = (config.premiumPerYearBps * secondsToMaturity) / MATURITY_PREMIUM_YEAR_SECONDS;
   if (config.maximumPremiumBps !== undefined && premiumBps > config.maximumPremiumBps) {
-    return config.maximumPremiumBps
+    return config.maximumPremiumBps;
   }
-  return premiumBps
-}
+  return premiumBps;
+};
 
 /**
  * Resolves the highest premium any protocol-permitted maturity can produce.
@@ -73,7 +73,7 @@ export const resolveMaturityPremiumBps = (
  * must treat this as an envelope bound, never a claim that every intermediate value is attainable.
  */
 export const highestReachableMaturityPremiumBps = (config: MaturityPremiumConfig): bigint =>
-  resolveMaturityPremiumBps(config, MATURITY_PREMIUM_MAX_MATURITY_SECONDS)
+  resolveMaturityPremiumBps(config, MATURITY_PREMIUM_MAX_MATURITY_SECONDS);
 
 /**
  * Reports whether some protocol-permitted maturity resolves a premium inside a window.
@@ -90,14 +90,14 @@ export const highestReachableMaturityPremiumBps = (config: MaturityPremiumConfig
 export const hasAttainableMaturityPremiumBps = (
   config: MaturityPremiumConfig,
   lowestBps: bigint,
-  highestBps: bigint
+  highestBps: bigint,
 ): boolean => {
-  if (highestBps < 0n || highestBps < lowestBps) return false
-  if (lowestBps <= 0n) return true
-  if (highestReachableMaturityPremiumBps(config) < lowestBps) return false
+  if (highestBps < 0n || highestBps < lowestBps) return false;
+  if (lowestBps <= 0n) return true;
+  if (highestReachableMaturityPremiumBps(config) < lowestBps) return false;
   const firstSufficientSeconds =
     (lowestBps * MATURITY_PREMIUM_YEAR_SECONDS + config.premiumPerYearBps - 1n) /
-    config.premiumPerYearBps
-  const firstAttainableBps = resolveMaturityPremiumBps(config, firstSufficientSeconds)
-  return firstAttainableBps <= highestBps
-}
+    config.premiumPerYearBps;
+  const firstAttainableBps = resolveMaturityPremiumBps(config, firstSufficientSeconds);
+  return firstAttainableBps <= highestBps;
+};

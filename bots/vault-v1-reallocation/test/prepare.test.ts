@@ -1,19 +1,36 @@
-import { LEAK_URL, recordLogs, SECRET } from '@repo/kit/testing'
-import { describe, expect, it } from 'vitest'
+import { leaves, LEAK_URL, recordLogs, SECRET } from '@repo/kit/testing';
+import { describe, expect, it } from 'vitest';
 
-import { createReallocationPreparer } from '../src/prepare'
-import { makeMarket, makeVaultData, VAULT } from './strategies/helpers'
+import { createReallocationPreparer } from '../src/prepare';
+import { makeMarket, makeVaultData, VAULT } from './strategies/helpers';
 
 describe('createReallocationPreparer', () => {
-  it('logs a reverted simulation without its reason', async () => {
-    const { lines, logger } = recordLogs()
-    const market = makeMarket({ utilization: 0n, vaultAssets: 1n, cap: 10n })
+  it.each([
+    {
+      name: 'logs a reverted simulation without its reason',
+      dryRun: false,
+      level: 'warn',
+      reason: 'reverted',
+    },
+    {
+      name: 'reports the simulated vault in a dry run',
+      dryRun: true,
+      level: 'info',
+      reason: 'dry_run',
+    },
+  ])('$name', async ({ dryRun, level, reason }) => {
+    const { lines, logger } = recordLogs();
+    const market = makeMarket({ utilization: 0n, vaultAssets: 1n, cap: 10n });
 
+    let beforeSimulation = 0;
     const outcome = await createReallocationPreparer({
       encode: () => '0x01',
-      simulate: async () => ({ status: 'revert', reason: `${LEAK_URL} ${SECRET}` }),
-      dryRun: false,
-      logger
+      simulate: async () => {
+        beforeSimulation = lines.length;
+        return dryRun ? { status: 'ok' } : { status: 'revert', reason: `${LEAK_URL} ${SECRET}` };
+      },
+      dryRun,
+      logger,
     })({
       id: 'request',
       key: VAULT,
@@ -22,16 +39,18 @@ describe('createReallocationPreparer', () => {
       version: 'v',
       input: {
         reading: { ...makeVaultData([market]), block: 1 },
-        allocations: [{ marketParams: market.params, assets: 1n }]
-      }
-    })
+        allocations: [{ marketParams: market.params, assets: 1n }],
+      },
+    });
 
-    expect(outcome).toStrictEqual({ ok: false, reason: 'reverted', backoff: false })
+    expect(outcome).toStrictEqual({ ok: false, reason, backoff: false });
     const logged = JSON.stringify(lines, (_key, value: unknown) =>
-      typeof value === 'bigint' ? `${value}` : value
-    )
-    expect(lines.filter(({ event }) => event === 'reallocation.sim_revert').length).toBe(1)
-    expect(logged).not.toContain(SECRET)
-    expect(logged).not.toContain('rpc.example')
-  })
-})
+      typeof value === 'bigint' ? `${value}` : value,
+    );
+    const reported = lines.slice(beforeSimulation).filter((line) => line.level === level);
+    expect(reported).toHaveLength(1);
+    expect(leaves(reported)).toContain(VAULT);
+    expect(logged).not.toContain(SECRET);
+    expect(logged).not.toContain('rpc.example');
+  });
+});

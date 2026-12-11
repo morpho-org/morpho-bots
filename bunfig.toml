@@ -17,7 +17,7 @@ minimumReleaseAgeExcludes = [
   "@morpho-org/midnight-sdk",
   "@morpho-org/morpho-sdk",
   "@morpho-org/morpho-ts",
-  "@morpho-org/viem-dlc"
+  "@morpho-org/viem-dlc",
 ]
 
 [run]
@@ -63,3 +63,5 @@ bun = false
 #   AIKIDO-2026-844803. Drop this once the catalog's viem pins ws >= 8.23.0 on its own.
 # - @slack/socket-mode>ws: keeps ws >= 8.23.0 to clear AIKIDO-2026-844803. Drop this once socket-mode
 #   resolves ws >= 8.23.0 on its own.
+# - @slack/web-api>axios: GHSA-96x6-9jq2-jqcp. Drop once @slack/web-api allows a fixed Axios version
+#   and resolves >= 1.21.0 on its own.

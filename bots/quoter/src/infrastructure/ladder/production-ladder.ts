@@ -1,35 +1,35 @@
-import type { Tree, TreeCreateParams } from '@morpho-org/midnight-sdk'
-import type { Address, Hex } from 'viem'
+import type { Tree, TreeCreateParams } from '@morpho-org/midnight-sdk';
+import type { Address, Hex } from 'viem';
 
-import { midnightTreeWitness } from '@repo/validators'
+import { midnightTreeWitness } from '@repo/validators';
 
-import type { SharedPreparation } from '../../application/engine/shared-ladder'
-import type { SharedPrepareRequest } from '../../application/engine/shared-ladder-preparation'
-import type { WorldOwnership } from '../../application/engine/world'
-import type { LadderBookReconciliation } from '../../application/ladder/ladder-verbose'
-import type { ConfigService } from '../../config/config.service'
-import type { LadderQuoteSet, LadderWithdrawnSide } from '../../domain/ladder'
-import type { WorldReads } from '../engine/world-reads'
-import type { LadderGroupReference } from './ladder-group-ownership.utils'
+import type { SharedPreparation } from '../../application/engine/shared-ladder';
+import type { SharedPrepareRequest } from '../../application/engine/shared-ladder-preparation';
+import type { WorldOwnership } from '../../application/engine/world';
+import type { LadderBookReconciliation } from '../../application/ladder/ladder-verbose';
+import type { ConfigService } from '../../config/config.service';
+import type { LadderQuoteSet, LadderWithdrawnSide } from '../../domain/ladder';
+import type { WorldReads } from '../engine/world-reads';
+import type { LadderGroupReference } from './ladder-group-ownership.utils';
 
-import { prepareLadder } from '../../application/engine/ladder-preparation'
-import { prepareSharedLadder } from '../../application/engine/shared-ladder-preparation'
-import { LadderAdapterError } from '../../errors'
-import { cancellationFits } from '../../kernel'
-import { readPreparation, readSharedPreparation } from '../engine/quoter-sources'
+import { prepareLadder } from '../../application/engine/ladder-preparation';
+import { prepareSharedLadder } from '../../application/engine/shared-ladder-preparation';
+import { LadderAdapterError } from '../../errors';
+import { cancellationFits } from '../../kernel';
+import { readPreparation, readSharedPreparation } from '../engine/quoter-sources';
 
 /** What one ladder replacement publishes, prepared against the complete book before any cancel. */
 export type LadderPreparation = {
-  reconciliation: LadderBookReconciliation
-  bookClearedRungs?: { lower: number; higher: number }
-  withdrawnSides?: readonly LadderWithdrawnSide[]
+  reconciliation: LadderBookReconciliation;
+  bookClearedRungs?: { lower: number; higher: number };
+  withdrawnSides?: readonly LadderWithdrawnSide[];
   /** Absent when every side was withdrawn at the publication block. */
   publication?: {
-    quote: LadderQuoteSet
-    groups: readonly LadderGroupReference[]
-    witness: TreeCreateParams
-  }
-}
+    quote: LadderQuoteSet;
+    groups: readonly LadderGroupReference[];
+    witness: TreeCreateParams;
+  };
+};
 
 /** The ladder's publication preparation and its post-ratification check. */
 export type LadderAdapters = {
@@ -40,26 +40,26 @@ export type LadderAdapters = {
    * @throws When the reading, the book, or validation cannot prove a safe publication.
    */
   prepareReplacement: (parameters: {
-    marketId: Hex
+    marketId: Hex;
     /** The world block the decision read; no older head is prepared at. */
-    block: number
-    desired: LadderQuoteSet
-    reason: 'publish' | 'recenter' | 'resize' | 'book-crossed'
-    bookCrossedSides?: readonly ('lower' | 'higher')[]
+    block: number;
+    desired: LadderQuoteSet;
+    reason: 'publish' | 'recenter' | 'resize' | 'book-crossed';
+    bookCrossedSides?: readonly ('lower' | 'higher')[];
     /** What the maker holds as the preparation starts. */
-    ownership: WorldOwnership
-  }) => Promise<LadderPreparation>
+    ownership: WorldOwnership;
+  }) => Promise<LadderPreparation>;
   /**
    * Prepares the tree that replaces a shared desk's changed components, from one read of every
    * member at one head, and API-validates it, as if their groups were already cancelled.
    * @throws When the reading, a book, or validation cannot prove a safe publication.
    */
   prepareSharedReplacement: (
-    parameters: SharedPrepareRequest & { ownership: WorldOwnership }
-  ) => Promise<SharedPreparation>
+    parameters: SharedPrepareRequest & { ownership: WorldOwnership },
+  ) => Promise<SharedPreparation>;
   /** Checks a Setter publication's tree against the API after its ratification lands. */
-  validateRatified: (tree: Tree) => Promise<void>
-}
+  validateRatified: (tree: Tree) => Promise<void>;
+};
 
 /**
  * Composes the ladder's publication preparation over its own fresh read.
@@ -72,21 +72,21 @@ export type LadderAdapters = {
  */
 export const createProductionLadderAdapters = (
   config: ConfigService,
-  context: { reads: WorldReads; inflowReceiver?: Address }
+  context: { reads: WorldReads; inflowReceiver?: Address },
 ): LadderAdapters => {
-  const configByMarket = new Map(config.ladder.map(item => [item.marketId, item]))
-  const apiUrl = `${config.morphoApiBaseUrl}/v0/midnight`
+  const configByMarket = new Map(config.ladder.map((item) => [item.marketId, item]));
+  const apiUrl = `${config.morphoApiBaseUrl}/v0/midnight`;
 
-  const prepareReplacement: LadderAdapters['prepareReplacement'] = async request => {
-    const selected = configByMarket.get(request.marketId)
-    if (!selected) throw new LadderAdapterError('market-configuration-missing')
+  const prepareReplacement: LadderAdapters['prepareReplacement'] = async (request) => {
+    const selected = configByMarket.get(request.marketId);
+    if (!selected) throw new LadderAdapterError('market-configuration-missing');
     const reading = await readPreparation({
       reads: context.reads,
       ownership: request.ownership,
       marketId: request.marketId,
       atLeastBlock: BigInt(request.block),
-      adapterError: LadderAdapterError
-    })
+      adapterError: LadderAdapterError,
+    });
     const { publication, ...prepared } = prepareLadder({
       reading,
       request,
@@ -94,15 +94,15 @@ export const createProductionLadderAdapters = (
       maker: config.identity.maker,
       ratifier: config.setup.ratifier,
       v0OfferGroupIds: config.v0OfferGroupIds,
-      cancellationFits: groups => cancellationFits(config, groups),
+      cancellationFits: (groups) => cancellationFits(config, groups),
       callback: config.callback,
-      ...(context.inflowReceiver && { inflowReceiver: context.inflowReceiver })
-    })
-    if (!publication) return prepared
-    const { tree, ...published } = publication
-    await tree.mempoolValidate({ chainId: config.chainId, apiUrl })
-    return { ...prepared, publication: { ...published, witness: midnightTreeWitness(tree) } }
-  }
+      ...(context.inflowReceiver && { inflowReceiver: context.inflowReceiver }),
+    });
+    if (!publication) return prepared;
+    const { tree, ...published } = publication;
+    await tree.mempoolValidate({ chainId: config.chainId, apiUrl });
+    return { ...prepared, publication: { ...published, witness: midnightTreeWitness(tree) } };
+  };
 
   /**
    * Checks a Setter publication's exact payload after its ratification lands.
@@ -113,27 +113,27 @@ export const createProductionLadderAdapters = (
       await tree.mempoolValidate({
         chainId: config.chainId,
         apiUrl,
-        ratification: { type: 'setter' }
-      })
+        ratification: { type: 'setter' },
+      });
     } catch {
-      throw new LadderAdapterError('mempool-validation-after-ratification')
+      throw new LadderAdapterError('mempool-validation-after-ratification');
     }
-  }
+  };
 
-  const prepareSharedReplacement: LadderAdapters['prepareSharedReplacement'] = async request => {
+  const prepareSharedReplacement: LadderAdapters['prepareSharedReplacement'] = async (request) => {
     const configs = Object.fromEntries(
-      request.marketIds.map(marketId => {
-        const selected = configByMarket.get(marketId)
-        if (!selected) throw new LadderAdapterError('market-configuration-missing')
-        return [marketId, selected]
-      })
-    )
+      request.marketIds.map((marketId) => {
+        const selected = configByMarket.get(marketId);
+        if (!selected) throw new LadderAdapterError('market-configuration-missing');
+        return [marketId, selected];
+      }),
+    );
     const reading = await readSharedPreparation({
       reads: context.reads,
       ownership: request.ownership,
       marketIds: request.marketIds,
-      atLeastBlock: BigInt(request.block)
-    })
+      atLeastBlock: BigInt(request.block),
+    });
     const { publication, ...prepared } = prepareSharedLadder({
       reading,
       request,
@@ -141,15 +141,15 @@ export const createProductionLadderAdapters = (
       maker: config.identity.maker,
       ratifier: config.setup.ratifier,
       v0OfferGroupIds: config.v0OfferGroupIds,
-      cancellationFits: groups => cancellationFits(config, groups),
+      cancellationFits: (groups) => cancellationFits(config, groups),
       callback: config.callback,
-      ...(context.inflowReceiver && { inflowReceiver: context.inflowReceiver })
-    })
-    if (!publication) return prepared
-    const { tree, components } = publication
-    await tree.mempoolValidate({ chainId: config.chainId, apiUrl })
-    return { ...prepared, publication: { components, witness: midnightTreeWitness(tree) } }
-  }
+      ...(context.inflowReceiver && { inflowReceiver: context.inflowReceiver }),
+    });
+    if (!publication) return prepared;
+    const { tree, components } = publication;
+    await tree.mempoolValidate({ chainId: config.chainId, apiUrl });
+    return { ...prepared, publication: { components, witness: midnightTreeWitness(tree) } };
+  };
 
-  return { prepareReplacement, prepareSharedReplacement, validateRatified }
-}
+  return { prepareReplacement, prepareSharedReplacement, validateRatified };
+};

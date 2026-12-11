@@ -1,8 +1,8 @@
-import type { KernelHead } from '@repo/kernel'
-import type { Venue } from '@repo/swaps'
-import type { Hex } from 'viem'
+import type { KernelHead } from '@repo/kernel';
+import type { Venue } from '@repo/swaps';
+import type { Hex } from 'viem';
 
-import { runIdAt } from '@repo/controller'
+import { runIdAt } from '@repo/controller';
 import {
   assertContractDeployed,
   createBalanceMonitor,
@@ -12,86 +12,86 @@ import {
   createLogger,
   simulateLiquidationExec,
   startupErrorLine,
-  withLogging
-} from '@repo/kit'
+  withLogging,
+} from '@repo/kit';
 import {
   createErc4626Unwrapper,
   createPendlePtUnwrapper,
   createRateLimitedClient,
   createVenueSelector,
   PENDLE_CHAIN_IDS,
-  priceByVenue
-} from '@repo/swaps'
-import { tryCatch } from '@repo/utils'
-import { join } from 'node:path'
-import { erc20Abi } from 'viem'
-import { getBalance, readContract } from 'viem/actions'
+  priceByVenue,
+} from '@repo/swaps';
+import { tryCatch } from '@repo/utils';
+import { join } from 'node:path';
+import { erc20Abi } from 'viem';
+import { getBalance, readContract } from 'viem/actions';
 
-import type { LensInput } from './state/lens.sol'
+import type { LensInput } from './state/lens.sol';
 
-import { loadConfig } from './config'
-import { createApiCandidateSource, discoverBorrowers } from './discovery/borrowers'
-import { createListedMarketFilter, createUnionListedMarketFilter } from './discovery/markets'
-import { createTokenPriceSource } from './discovery/token-prices'
-import { InvalidConfigError } from './errors'
-import { LIQUIDATOR_GRAPH } from './graph'
-import { chainFeeReads, liquidatorAccount, liquidatorKernel } from './kernel'
-import { composeQuoting } from './quotes'
-import { startLiquidator } from './run'
-import { createPlanSkipLog } from './runner/plan-skip-log'
-import { liquidatorSettings } from './settings'
-import { readMidnightLiquidationLens } from './state/lens.sol'
-import { createTickStats } from './stats'
-import { superviseKernelBot } from './supervise'
+import { loadConfig } from './config';
+import { createApiCandidateSource, discoverBorrowers } from './discovery/borrowers';
+import { createListedMarketFilter, createUnionListedMarketFilter } from './discovery/markets';
+import { createTokenPriceSource } from './discovery/token-prices';
+import { InvalidConfigError } from './errors';
+import { LIQUIDATOR_GRAPH } from './graph';
+import { chainFeeReads, liquidatorAccount, liquidatorKernel } from './kernel';
+import { composeQuoting } from './quotes';
+import { startLiquidator } from './run';
+import { createPlanSkipLog } from './runner/plan-skip-log';
+import { liquidatorSettings } from './settings';
+import { readMidnightLiquidationLens } from './state/lens.sol';
+import { createTickStats } from './stats';
+import { superviseKernelBot } from './supervise';
 
-const JOURNAL_CAPACITY_BYTES = 16 * 1024 * 1024
+const JOURNAL_CAPACITY_BYTES = 16 * 1024 * 1024;
 async function main() {
-  const config = loadConfig()
-  const { build, runCapBytes } = config.kernel.journal
+  const config = loadConfig();
+  const { build, runCapBytes } = config.kernel.journal;
   const logger = createLogger(config.logLevel, {
-    context: { bot: 'midnight-liquidation', chainId: config.chainId, ...build }
-  })
+    context: { bot: 'midnight-liquidation', chainId: config.chainId, ...build },
+  });
 
-  const account = liquidatorAccount(config)
-  const eoa = account.address
-  const settings = liquidatorSettings(config, { account: eoa, runId: runIdAt(Date.now()) })
+  const account = liquidatorAccount(config);
+  const eoa = account.address;
+  const settings = liquidatorSettings(config, { account: eoa, runId: runIdAt(Date.now()) });
 
   logger.info('startup', {
     chainId: config.chainId,
     liquidator: eoa,
     callback: config.executooorAddress,
-    midnight: config.midnight
-  })
+    midnight: config.midnight,
+  });
 
-  const client = createDeploylessClient(config)
+  const client = createDeploylessClient(config);
   await assertContractDeployed(client, config.executooorAddress, {
     label: 'EXECUTOOOR_ADDRESS',
-    hint: 'deploy it with `bun run --filter @repo/contracts deploy:executor`'
-  })
-  await assertContractDeployed(client, config.midnight, { label: 'Midnight singleton' })
+    hint: 'deploy it with `bun run --filter @repo/contracts deploy:executor`',
+  });
+  await assertContractDeployed(client, config.midnight, { label: 'Midnight singleton' });
 
   // Enabled venues are inferred from which venue API keys are present (loadConfig already enforced the
   // no-key → bad-debt-only opt-in). Keys are read HERE, at the point of use, and live only in this
   // closure — never on the (logged) Config object.
-  const apiKeys: Partial<Record<Venue, string>> = {}
-  if (process.env.ZEROX_API_KEY) apiKeys['0x'] = process.env.ZEROX_API_KEY
-  if (process.env.ONEINCH_API_KEY) apiKeys['1inch'] = process.env.ONEINCH_API_KEY
-  if (process.env.LIFI_API_KEY) apiKeys.lifi = process.env.LIFI_API_KEY
-  if (process.env.RIALTO_API_KEY) apiKeys.rialto = process.env.RIALTO_API_KEY
-  const { venues } = settings
+  const apiKeys: Partial<Record<Venue, string>> = {};
+  if (process.env.ZEROX_API_KEY) apiKeys['0x'] = process.env.ZEROX_API_KEY;
+  if (process.env.ONEINCH_API_KEY) apiKeys['1inch'] = process.env.ONEINCH_API_KEY;
+  if (process.env.LIFI_API_KEY) apiKeys.lifi = process.env.LIFI_API_KEY;
+  if (process.env.RIALTO_API_KEY) apiKeys.rialto = process.env.RIALTO_API_KEY;
+  const { venues } = settings;
   if (venues.length === 0) {
     logger.warn('quoting.no_routes', {
       chainId: config.chainId,
       detail:
-        'no venue API keys set — running bad-debt-only (positions discovered, bad debt realized, no swap-liquidations)'
-    })
+        'no venue API keys set — running bad-debt-only (positions discovered, bad debt realized, no swap-liquidations)',
+    });
   } else {
-    logger.info('quoting.startup', { chainId: config.chainId, venues })
+    logger.info('quoting.startup', { chainId: config.chainId, venues });
   }
-  const baseUrls: Partial<Record<Venue, string>> = {}
-  if (config.venues.zeroxBaseUrl) baseUrls['0x'] = config.venues.zeroxBaseUrl
-  if (config.venues.oneinchBaseUrl) baseUrls['1inch'] = config.venues.oneinchBaseUrl
-  if (config.venues.lifiBaseUrl) baseUrls.lifi = config.venues.lifiBaseUrl
+  const baseUrls: Partial<Record<Venue, string>> = {};
+  if (config.venues.zeroxBaseUrl) baseUrls['0x'] = config.venues.zeroxBaseUrl;
+  if (config.venues.oneinchBaseUrl) baseUrls['1inch'] = config.venues.oneinchBaseUrl;
+  if (config.venues.lifiBaseUrl) baseUrls.lifi = config.venues.lifiBaseUrl;
 
   // Two rate-limited HTTP clients, each with its own per-venue token buckets: one for time-sensitive
   // FIRM quotes, and a separate, slower one for BACKGROUND probes — so a probe burst can never queue
@@ -101,30 +101,30 @@ async function main() {
     rps: config.quoting.httpRps,
     burst: config.quoting.httpBurst,
     maxRetries: config.quoting.httpMaxRetries,
-    timeoutMs: config.quoting.quoteTimeoutMs
-  })
+    timeoutMs: config.quoting.quoteTimeoutMs,
+  });
   const probeClient = createRateLimitedClient({
     apiKeys,
     rps: config.probe.httpRps,
     burst: config.probe.httpRps,
     maxRetries: config.quoting.httpMaxRetries,
-    timeoutMs: config.quoting.quoteTimeoutMs
-  })
+    timeoutMs: config.quoting.quoteTimeoutMs,
+  });
 
   const listedMarkets = createUnionListedMarketFilter({
-    filters: config.markets.apiUrls.map(apiUrl =>
+    filters: config.markets.apiUrls.map((apiUrl) =>
       createListedMarketFilter({
         apiUrl,
         apiKey: config.morphoApiKey,
         chainId: config.chainId,
-        logger
-      })
+        logger,
+      }),
     ),
     chainId: config.chainId,
     maxAgeMs: settings.markets.maxAgeMs,
-    logger
-  })
-  await tryCatch(listedMarkets.refresh())
+    logger,
+  });
+  await tryCatch(listedMarkets.refresh());
 
   // Token USD prices order positions and denominate the probe ladder, failing open, and bound a
   // liquidation's gas, failing closed. They share the candidates endpoint's base URL, so pointing
@@ -133,8 +133,8 @@ async function main() {
     apiUrl: config.discovery.apiUrl,
     apiKey: config.morphoApiKey,
     chainId: config.chainId,
-    logger
-  })
+    logger,
+  });
 
   // Venue selector: caches each venue's rate curve per pair from log-scaled, USD-denominated
   // indicative probes. Decimals are read once per collateral, bounded by the listed markets.
@@ -142,13 +142,13 @@ async function main() {
     venues,
     chainId: config.chainId,
     ladderSizes: config.probe.ladderSizes,
-    getDecimals: token =>
+    getDecimals: (token) =>
       readContract(client, { address: token, abi: erc20Abi, functionName: 'decimals' }),
-    usdPriceOf: async token => tokenPrices.usdPriceOf(token),
+    usdPriceOf: async (token) => tokenPrices.usdPriceOf(token),
     indicativeQuote: (venue, params) => priceByVenue(probeClient, { venue, baseUrls, params }),
     staleMs: config.probe.staleMs,
-    logger
-  })
+    logger,
+  });
 
   // Pre-swap converters for exotic collateral (ERC-4626 shares, Pendle PTs → underlying), auto-detected
   // and memoized per process. Pendle is only constructed on chains it is deployed to — elsewhere a
@@ -158,10 +158,10 @@ async function main() {
         client: httpClient,
         chainId: config.chainId,
         slippageBps: config.quoting.pendleSlippageBps,
-        logger
+        logger,
       })
-    : null
-  const unwrappers = [createErc4626Unwrapper({ client, logger }), ...(pendle ? [pendle] : [])]
+    : null;
+  const unwrappers = [createErc4626Unwrapper({ client, logger }), ...(pendle ? [pendle] : [])];
 
   const { quoteFor, resolvePair } = composeQuoting({
     httpClient,
@@ -173,8 +173,8 @@ async function main() {
     maxRouteImpactBps: config.quoting.maxRouteImpactBps,
     unwrappers,
     excludeCollaterals: config.venues.excludeCollaterals,
-    logger
-  })
+    logger,
+  });
 
   // Borrower discovery: the markets liquidation-candidates endpoint, cursor-paginated and
   // over-inclusive. The lens re-reads every returned pair at the kernel's head, so this is a coverage
@@ -183,25 +183,25 @@ async function main() {
     url: config.discovery.apiUrl,
     apiKey: config.morphoApiKey,
     chainId: config.chainId,
-    healthFactorLte: config.discovery.healthFactorLte
-  })
-  const discover = () => discoverBorrowers(fetchPage, { logger })
+    healthFactorLte: config.discovery.healthFactorLte,
+  });
+  const discover = () => discoverBorrowers(fetchPage, { logger });
 
   // Startup discovery self-check (non-fatal): a discovery that cannot work shows in the boot logs,
   // not only as a per-head `discover.error`.
   {
-    const probe = await tryCatch(discover())
+    const probe = await tryCatch(discover());
     if (probe.error) {
-      logger.warn('discovery.startup_error')
+      logger.warn('discovery.startup_error');
     } else {
-      const listed = probe.data.candidates.filter(candidate =>
-        listedMarkets.current().isListed(candidate.marketId)
-      )
+      const listed = probe.data.candidates.filter((candidate) =>
+        listedMarkets.current().isListed(candidate.marketId),
+      );
       logger.info('discovery.startup', {
         chainId: config.chainId,
         candidates: listed.length,
-        sample: listed[0] ?? null
-      })
+        sample: listed[0] ?? null,
+      });
     }
   }
 
@@ -210,13 +210,13 @@ async function main() {
     read: () => getBalance(client, { address: eoa }),
     everyBlocks: config.tuning.balanceEveryBlocks,
     logger,
-    chain: config.chain
-  })
+    chain: config.chain,
+  });
   using heartbeatMonitor = createHeartbeatMonitor({
     url: process.env.BETTERSTACK_HEARTBEAT_URL,
-    logger
-  })
-  void heartbeatMonitor.start()
+    logger,
+  });
+  void heartbeatMonitor.start();
 
   // Scoped to the lens read: viem-dlc emits per outermost request inside the scope.
   const readLens = (pairs: readonly LensInput[], at: KernelHead) =>
@@ -225,10 +225,10 @@ async function main() {
         readMidnightLiquidationLens(client, config.midnight, { pairs, blockHash: at.hash as Hex }),
       {
         logger: logger.layer,
-        lens: 'midnight-liquidation'
-      }
-    )
-  const kernel = liquidatorKernel(settings, { config, account, logger })
+        lens: 'midnight-liquidation',
+      },
+    );
+  const kernel = liquidatorKernel(settings, { config, account, logger });
   const journal = await createJournalFileSink({
     directory: join(config.kernel.stateDirectory, 'journal'),
     graph: LIQUIDATOR_GRAPH,
@@ -236,49 +236,49 @@ async function main() {
     capacityBytes: JOURNAL_CAPACITY_BYTES,
     runCapBytes,
     runId: settings.runId,
-    settings
-  })
-  logger.info('journal.pruned', journal.pruned)
+    settings,
+  });
+  logger.info('journal.pruned', journal.pruned);
   const running = await startLiquidator(settings, {
     journal: journal.journal,
     kernel: kernel.live,
     world: {
       discover,
       readLens,
-      onHead: head => void balanceMonitor.maybeLog(BigInt(head.number))
+      onHead: (head) => void balanceMonitor.maybeLog(BigInt(head.number)),
     },
     markets: { initial: listedMarkets.sources() },
     refreshMarkets: async () => {
-      await listedMarkets.refresh()
+      await listedMarkets.refresh();
       if (venues.length === 0)
-        logger.warn('quoting.no_routes', { detail: 'still no venue API keys — bad-debt-only' })
-      return listedMarkets.sources()
+        logger.warn('quoting.no_routes', { detail: 'still no venue API keys — bad-debt-only' });
+      return listedMarkets.sources();
     },
     refreshPrices: async () => {
-      await tokenPrices.refresh()
-      return { table: tokenPrices.table(), updatedAt: tokenPrices.snapshot().updatedAt }
+      await tokenPrices.refresh();
+      return { table: tokenPrices.table(), updatedAt: tokenPrices.snapshot().updatedAt };
     },
     routes: { resolvePair, sweep: venueSelector.refresh, curveOf: venueSelector.curveOf },
     quoteFor,
-    simulate: data =>
+    simulate: (data) =>
       simulateLiquidationExec(client, { executooor: config.executooorAddress, eoa, data }),
     readFees: chainFeeReads(client, config.chain),
     stats: createTickStats(),
     planSkipLog: createPlanSkipLog(),
-    logger
-  })
+    logger,
+  });
 
   process.exitCode = await superviseKernelBot(running, journal.runCapReached, {
     logger,
     shutdownFields: () => ({
       venues: venueSelector.snapshot(),
       listedMarkets: listedMarkets.snapshot(),
-      tokenPrices: tokenPrices.snapshot()
-    })
-  })
+      tokenPrices: tokenPrices.snapshot(),
+    }),
+  });
 }
 
-main().catch(error => {
-  console.error(startupErrorLine(error, [[InvalidConfigError, 'invalid_config']]))
-  process.exitCode = 1
-})
+main().catch((error) => {
+  console.error(startupErrorLine(error, [[InvalidConfigError, 'invalid_config']]));
+  process.exitCode = 1;
+});

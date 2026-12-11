@@ -1,8 +1,8 @@
-import type { Address } from 'viem'
+import type { Address } from 'viem';
 
-import { isAddressEqual } from 'viem'
+import { isAddressEqual } from 'viem';
 
-import type { SwapStep } from '../types'
+import type { SwapStep } from '../types';
 
 /**
  * A pre-swap converter (ERC-4626 redeem, Pendle PT redeem/swap, …). `resolve` returns `null` when
@@ -12,20 +12,20 @@ import type { SwapStep } from '../types'
  */
 export type Unwrapper = {
   /** Stable name for logging only (e.g. 'erc4626', 'pendle-pt'). */
-  kind: string
+  kind: string;
   resolve: (args: {
-    token: Address
-    amountIn: bigint
-    executor: Address
+    token: Address;
+    amountIn: bigint;
+    executor: Address;
     /**
      * Correlation fields for whichever candidate drove this hop, spread onto any per-hop log event.
      * Never parsed, and never a reason to behave differently — a hop's outcome depends on the token
      * and the amount alone.
      */
-    correlation?: Readonly<Record<string, unknown>>
+    correlation?: Readonly<Record<string, unknown>>;
     /** Once it aborts, the hop's own requests in flight are cancelled. */
-    signal?: AbortSignal
-  }) => Promise<{ step: SwapStep; expectedAmountOut: bigint; amountOutMinimum: bigint } | null>
+    signal?: AbortSignal;
+  }) => Promise<{ step: SwapStep; expectedAmountOut: bigint; amountOutMinimum: bigint } | null>;
   /**
    * The token this unwrapper would convert `token` into, WITHOUT building calldata — `null` when it
    * does not apply, matching {@link Unwrapper.resolve}'s negative.
@@ -34,27 +34,27 @@ export type Unwrapper = {
    * (to warm a venue probe) does not pay `resolve`'s cost, which for a hosted-API unwrapper is a
    * rate-limited request whose calldata would then be discarded and re-fetched at quote time.
    */
-  previewTokenOut?: (token: Address) => Promise<Address | null>
-}
+  previewTokenOut?: (token: Address) => Promise<Address | null>;
+};
 
 /**
  * Bounds the unwrap chain (a PT whose underlying is itself a vault share is depth 2; anything
  * deeper is pathological). Also the cycle guard — no route optimization, just ordered first-match
  * trials that must terminate.
  */
-export const MAX_UNWRAP_DEPTH = 3
+export const MAX_UNWRAP_DEPTH = 3;
 
 /** The unwrap chain plus where it left off: the first token no unwrapper applies to. */
 export type UnwrapResolution = {
-  steps: SwapStep[]
+  steps: SwapStep[];
   /** The token the chain ends on — the venue swap's `tokenIn` (or the loan token itself). */
-  token: Address
+  token: Address;
   /**
    * Worst-case amount of `token` the Executor will hold — each hop threads its
    * `amountOutMinimum` forward so a downstream fixed-amount step can never revert on shortfall.
    */
-  amountIn: bigint
-}
+  amountIn: bigint;
+};
 
 /**
  * Repeatedly tries each unwrapper in order (first match advances the chain) until none applies,
@@ -64,40 +64,40 @@ export type UnwrapResolution = {
 export async function resolveUnwraps(
   unwrappers: readonly Unwrapper[],
   args: {
-    token: Address
-    amountIn: bigint
-    executor: Address
-    stopToken: Address
+    token: Address;
+    amountIn: bigint;
+    executor: Address;
+    stopToken: Address;
     /** Forwarded verbatim to every hop — see {@link Unwrapper.resolve}. */
-    correlation?: Readonly<Record<string, unknown>>
-    signal?: AbortSignal
-  }
+    correlation?: Readonly<Record<string, unknown>>;
+    signal?: AbortSignal;
+  },
 ): Promise<UnwrapResolution> {
-  const { executor, stopToken, correlation, signal } = args
-  const steps: SwapStep[] = []
-  let token = args.token
-  let amountIn = args.amountIn
+  const { executor, stopToken, correlation, signal } = args;
+  const steps: SwapStep[] = [];
+  let token = args.token;
+  let amountIn = args.amountIn;
 
   for (let depth = 0; depth < MAX_UNWRAP_DEPTH; depth++) {
-    if (isAddressEqual(token, stopToken)) break
+    if (isAddressEqual(token, stopToken)) break;
 
-    let advanced = false
+    let advanced = false;
     for (const unwrapper of unwrappers) {
-      const result = await unwrapper.resolve({ token, amountIn, executor, correlation, signal })
-      if (!result) continue
+      const result = await unwrapper.resolve({ token, amountIn, executor, correlation, signal });
+      if (!result) continue;
       // A hop that doesn't change the token can never terminate — treat it as "does not apply".
-      if (isAddressEqual(result.step.tokenIn, result.step.tokenOut)) continue
+      if (isAddressEqual(result.step.tokenIn, result.step.tokenOut)) continue;
 
-      steps.push(result.step)
-      token = result.step.tokenOut
-      amountIn = result.amountOutMinimum
-      advanced = true
-      break
+      steps.push(result.step);
+      token = result.step.tokenOut;
+      amountIn = result.amountOutMinimum;
+      advanced = true;
+      break;
     }
-    if (!advanced) break
+    if (!advanced) break;
   }
 
-  return { steps, token, amountIn }
+  return { steps, token, amountIn };
 }
 
 /**
@@ -110,25 +110,25 @@ export async function resolveUnwraps(
  */
 export const previewUnwrapChain = async (
   unwrappers: readonly Unwrapper[],
-  args: { token: Address; stopToken: Address }
+  args: { token: Address; stopToken: Address },
 ): Promise<Address | null> => {
-  if (unwrappers.some(unwrapper => !unwrapper.previewTokenOut)) return null
+  if (unwrappers.some((unwrapper) => !unwrapper.previewTokenOut)) return null;
 
-  let token = args.token
+  let token = args.token;
   for (let depth = 0; depth < MAX_UNWRAP_DEPTH; depth++) {
-    if (isAddressEqual(token, args.stopToken)) break
+    if (isAddressEqual(token, args.stopToken)) break;
 
-    let advanced = false
+    let advanced = false;
     for (const unwrapper of unwrappers) {
-      const next = await unwrapper.previewTokenOut?.(token)
+      const next = await unwrapper.previewTokenOut?.(token);
       // Same termination rule as the resolving walk: a hop that doesn't change the token can never
       // terminate, so it counts as "does not apply".
-      if (!next || isAddressEqual(next, token)) continue
-      token = next
-      advanced = true
-      break
+      if (!next || isAddressEqual(next, token)) continue;
+      token = next;
+      advanced = true;
+      break;
     }
-    if (!advanced) break
+    if (!advanced) break;
   }
-  return token
-}
+  return token;
+};

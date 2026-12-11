@@ -3,12 +3,12 @@
 const CONTRACT_LEVEL_ERROR_NAMES: ReadonlySet<string> = new Set([
   'ContractFunctionRevertedError',
   'ExecutionRevertedError',
-  'ContractFunctionZeroDataError'
-])
+  'ContractFunctionZeroDataError',
+]);
 
 // Cheap insurance against a self-referential `cause` (a malformed third-party error): the real
 // chains are 4-6 links deep, so a bound this loose never truncates a genuine one.
-const MAX_CAUSE_DEPTH = 32
+const MAX_CAUSE_DEPTH = 32;
 
 /**
  * `true` only for a failure the CONTRACT produced (revert, no code / empty return): the one kind of
@@ -29,10 +29,10 @@ const MAX_CAUSE_DEPTH = 32
  * @returns Whether the chain contains a contract-produced failure.
  */
 export const isContractLevelFailure = (error: unknown): boolean => {
-  let current = error
+  let current = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && current instanceof Error; depth += 1) {
-    if (CONTRACT_LEVEL_ERROR_NAMES.has(current.name)) return true
-    current = current.cause
+    if (CONTRACT_LEVEL_ERROR_NAMES.has(current.name)) return true;
+    current = current.cause;
   }
-  return false
-}
+  return false;
+};

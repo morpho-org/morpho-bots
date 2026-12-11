@@ -1,12 +1,15 @@
-import type { BatchLensTransportType } from '@repo/utils'
-import type { Address, Chain, Client, Transport } from 'viem'
+import type { BatchLensTransportType } from '@repo/utils';
+import type { Address, Chain, Client, Transport } from 'viem';
 
-import { createPublicClient } from 'viem'
-import { getCode } from 'viem/actions'
+import { chainFacts } from '@morpho-org/viem-dlc/chains';
+import { createPublicClient } from 'viem';
+import { getCode } from 'viem/actions';
 
-import { withDlcFacts } from './chain-facts'
-import { ContractNotDeployedError, InvalidBatchSizeError } from './errors'
-import { createDeploylessTransport } from './transport'
+import type { RpcEndpoints } from './rpc-endpoint';
+
+import { ContractNotDeployedError, InvalidBatchSizeError } from './errors';
+import { assertRpcEndpointsChain } from './rpc-endpoint';
+import { createDeploylessTransport } from './transport';
 
 /**
  * Caps the bytes of one chunk's `eth_call` data, below whatever the provider itself accepts. Only
@@ -18,44 +21,39 @@ import { createDeploylessTransport } from './transport'
  * rejected.
  */
 function maxBatchSize(env: Record<string, string | undefined>): number | undefined {
-  const raw = env.MAX_DEPLOYLESS_BATCH_SIZE?.trim()
-  if (!raw) return undefined
-  const value = Number(raw)
+  const raw = env.MAX_DEPLOYLESS_BATCH_SIZE?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value <= 0) {
-    throw new InvalidBatchSizeError()
+    throw new InvalidBatchSizeError();
   }
-  return value
+  return value;
 }
 
 /**
  * Builds the read-only viem client a bot's lens and simulate paths share: one `deployless` transport
- * per endpoint, behind a viem-dlc `failover` when `rpcUrlFallback` is set, so each provider states
- * its own `eth_call` gas cap. Plain reads (`getCode`, `eth_call`) carry no `policy` sentinel and pass
- * straight through. The return is typed against {@link BatchLensTransportType} so
- * `readDeploylessBatchLens`-based fetchers accept it without a cast.
- *
- * The chain's viem-dlc facts are attached HERE rather than at each bot's config, so a chain that
- * reaches this function can never be missing them — `deployless` would otherwise throw while the
- * client is being built, at whichever call site forgot.
+ * per endpoint behind viem-dlc `failover`, so each provider states its own `eth_call` gas cap.
+ * Plain reads carry no `policy` sentinel and pass straight through. The chain must already carry
+ * viem-dlc facts; this boundary refuses one that does not.
  */
 export function createDeploylessClient(options: {
-  chain: Chain
-  rpcUrl: string
-  rpcUrlFallback?: string | undefined
-  timeoutMs?: number | undefined
-  env?: Record<string, string | undefined>
+  chain: Chain;
+  endpoints: RpcEndpoints;
+  timeoutMs?: number | undefined;
+  env?: Record<string, string | undefined>;
 }): Client<Transport<BatchLensTransportType>> {
-  const chain = withDlcFacts(options.chain)
+  const { chain, endpoints } = options;
+  if (chainFacts(chain) === undefined) {
+    throw new Error(`RPC chain ${chain.id} is missing viem-dlc chain facts`);
+  }
+  assertRpcEndpointsChain(chain, endpoints);
   return createPublicClient({
     chain,
-    transport: createDeploylessTransport({
-      chainId: chain.id,
-      rpcUrl: options.rpcUrl,
-      rpcUrlFallback: options.rpcUrlFallback,
+    transport: createDeploylessTransport(endpoints, {
       timeoutMs: options.timeoutMs,
-      batchSize: maxBatchSize(options.env ?? process.env)
-    })
-  })
+      batchSize: maxBatchSize(options.env ?? process.env),
+    }),
+  });
 }
 
 /**
@@ -67,12 +65,12 @@ export function createDeploylessClient(options: {
 export async function assertContractDeployed(
   client: Client,
   address: Address,
-  { label, hint }: { label: string; hint?: string }
+  { label, hint }: { label: string; hint?: string },
 ): Promise<void> {
-  const code = await getCode(client, { address })
+  const code = await getCode(client, { address });
   // viem's getCode maps '0x' → undefined; the explicit '0x' check is belt-and-suspenders against a
   // non-standard transport that returns the bare empty value.
   if (code === undefined || code === '0x') {
-    throw new ContractNotDeployedError(label, address, hint)
+    throw new ContractNotDeployedError(label, address, hint);
   }
 }

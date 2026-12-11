@@ -8,10 +8,10 @@
  *   process lifetime.
  */
 export const createBlockSampler = (everyBlocks: bigint) => {
-  let lastAt: bigint | null = null
+  let lastAt: bigint | null = null;
   return (block: bigint): boolean => {
-    if (lastAt !== null && block - lastAt < everyBlocks) return false
-    lastAt = block
-    return true
-  }
-}
+    if (lastAt !== null && block - lastAt < everyBlocks) return false;
+    lastAt = block;
+    return true;
+  };
+};

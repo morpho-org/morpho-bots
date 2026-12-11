@@ -76,7 +76,9 @@
     "vitest": "catalog:"
   },
   "overrides": {
+    "@redocly/openapi-core>js-yaml": "4.3.3",
     "@slack/socket-mode>ws": "8.23.0",
+    "@slack/web-api>axios": "1.21.0",
     "execa>cross-spawn": "7.1.2",
     "lint-staged>tinyexec": "1.4.0",
     "minimatch>brace-expansion": "2.1.8",

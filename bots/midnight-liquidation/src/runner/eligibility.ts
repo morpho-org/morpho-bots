@@ -1,7 +1,7 @@
-import { isAddressEqual } from 'viem'
+import { isAddressEqual } from 'viem';
 
-import type { CollateralSlot, PlanInput } from '../sizing/plan'
-import type { LensOut } from '../state/lens.sol'
+import type { CollateralSlot, PlanInput } from '../sizing/plan';
+import type { LensOut } from '../state/lens.sol';
 
 /**
  * Offchain liquidatability, composed from a fresh lens reading — mirrors the gate `liquidate()`
@@ -16,7 +16,7 @@ export function isLiquidatable(out: LensOut): boolean {
     out.hasDebt &&
     !out.locked &&
     (out.blockTimestamp > out.market.maturity || !out.healthy)
-  )
+  );
 }
 
 /**
@@ -31,14 +31,14 @@ export function isLiquidatable(out: LensOut): boolean {
  * {@link CollateralSlot.swapFree}.
  */
 export function planInputFromLens(out: LensOut): PlanInput {
-  const collaterals: CollateralSlot[] = out.collaterals.map(slot => ({
+  const collaterals: CollateralSlot[] = out.collaterals.map((slot) => ({
     index: slot.index,
     amt: slot.amt,
     price: slot.price,
     maxLif: slot.maxLif,
     lltv: slot.lltv,
-    swapFree: isSwapFreeSlot(out, slot.index)
-  }))
+    swapFree: isSwapFreeSlot(out, slot.index),
+  }));
   return {
     blockTimestamp: out.blockTimestamp,
     maturity: out.market.maturity,
@@ -49,14 +49,14 @@ export function planInputFromLens(out: LensOut): PlanInput {
     badDebt: out.badDebt,
     maxDebt: out.maxDebt,
     rcfThreshold: out.market.rcfThreshold,
-    collaterals
-  }
+    collaterals,
+  };
 }
 
 // Whether a market-level collateral index addresses the market's own loan token. A slot index the
 // market does not define cannot be swap-free — the lens only emits indices `toMarket(id)` returned, so
 // this is unreachable defensiveness rather than an expected branch.
 const isSwapFreeSlot = (out: LensOut, index: number): boolean => {
-  const token = out.market.collateralParams[index]?.token
-  return token !== undefined && isAddressEqual(token, out.market.loanToken)
-}
+  const token = out.market.collateralParams[index]?.token;
+  return token !== undefined && isAddressEqual(token, out.market.loanToken);
+};

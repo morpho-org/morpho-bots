@@ -1,19 +1,19 @@
-import type { Logger } from '@repo/kit'
-import type { Address } from 'viem'
+import type { Logger } from '@repo/kit';
+import type { Address } from 'viem';
 
-import type { VaultV2Data } from './vault-data'
+import type { VaultV2Data } from './vault-data';
 
 export type VaultCheckReads = {
   /** Fatal liveness gate; throws when the address holds no code on this chain. */
-  assertDeployed: (vault: Address) => Promise<void>
+  assertDeployed: (vault: Address) => Promise<void>;
   /**
    * Block-pinned lens fetch; throws `InvalidVaultError` when the address is not a
    * factory-made VaultV2 with exactly one Morpho Blue Market adapter. Carries the EOA's strict
    * `isAllocator` bit (VaultV2.allocate admits no curator/owner fallback), and the adapter comes
    * from the vault's own `adapters` enumeration, so no recognition cross-check is needed.
    */
-  fetchVault: (vault: Address) => Promise<VaultV2Data>
-}
+  fetchVault: (vault: Address) => Promise<VaultV2Data>;
+};
 
 /**
  * Startup validation of the whitelist, run concurrently across vaults: each must hold code and
@@ -26,20 +26,20 @@ export type VaultCheckReads = {
 export const checkVaults = async (
   vaults: readonly Address[],
   reads: VaultCheckReads,
-  logger: Logger
+  logger: Logger,
 ): Promise<Record<Address, Address>> => {
   const entries = await Promise.all(
-    vaults.map(async vault => {
-      await reads.assertDeployed(vault)
-      const vaultData = await reads.fetchVault(vault)
+    vaults.map(async (vault) => {
+      await reads.assertDeployed(vault);
+      const vaultData = await reads.fetchVault(vault);
       if (!vaultData.isAllocator) {
         logger.warn('allocator.missing_role', {
           vault,
-          detail: 'grant the allocator role to the EOA'
-        })
+          detail: 'grant the allocator role to the EOA',
+        });
       }
-      return [vault, vaultData.adapterAddress] as const
-    })
-  )
-  return Object.fromEntries(entries)
-}
+      return [vault, vaultData.adapterAddress] as const;
+    }),
+  );
+  return Object.fromEntries(entries);
+};

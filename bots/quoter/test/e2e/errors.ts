@@ -7,7 +7,7 @@ export class AnvilStartupError extends Error {
    * @param options - Optional underlying process or JSON-RPC failure.
    */
   constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = 'AnvilStartupError'
+    super(message, options);
+    this.name = 'AnvilStartupError';
   }
 }

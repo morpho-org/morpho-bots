@@ -1,4 +1,4 @@
-import { JournalFailedError, JournalIoTimeoutError, JournalOverflowError } from '@repo/engine'
+import { JournalFailedError, JournalIoTimeoutError, JournalOverflowError } from '@repo/engine';
 
 import {
   ContractNotDeployedError,
@@ -9,10 +9,11 @@ import {
   InvalidKernelSettingError,
   JournalFileError,
   MissingBuildIdentityError,
-  SignerAccountError
-} from './errors'
+  NamedRpcSourceConfigError,
+  SignerAccountError,
+} from './errors';
 
-type StartupCodes = ReadonlyArray<readonly [new (...args: never[]) => Error, string]>
+type StartupCodes = ReadonlyArray<readonly [new (...args: never[]) => Error, string]>;
 
 const KIT_CODES: StartupCodes = [
   [FinalityBeyondWindowError, 'invalid_config'],
@@ -21,13 +22,14 @@ const KIT_CODES: StartupCodes = [
   [InvalidJournalRunCapError, 'invalid_config'],
   [InvalidKernelSettingError, 'invalid_config'],
   [MissingBuildIdentityError, 'invalid_config'],
+  [NamedRpcSourceConfigError, 'invalid_config'],
   [ContractNotDeployedError, 'contract_not_deployed'],
   [JournalFileError, 'journal_failed'],
   [JournalFailedError, 'journal_failed'],
   [JournalIoTimeoutError, 'journal_failed'],
   [JournalOverflowError, 'journal_failed'],
-  [SignerAccountError, 'signer_failed']
-]
+  [SignerAccountError, 'signer_failed'],
+];
 
 /**
  * The `startup.error` line a bot writes when its startup throws, before its logger exists. Its code
@@ -39,5 +41,5 @@ export const startupErrorLine = (error: unknown, codes: StartupCodes = []) =>
   JSON.stringify({
     level: 'error',
     event: 'startup.error',
-    code: [...codes, ...KIT_CODES].find(([type]) => error instanceof type)?.[1] ?? 'startup_failed'
-  })
+    code: [...codes, ...KIT_CODES].find(([type]) => error instanceof type)?.[1] ?? 'startup_failed',
+  });

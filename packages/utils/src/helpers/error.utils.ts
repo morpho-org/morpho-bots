@@ -1,23 +1,23 @@
-import { ErrorWithShortMessage } from '../errors'
+import { ErrorWithShortMessage } from '../errors';
 
 // Ensures returned value is an Error type.
 export function ensureError(value: unknown): Error & { shortMessage?: string } {
-  if (value instanceof Error) return value
+  if (value instanceof Error) return value;
 
-  let stringified = '[Unable to stringify thrown value]'
+  let stringified = '[Unable to stringify thrown value]';
   try {
-    stringified = JSON.stringify(value)
+    stringified = JSON.stringify(value);
   } catch {
     /* empty */
   }
 
-  const shortMessage = stringified
+  const shortMessage = stringified;
   const error = new ErrorWithShortMessage(
     `This value was thrown as is, not through an Error: ${stringified}`,
-    shortMessage
-  )
+    shortMessage,
+  );
 
-  return error
+  return error;
 }
 
 /**
@@ -25,5 +25,5 @@ export function ensureError(value: unknown): Error & { shortMessage?: string } {
  * Ensures all cases are handled at compile time
  */
 export function assertNever(value: never): never {
-  throw new Error(`Unhandled case: ${JSON.stringify(value)}`)
+  throw new Error(`Unhandled case: ${JSON.stringify(value)}`);
 }

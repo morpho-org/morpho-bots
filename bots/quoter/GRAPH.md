@@ -38,6 +38,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `kernel.start` | occurrence | stream | source |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
 | `kernel.state` | derived | state | fold | coalesces | `quoter.acts` (watch)<br>`quoter.workflow` (watch)<br>`kernel.health` (latest)<br>`kernel.executor` (effect sample)<br>`kernel.chain` (effect sample)<br>`quoter.readiness.check` (effect sample)<br>`world.read` (effect sample)<br>`quoter.preparation` (effect sample) |
 | `kernel.tick` | clock | stream | clock, every 1000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request)<br>`live.log` (effect request) |
+| `kernel.tips` | derived | stream | emitted by `kernel.merge` |  | None declared |
 | `ladder.crossings` | derived | state | fold | coalesces | `markets.decision` (sample) |
 | `markets.completed` | derived | state | fold | coalesces | `markets.decision` (sample) |
 | `markets.decision` | derived | state | map | coalesces, expires | `markets.desire` (latest)<br>`markets.redemption.holds` (watch)<br>`quoter.acts` (watch)<br>`quoter.polls` (watch) |
@@ -134,6 +135,7 @@ In evaluation order. A fold's `afterInputs` runs once after that evaluation's in
   - reads `tick` from `kernel.tick`: every
   - emits `kernel.heads`
   - emits `kernel.in`
+  - emits `kernel.tips`
 - `kernel.state`: fold
   - reads `event` from `kernel.in`: every
   - emits `kernel.activity`

@@ -1,57 +1,57 @@
-import type { KmsSigner, Logger } from '@repo/kit'
+import type { KmsSigner, Logger } from '@repo/kit';
 
-import type { MonitoringEvent } from './application/monitoring/monitoring-event'
-import type { SetupStateService } from './application/setup/setup-check.service'
-import type { BlueMarketParamsReader, MarketCollateralReader } from './config/config-source.utils'
-import type { ConfigService } from './config/config.service'
-import type { TargetRateStrategyConfig } from './domain/target-rate'
-import type { QuoterHosting } from './graph'
-import type { BootstrapAdapters } from './infrastructure/bootstrap/production-bootstrap'
-import type { CliRuntimeOptions } from './infrastructure/cli/cli'
-import type { EngineStarter } from './infrastructure/engine/quoter-runs'
-import type { WorldReads } from './infrastructure/engine/world-reads'
-import type { OfferInvalidation } from './infrastructure/invalidation/offer-invalidation'
-import type { QuoterOwnership } from './infrastructure/kernel/quoter-holdings'
-import type { LadderAdapters } from './infrastructure/ladder/production-ladder'
-import type { ReadClients } from './infrastructure/provider/read-clients'
-import type { ReferenceRates } from './infrastructure/reference/reference-rates'
+import type { MonitoringEvent } from './application/monitoring/monitoring-event';
+import type { SetupStateService } from './application/setup/setup-check.service';
+import type { BlueMarketParamsReader, MarketCollateralReader } from './config/config-source.utils';
+import type { ConfigService } from './config/config.service';
+import type { TargetRateStrategyConfig } from './domain/target-rate';
+import type { QuoterHosting } from './graph';
+import type { BootstrapAdapters } from './infrastructure/bootstrap/production-bootstrap';
+import type { CliRuntimeOptions } from './infrastructure/cli/cli';
+import type { EngineStarter } from './infrastructure/engine/quoter-runs';
+import type { WorldReads } from './infrastructure/engine/world-reads';
+import type { OfferInvalidation } from './infrastructure/invalidation/offer-invalidation';
+import type { QuoterOwnership } from './infrastructure/kernel/quoter-holdings';
+import type { LadderAdapters } from './infrastructure/ladder/production-ladder';
+import type { ReadClients } from './infrastructure/provider/read-clients';
+import type { ReferenceRates } from './infrastructure/reference/reference-rates';
 
-import { botConfiguredEvents } from './application/monitoring/bot-configured.utils'
-import { VersionService } from './application/quoter-bot/version.service'
-import { SetupCheckService } from './application/setup/setup-check.service'
-import { ConfigService as RuntimeConfigService } from './config/config.service'
-import { journalSettings } from './config/journal-settings.utils'
-import { requiresVariableRateReference } from './domain/target-rate'
+import { botConfiguredEvents } from './application/monitoring/bot-configured.utils';
+import { VersionService } from './application/quoter-bot/version.service';
+import { SetupCheckService } from './application/setup/setup-check.service';
+import { ConfigService as RuntimeConfigService } from './config/config.service';
+import { journalSettings } from './config/journal-settings.utils';
+import { requiresVariableRateReference } from './domain/target-rate';
 import {
   SetupCheckAbortedError,
   ConfigValidationError,
   BootstrapConfigurationError,
-  LadderConfigurationError
-} from './errors'
-import { Cli } from './infrastructure/cli/cli'
-import { readPasswordInteractively } from './infrastructure/cli/password-prompt.utils'
-import { BOOTSTRAP_MONITOR_INTERVAL_MS } from './infrastructure/engine/quoter-cadence'
-import { quoterRuns } from './infrastructure/engine/quoter-runs'
-import { createInflowReturn } from './infrastructure/invalidation/inflow-return'
-import { createOfferInvalidation } from './infrastructure/invalidation/offer-invalidation'
-import { createQuoterOwnership } from './infrastructure/kernel/quoter-holdings'
+  LadderConfigurationError,
+} from './errors';
+import { Cli } from './infrastructure/cli/cli';
+import { readPasswordInteractively } from './infrastructure/cli/password-prompt.utils';
+import { BOOTSTRAP_MONITOR_INTERVAL_MS } from './infrastructure/engine/quoter-cadence';
+import { quoterRuns } from './infrastructure/engine/quoter-runs';
+import { createInflowReturn } from './infrastructure/invalidation/inflow-return';
+import { createOfferInvalidation } from './infrastructure/invalidation/offer-invalidation';
+import { createQuoterOwnership } from './infrastructure/kernel/quoter-holdings';
 import {
   readLedgerEntries,
-  readSignerLedgerEntries
-} from './infrastructure/kernel/quoter-ownership'
-import { durableLadderGroups } from './infrastructure/ladder/ladder-group-ownership.utils'
-import { readBlueMarketParams } from './infrastructure/provider/blue-market-params'
-import { requestJson } from './infrastructure/provider/http-json.utils'
-import { readMarketCollaterals } from './infrastructure/provider/market-collaterals'
-import { createReadClients } from './infrastructure/provider/read-clients'
-import { createChainReader } from './infrastructure/setup-state/chain-reader.utils'
-import { ViemSetupStateService } from './infrastructure/setup-state/viem-setup-state.service'
-import { assertNoLegacyStrategyState } from './infrastructure/strategy-state/strategy-state-file.utils'
-import { loadQuoterSigner } from './kernel'
-import { startQuoterEngine } from './run'
+  readSignerLedgerEntries,
+} from './infrastructure/kernel/quoter-ownership';
+import { durableLadderGroups } from './infrastructure/ladder/ladder-group-ownership.utils';
+import { readBlueMarketParams } from './infrastructure/provider/blue-market-params';
+import { requestJson } from './infrastructure/provider/http-json.utils';
+import { readMarketCollaterals } from './infrastructure/provider/market-collaterals';
+import { createReadClients } from './infrastructure/provider/read-clients';
+import { createChainReader } from './infrastructure/setup-state/chain-reader.utils';
+import { ViemSetupStateService } from './infrastructure/setup-state/viem-setup-state.service';
+import { assertNoLegacyStrategyState } from './infrastructure/strategy-state/strategy-state-file.utils';
+import { loadQuoterSigner } from './kernel';
+import { startQuoterEngine } from './run';
 
-type Environment = Record<string, string | undefined>
-type MonitoringEventWriter = (event: MonitoringEvent) => void
+type Environment = Record<string, string | undefined>;
+type MonitoringEventWriter = (event: MonitoringEvent) => void;
 
 /**
  * Enforces Blue configuration only for the workflows active in the selected command.
@@ -61,72 +61,72 @@ type MonitoringEventWriter = (event: MonitoringEvent) => void
  */
 const assertReferenceConfigured = (
   config: ConfigService,
-  configurations: readonly { targetRate: TargetRateStrategyConfig }[]
+  configurations: readonly { targetRate: TargetRateStrategyConfig }[],
 ) => {
-  if (!requiresVariableRateReference(configurations)) return
+  if (!requiresVariableRateReference(configurations)) return;
   if (config.setup.referenceMarketId === undefined) {
     throw new ConfigValidationError(
       'REFERENCE_MARKET_ID',
       'missing',
-      'Missing required env var: REFERENCE_MARKET_ID'
-    )
+      'Missing required env var: REFERENCE_MARKET_ID',
+    );
   }
-  if (config.referenceRpcUrl === undefined) {
+  if (config.referenceEndpoints === undefined) {
     throw new ConfigValidationError(
       'REFERENCE_RPC_URL',
       'missing',
-      'Missing required env var: REFERENCE_RPC_URL'
-    )
+      'Set REFERENCE_RPC_URL or REFERENCE_RPC_PROVIDERS for a variable-rate strategy',
+    );
   }
-}
+};
 
 type Dependencies = {
-  createState?: (config: ConfigService) => SetupStateService
+  createState?: (config: ConfigService) => SetupStateService;
   /** Replaces the production ladder preparation, for tests. */
-  createLadderAdapters?: (config: ConfigService) => LadderAdapters
+  createLadderAdapters?: (config: ConfigService) => LadderAdapters;
   /** Replaces the production bootstrap preparation, for tests. */
-  createBootstrapAdapters?: (config: ConfigService) => BootstrapAdapters
+  createBootstrapAdapters?: (config: ConfigService) => BootstrapAdapters;
   /** Replaces the chain and API reads every world poll makes, for tests. */
-  createWorldReads?: (config: ConfigService) => WorldReads
+  createWorldReads?: (config: ConfigService) => WorldReads;
   /** Replaces the reference rates, for tests. */
-  createReferenceRates?: (config: ConfigService) => ReferenceRates
+  createReferenceRates?: (config: ConfigService) => ReferenceRates;
   /** Replaces the `invalidate` command, for tests. */
-  createInvalidation?: (config: ConfigService) => Pick<OfferInvalidation, 'run'>
+  createInvalidation?: (config: ConfigService) => Pick<OfferInvalidation, 'run'>;
   /** Replaces the kernel a writer command runs for its signer. */
-  kernel?: (config: ConfigService) => QuoterHosting
+  kernel?: (config: ConfigService) => QuoterHosting;
   /** Replaces AWS KMS with a local key wherever a command loads its signer, for tests. */
-  kms?: KmsSigner
+  kms?: KmsSigner;
   /** Overrides the process working directory used for default configuration discovery. */
-  cwd?: string
+  cwd?: string;
   /** Overrides hidden terminal password input in tests. */
-  readPassword?: () => Promise<string>
+  readPassword?: () => Promise<string>;
   /** Where each engine run ships its live log's `live.*` lines. */
-  liveLogger?: Logger
+  liveLogger?: Logger;
   /** Replaces the chain read of ladder market collateral, for tests. */
-  readMarketCollaterals?: MarketCollateralReader
+  readMarketCollaterals?: MarketCollateralReader;
   /** Replaces the chain read of the callback's Blue Market params, for tests. */
-  readBlueMarketParams?: BlueMarketParamsReader
-}
+  readBlueMarketParams?: BlueMarketParamsReader;
+};
 
 const defaultState = (
   config: ConfigService,
   {
     ownership,
     clients,
-    loadSigner
+    loadSigner,
   }: {
-    ownership: QuoterOwnership
-    clients: ReadClients
-    loadSigner: typeof loadQuoterSigner
-  }
+    ownership: QuoterOwnership;
+    clients: ReadClients;
+    loadSigner: typeof loadQuoterSigner;
+  },
 ) => {
-  const identity = config.identity
+  const identity = config.identity;
   const identityOptions = identity.readOnly
     ? { readOnly: true as const }
     : {
         readOnly: false as const,
-        deriveSignerAddress: async () => (await loadSigner(identity)).address
-      }
+        deriveSignerAddress: async () => (await loadSigner(identity)).address,
+      };
 
   return new ViemSetupStateService(
     createChainReader(clients.chain),
@@ -149,13 +149,13 @@ const defaultState = (
         readWithdrawnGroupIds: async () => ownership.withdrawnGroupIds(),
         readLadderSellGroupIds: async () =>
           durableLadderGroups(ownership.current().ladderPublications)
-            .filter(group => group.side === 'lower')
-            .map(group => group.groupId),
-        requestTimeoutMs: config.requestTimeoutMs
-      }
-    }
-  )
-}
+            .filter((group) => group.side === 'lower')
+            .map((group) => group.groupId),
+        requestTimeoutMs: config.requestTimeoutMs,
+      },
+    },
+  );
+};
 
 /**
  * Composes setup-check, position-bootstrap, ladder, combined monitoring, invalidation, and the
@@ -171,7 +171,7 @@ const defaultState = (
  */
 export const createApplication = (
   environment: Environment = process.env,
-  dependencies: Dependencies = {}
+  dependencies: Dependencies = {},
 ): {
   /**
    * Executes one CLI invocation.
@@ -180,53 +180,53 @@ export const createApplication = (
    * @returns Captured version, setup-check, writer cycle/monitor, combined monitor, or invalidation JSON.
    * @throws On invalid configuration or usage, provider or readiness failure, or a halted cycle.
    */
-  run(argv: readonly string[], runtime?: CliRuntimeOptions): Promise<unknown>
+  run(argv: readonly string[], runtime?: CliRuntimeOptions): Promise<unknown>;
 } => {
   /** Ownership read from the ledgers on disk, for a command that runs no kernel. */
   const ledgerOwnership = async (config: ConfigService) => {
-    const entries = await readLedgerEntries(config.chainId, config.setup.maker)
-    const state = { entries, plans: {} }
+    const entries = await readLedgerEntries(config.chainId, config.setup.maker);
+    const state = { entries, plans: {} };
     return createQuoterOwnership(
       () => state,
       () => [],
-      { v0GroupIds: config.v0OfferGroupIds }
-    )
-  }
+      { v0GroupIds: config.v0OfferGroupIds },
+    );
+  };
 
   const loadSigner = (identity: Parameters<typeof loadQuoterSigner>[0]) =>
-    loadQuoterSigner(identity, dependencies.kms ? { kms: dependencies.kms } : {})
+    loadQuoterSigner(identity, dependencies.kms ? { kms: dependencies.kms } : {});
   const loadConfig = async (options: {
-    configPath?: string
-    readOnly: boolean
-    signerEnvironment?: Record<string, string>
-    signal: AbortSignal
-    returnInflows?: boolean
+    configPath?: string;
+    readOnly: boolean;
+    signerEnvironment?: Record<string, string>;
+    signal: AbortSignal;
+    returnInflows?: boolean;
   }) => {
-    await assertNoLegacyStrategyState()
-    const effectiveEnvironment = { ...environment }
-    const method = options.signerEnvironment?.KEY_STORAGE_METHOD
+    await assertNoLegacyStrategyState();
+    const effectiveEnvironment = { ...environment };
+    const method = options.signerEnvironment?.KEY_STORAGE_METHOD;
     if (method === 'private-key') {
       for (const key of [
         'KEYSTORE_PATH',
         'KEYSTORE_PASSWORD',
         'KEYSTORE_INTERACTIVE',
         'AWS_KMS_KEY_ID',
-        'AWS_REGION'
+        'AWS_REGION',
       ])
-        delete effectiveEnvironment[key]
+        delete effectiveEnvironment[key];
     } else if (method === 'keystore') {
       for (const key of ['MAKER_PRIVATE_KEY', 'AWS_KMS_KEY_ID', 'AWS_REGION'])
-        delete effectiveEnvironment[key]
+        delete effectiveEnvironment[key];
     } else if (method === 'aws') {
       for (const key of [
         'MAKER_PRIVATE_KEY',
         'KEYSTORE_PATH',
         'KEYSTORE_PASSWORD',
-        'KEYSTORE_INTERACTIVE'
+        'KEYSTORE_INTERACTIVE',
       ])
-        delete effectiveEnvironment[key]
+        delete effectiveEnvironment[key];
     }
-    Object.assign(effectiveEnvironment, options.signerEnvironment)
+    Object.assign(effectiveEnvironment, options.signerEnvironment);
     return RuntimeConfigService.load(effectiveEnvironment, {
       configPath: options.configPath,
       cwd: dependencies.cwd,
@@ -235,9 +235,9 @@ export const createApplication = (
       readPassword:
         dependencies.readPassword ?? (() => readPasswordInteractively({ signal: options.signal })),
       readMarketCollaterals: dependencies.readMarketCollaterals ?? readMarketCollaterals,
-      readBlueMarketParams: dependencies.readBlueMarketParams ?? readBlueMarketParams
-    })
-  }
+      readBlueMarketParams: dependencies.readBlueMarketParams ?? readBlueMarketParams,
+    });
+  };
 
   /**
    * The engine one writer command runs: the signer's kernel for a writer, or a dry kernel from the
@@ -248,22 +248,22 @@ export const createApplication = (
     options: { writeEvent?: CliRuntimeOptions['writeEvent'] },
     {
       strategies,
-      monitorSetup
-    }: { strategies: { ladder: boolean; bootstrap: boolean }; monitorSetup: boolean }
+      monitorSetup,
+    }: { strategies: { ladder: boolean; bootstrap: boolean }; monitorSetup: boolean },
   ): Promise<EngineStarter> => {
-    const identity = config.identity
-    const clients = createReadClients(config)
-    const journal = journalSettings(environment)
-    const signer = identity.readOnly ? undefined : await loadSigner(identity)
+    const identity = config.identity;
+    const clients = createReadClients(config);
+    const journal = journalSettings(environment);
+    const signer = identity.readOnly ? undefined : await loadSigner(identity);
     const dryEntries = identity.readOnly
       ? await readLedgerEntries(config.chainId, config.setup.maker)
-      : undefined
-    const writeEvent = options.writeEvent as MonitoringEventWriter | undefined
+      : undefined;
+    const writeEvent = options.writeEvent as MonitoringEventWriter | undefined;
     const configurations = [
       ...(strategies.bootstrap ? config.bootstrap : []),
-      ...(strategies.ladder ? config.ladder : [])
-    ]
-    return async run => {
+      ...(strategies.ladder ? config.ladder : []),
+    ];
+    return async (run) => {
       const engine = await startQuoterEngine({
         config,
         clients,
@@ -272,17 +272,17 @@ export const createApplication = (
         ...(signer ? { signer } : {}),
         ...(writeEvent ? { writeEvent } : {}),
         setup: {
-          create: ownership =>
+          create: (ownership) =>
             new SetupCheckService(
               dependencies.createState?.(config) ??
                 defaultState(config, { ownership, clients, loadSigner }),
               config.setup,
               {
                 readOnly: config.readOnly,
-                referenceRequired: requiresVariableRateReference(configurations)
-              }
+                referenceRequired: requiresVariableRateReference(configurations),
+              },
             ),
-          monitor: monitorSetup
+          monitor: monitorSetup,
         },
         adapters: {
           ...(dependencies.createLadderAdapters
@@ -290,7 +290,7 @@ export const createApplication = (
             : {}),
           ...(dependencies.createBootstrapAdapters
             ? { bootstrap: () => dependencies.createBootstrapAdapters!(config) }
-            : {})
+            : {}),
         },
         ...(dependencies.createWorldReads ? { world: dependencies.createWorldReads(config) } : {}),
         ...(dependencies.createReferenceRates
@@ -300,71 +300,71 @@ export const createApplication = (
         ...(dryEntries ? { dryEntries } : {}),
         ...(dependencies.liveLogger ? { liveLogger: dependencies.liveLogger } : {}),
         signal: run.signal,
-        ...(run.until ? { until: run.until } : {})
-      })
-      return engine
-    }
-  }
+        ...(run.until ? { until: run.until } : {}),
+      });
+      return engine;
+    };
+  };
 
   const cli = new Cli(
     new VersionService(),
-    async options => {
-      const config = await loadConfig(options)
-      assertReferenceConfigured(config, [...config.bootstrap, ...config.ladder])
+    async (options) => {
+      const config = await loadConfig(options);
+      assertReferenceConfigured(config, [...config.bootstrap, ...config.ladder]);
       const state =
         dependencies.createState?.(config) ??
         defaultState(config, {
           ownership: await ledgerOwnership(config),
           clients: createReadClients(config),
-          loadSigner
-        })
+          loadSigner,
+        });
       return new SetupCheckService(state, config.setup, {
         readOnly: config.readOnly,
-        referenceRequired: requiresVariableRateReference([...config.bootstrap, ...config.ladder])
-      })
+        referenceRequired: requiresVariableRateReference([...config.bootstrap, ...config.ladder]),
+      });
     },
     {
-      bootstrap: async options => {
-        const config = await loadConfig(options)
+      bootstrap: async (options) => {
+        const config = await loadConfig(options);
         if (config.bootstrap.length === 0)
           throw new BootstrapConfigurationError(
             'bootstrap',
-            'requires at least one configured market'
-          )
-        assertReferenceConfigured(config, config.bootstrap)
-        if (options.signal.aborted) throw new SetupCheckAbortedError()
+            'requires at least one configured market',
+          );
+        assertReferenceConfigured(config, config.bootstrap);
+        if (options.signal.aborted) throw new SetupCheckAbortedError();
         const start = await engineStarter(config, options, {
           strategies: { ladder: false, bootstrap: true },
-          monitorSetup: false
-        })
-        return quoterRuns(start, options.writeEvent)
+          monitorSetup: false,
+        });
+        return quoterRuns(start, options.writeEvent);
       },
-      ladder: async options => {
-        const config = await loadConfig(options)
+      ladder: async (options) => {
+        const config = await loadConfig(options);
         if (config.ladder.length === 0)
-          throw new LadderConfigurationError('ladder', 'requires at least one configured market')
-        assertReferenceConfigured(config, config.ladder)
-        if (options.signal.aborted) throw new SetupCheckAbortedError()
+          throw new LadderConfigurationError('ladder', 'requires at least one configured market');
+        assertReferenceConfigured(config, config.ladder);
+        if (options.signal.aborted) throw new SetupCheckAbortedError();
         const start = await engineStarter(config, options, {
           strategies: { ladder: true, bootstrap: false },
-          monitorSetup: false
-        })
-        return quoterRuns(start, options.writeEvent)
+          monitorSetup: false,
+        });
+        return quoterRuns(start, options.writeEvent);
       },
-      invalidation: async options => {
-        const config = await loadConfig(options)
-        if (dependencies.createInvalidation) return dependencies.createInvalidation(config)
-        const identity = config.identity
-        const clients = createReadClients(config)
-        if (identity.readOnly) return createOfferInvalidation(config, { client: clients.chain })
-        const journal = journalSettings(environment)
-        const signer = await loadSigner(identity)
-        const writeEvent = options.writeEvent as MonitoringEventWriter | undefined
+      invalidation: async (options) => {
+        const config = await loadConfig(options);
+        if (dependencies.createInvalidation) return dependencies.createInvalidation(config);
+        const identity = config.identity;
+        const clients = createReadClients(config);
+        if (identity.readOnly) return createOfferInvalidation(config, { client: clients.chain });
+        const journal = journalSettings(environment);
+        const signer = await loadSigner(identity);
+        const writeEvent = options.writeEvent as MonitoringEventWriter | undefined;
         return createOfferInvalidation(config, {
           client: clients.chain,
           writer: {
             signer: signer.address,
-            start: run =>
+            start: (run) =>
               startQuoterEngine({
                 config,
                 clients,
@@ -377,25 +377,25 @@ export const createApplication = (
                 ...(run.adopt ? { adopt: run.adopt } : {}),
                 ...(run.cancel ? { cancel: run.cancel } : {}),
                 ...(run.onStartup ? { onStartup: run.onStartup } : {}),
-                ...(run.onStartupSent ? { onStartupSent: run.onStartupSent } : {})
-              })
-          }
-        })
+                ...(run.onStartupSent ? { onStartupSent: run.onStartupSent } : {}),
+              }),
+          },
+        });
       },
-      inflowReturn: async options => {
-        const config = await loadConfig({ ...options, returnInflows: true })
-        const identity = config.identity
-        const clients = createReadClients(config)
-        if (identity.readOnly) return createInflowReturn(config, { client: clients.chain })
-        const journal = journalSettings(environment)
-        const signer = await loadSigner(identity)
-        const writeEvent = options.writeEvent as MonitoringEventWriter | undefined
+      inflowReturn: async (options) => {
+        const config = await loadConfig({ ...options, returnInflows: true });
+        const identity = config.identity;
+        const clients = createReadClients(config);
+        if (identity.readOnly) return createInflowReturn(config, { client: clients.chain });
+        const journal = journalSettings(environment);
+        const signer = await loadSigner(identity);
+        const writeEvent = options.writeEvent as MonitoringEventWriter | undefined;
         return createInflowReturn(config, {
           client: clients.chain,
           writer: {
             signer: signer.address,
             ledger: () => readSignerLedgerEntries(config.chainId, signer.address),
-            start: run =>
+            start: (run) =>
               startQuoterEngine({
                 config,
                 clients,
@@ -407,41 +407,41 @@ export const createApplication = (
                 ...(dependencies.kernel ? { kernel: dependencies.kernel(config) } : {}),
                 ...(dependencies.liveLogger ? { liveLogger: dependencies.liveLogger } : {}),
                 onFunding: run.onFunding,
-                ...(run.signal ? { signal: run.signal } : {})
-              })
-          }
-        })
+                ...(run.signal ? { signal: run.signal } : {}),
+              }),
+          },
+        });
       },
-      quoterBot: async options => {
-        const config = await loadConfig(options)
+      quoterBot: async (options) => {
+        const config = await loadConfig(options);
         if (config.ladder.length === 0) {
           throw new LadderConfigurationError(
             'ladder',
-            'requires at least one configured market for monitoring'
-          )
+            'requires at least one configured market for monitoring',
+          );
         }
-        assertReferenceConfigured(config, [...config.bootstrap, ...config.ladder])
+        assertReferenceConfigured(config, [...config.bootstrap, ...config.ladder]);
         for (const event of botConfiguredEvents({
           loanAsset: config.setup.loanAsset,
           readOnly: config.readOnly,
           bootstrap: config.bootstrap,
           ladder: config.ladder,
           bootstrapIntervalSeconds: BOOTSTRAP_MONITOR_INTERVAL_MS / 1_000,
-          referenceLookbackSeconds: Number(config.referenceLookbackSeconds)
+          referenceLookbackSeconds: Number(config.referenceLookbackSeconds),
         })) {
-          await options.writeEvent?.(event)
+          await options.writeEvent?.(event);
         }
-        if (options.signal.aborted) throw new SetupCheckAbortedError()
+        if (options.signal.aborted) throw new SetupCheckAbortedError();
         return quoterRuns(
           await engineStarter(config, options, {
             strategies: { ladder: true, bootstrap: true },
-            monitorSetup: true
+            monitorSetup: true,
           }),
-          options.writeEvent
-        )
-      }
-    }
-  )
+          options.writeEvent,
+        );
+      },
+    },
+  );
 
-  return { run: (argv, runtime) => cli.run(argv, runtime) }
-}
+  return { run: (argv, runtime) => cli.run(argv, runtime) };
+};

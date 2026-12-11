@@ -1,10 +1,10 @@
-import type { KernelConfig, KernelEffects, LedgerStore, Validator } from '@repo/kernel'
+import type { KernelConfig, KernelEffects, LedgerStore, Validator } from '@repo/kernel';
 
-import { until as untilWithin } from '@repo/engine/testing'
-import { FakeChain } from '@repo/kernel/testing'
+import { until as untilWithin } from '@repo/engine/testing';
+import { FakeChain } from '@repo/kernel/testing';
 
-export const EXECUTOR = '0xexecutor'
-export const FEE = 10n ** 15n
+export const EXECUTOR = '0xexecutor';
+export const FEE = 10n ** 15n;
 
 /** A config whose one target is {@link EXECUTOR}, which `validator` claims. */
 export const configFor = (validator: Validator, caps: KernelConfig['caps']): KernelConfig => ({
@@ -24,24 +24,24 @@ export const configFor = (validator: Validator, caps: KernelConfig['caps']): Ker
   recoveryBoundMs: 60_000,
   revokeAfterStaleMs: 3_600_000,
   maxRecoveryAttempts: 3,
-  maxDispatchLagMs: 5_000
-})
+  maxDispatchLagMs: 5_000,
+});
 
 /** A fake chain that mines each accepted broadcast into a block that is final at once, and a ledger that keeps nothing. */
 export const dryWorld = () => {
-  const chain = new FakeChain()
-  chain.finalityLag = 0
+  const chain = new FakeChain();
+  chain.finalityLag = 0;
   const effects: KernelEffects = {
     ...chain.effects,
     broadcast: async (raw, guard) => {
-      const sent = await chain.effects.broadcast(raw, guard)
-      if (sent === 'accepted') chain.mine()
-      return sent
-    }
-  }
-  const store: LedgerStore = { read: async () => null, write: async () => {} }
-  return { chain, effects, store }
-}
+      const sent = await chain.effects.broadcast(raw, guard);
+      if (sent === 'accepted') chain.mine();
+      return sent;
+    },
+  };
+  const store: LedgerStore = { read: async () => null, write: async () => {} };
+  return { chain, effects, store };
+};
 
 /** Hosts a kernel on a {@link dryWorld}, on a clock that stands at 0. */
 export const dryHosting = (config: KernelConfig) => ({
@@ -52,7 +52,7 @@ export const dryHosting = (config: KernelConfig) => ({
   effectTimeoutMs: 1_000,
   reorgDepth: 16,
   onError: () => {},
-  now: () => 0
-})
+  now: () => 0,
+});
 
-export const until = (done: () => boolean, what: string) => untilWithin(done, what, 5_000)
+export const until = (done: () => boolean, what: string) => untilWithin(done, what, 5_000);

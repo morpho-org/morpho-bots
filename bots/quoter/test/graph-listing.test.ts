@@ -1,30 +1,30 @@
-import { MarketUtils } from '@morpho-org/midnight-sdk'
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { createGraph, describeGraph } from '@repo/engine'
-import { graphMarkdown } from '@repo/engine/testing'
-import { describe, expect, it } from 'vitest'
+import { MarketUtils } from '@morpho-org/midnight-sdk';
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { createGraph, describeGraph } from '@repo/engine';
+import { graphMarkdown } from '@repo/engine/testing';
+import { describe, expect, it } from 'vitest';
 
-import type { WorldReads } from '../src/infrastructure/engine/world-reads'
+import type { WorldReads } from '../src/infrastructure/engine/world-reads';
 
-import { SETUP_CHECK_MONITOR_INTERVAL_MS } from '../src/application/setup/setup-check.service'
-import { ConfigService } from '../src/config/config.service'
-import { declareQuoter } from '../src/graph'
+import { SETUP_CHECK_MONITOR_INTERVAL_MS } from '../src/application/setup/setup-check.service';
+import { ConfigService } from '../src/config/config.service';
+import { declareQuoter } from '../src/graph';
 import {
   BOOTSTRAP_MONITOR_INTERVAL_MS,
-  quoterPollMs
-} from '../src/infrastructure/engine/quoter-cadence'
-import { createReadClients } from '../src/infrastructure/provider/read-clients'
-import { loadQuoterSigner, quoterKernelSpec } from '../src/kernel'
+  quoterPollMs,
+} from '../src/infrastructure/engine/quoter-cadence';
+import { createReadClients } from '../src/infrastructure/provider/read-clients';
+import { loadQuoterSigner, quoterKernelSpec } from '../src/kernel';
 
 const unused = () => {
-  throw new Error('declaring the graph runs nothing')
-}
+  throw new Error('declaring the graph runs nothing');
+};
 
-const CHAIN_ID = 8453
-const ZERO = '0x0000000000000000000000000000000000000000'
-const MAKER_PRIVATE_KEY = `0x${'11'.repeat(32)}`
-const MAKER = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A'
-const LOAN_ASSET = '0x3333333333333333333333333333333333333333'
+const CHAIN_ID = 8453;
+const ZERO = '0x0000000000000000000000000000000000000000';
+const MAKER_PRIVATE_KEY = `0x${'11'.repeat(32)}`;
+const MAKER = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
+const LOAN_ASSET = '0x3333333333333333333333333333333333333333';
 const MARKET_ID = MarketUtils.toId({
   chainId: BigInt(CHAIN_ID),
   midnight: getChainAddress(CHAIN_ID, 'midnight'),
@@ -34,14 +34,14 @@ const MARKET_ID = MarketUtils.toId({
       token: LOAN_ASSET,
       lltv: 1_000_000_000_000_000_000n,
       liquidationCursor: 250_000_000_000_000_000n,
-      oracle: '0x0000000000000000000000000000000000008000'
-    }
+      oracle: '0x0000000000000000000000000000000000008000',
+    },
   ],
   maturity: BigInt(Date.UTC(2027, 0, 1, 15) / 1000),
   rcfThreshold: 0n,
   enterGate: ZERO,
-  liquidatorGate: ZERO
-})
+  liquidatorGate: ZERO,
+});
 
 /**
  * Base production's `start`: one market under both strategies on production's 60s ladder loop,
@@ -84,8 +84,8 @@ const PRODUCTION_ENV = {
       maximumTotalExposure: '332000000000',
       minimumRateBps: '200',
       maximumRateBps: '800',
-      autoRefill: true
-    }
+      autoRefill: true,
+    },
   ]),
   LADDER_MARKETS: JSON.stringify([
     {
@@ -105,23 +105,23 @@ const PRODUCTION_ENV = {
       loopIntervalSeconds: '60',
       movementToleranceBps: '10',
       minimumRateBps: '200',
-      maximumRateBps: '800'
-    }
-  ])
-}
+      maximumRateBps: '800',
+    },
+  ]),
+};
 
 /** The graph `startQuoterEngine` builds for `start`, from the same config and constants. */
 const declared = async () => {
-  const config = ConfigService.from(PRODUCTION_ENV)
-  if (config.identity.readOnly) throw new Error('production signs')
-  const signer = await loadQuoterSigner(config.identity)
+  const config = ConfigService.from(PRODUCTION_ENV);
+  if (config.identity.readOnly) throw new Error('production signs');
+  const signer = await loadQuoterSigner(config.identity);
   const { hosting } = quoterKernelSpec({
     config,
     signer,
     client: createReadClients(config).chain,
-    stateDirectory: '/nonexistent'
-  })
-  const g = createGraph('quoter')
+    stateDirectory: '/nonexistent',
+  });
+  const g = createGraph('quoter');
   declareQuoter(g, {
     runId: 'run',
     ladder: config.ladder,
@@ -129,14 +129,14 @@ const declared = async () => {
     accounting: {
       maker: config.setup.maker,
       marketIds: config.setup.marketIds,
-      v0OfferGroupIds: config.v0OfferGroupIds
+      v0OfferGroupIds: config.v0OfferGroupIds,
     },
     redeemWithdrawable: config.redeemWithdrawable,
     signing: {
       chainId: config.chainId,
       maker: config.setup.maker,
       signer: signer.address,
-      ratifier: unused
+      ratifier: unused,
     },
     kernel: hosting,
     dry: false,
@@ -147,7 +147,7 @@ const declared = async () => {
     timing: {
       everyMs: quoterPollMs(config.ladder),
       bootstrapEveryMs: BOOTSTRAP_MONITOR_INTERVAL_MS,
-      receiptTimeoutMs: config.transactionReceiptTimeoutMs
+      receiptTimeoutMs: config.transactionReceiptTimeoutMs,
     },
     now: Date.now,
     readiness: { create: unused, intervalMs: SETUP_CHECK_MONITOR_INTERVAL_MS },
@@ -155,10 +155,10 @@ const declared = async () => {
     onReport: () => {},
     onAdvance: () => {},
     onSetup: () => {},
-    onEvent: () => {}
-  })
-  return g.build()
-}
+    onEvent: () => {},
+  });
+  return g.build();
+};
 
 describe('the quoter graph', () => {
   it('is the one GRAPH.md lists', async () => {
@@ -166,8 +166,8 @@ describe('the quoter graph', () => {
       graphMarkdown(describeGraph(await declared()), {
         declaration: './src/graph.ts',
         fixture: './test/graph-listing.test.ts',
-        spec: '../../framework/engine/SPEC.md'
-      })
-    ).toMatchFileSnapshot('../GRAPH.md')
-  })
-})
+        spec: '../../framework/engine/SPEC.md',
+      }),
+    ).toMatchFileSnapshot('../GRAPH.md');
+  });
+});

@@ -1,13 +1,13 @@
-import type { Client, Transport } from 'viem'
+import type { Client, Transport } from 'viem';
 
-import { blockTagAt } from '@repo/kit'
-import { type BatchLensTransportType, lensKey, readDeploylessBatchLens } from '@repo/utils'
-import { sol } from 'soltag'
-import { type Address, type Hex } from 'viem'
+import { blockTagAt } from '@repo/kit';
+import { type BatchLensTransportType, lensKey, readDeploylessBatchLens } from '@repo/utils';
+import { sol } from 'soltag';
+import { type Address, type Hex } from 'viem';
 
-import type { MarketParams } from '../market'
+import type { MarketParams } from '../market';
 
-import { marketId } from '../market'
+import { marketId } from '../market';
 
 // A caller-supplied block hash pins all chunks. The lens simulates accrual before checking
 // health, re-derives each ID from its params, and marks an uncreated market invalid.
@@ -141,32 +141,32 @@ contract BlueLiquidationLens {
     }
   }
 }
-`
+`;
 
 /** What the lens reads for one (marketParams, borrower) pair. The lens re-derives the id from
  * `params` onchain and reads state at it, so a mismatched param set is rejected (valid=false). */
-export type LensInput = { params: MarketParams; borrower: Address }
+export type LensInput = { params: MarketParams; borrower: Address };
 
 /** The decoded Solidity `LensOut` struct (uint64/128/256 → bigint per viem). */
 type RawLensOut = {
-  valid: boolean
-  hasDebt: boolean
-  healthy: boolean
-  blockTimestamp: bigint
-  borrowShares: bigint
-  collateral: bigint
-  accruedTotalBorrowAssets: bigint
-  totalBorrowShares: bigint
-  collateralPrice: bigint
-  lltv: bigint
-}
+  valid: boolean;
+  hasDebt: boolean;
+  healthy: boolean;
+  blockTimestamp: bigint;
+  borrowShares: bigint;
+  collateral: bigint;
+  accruedTotalBorrowAssets: bigint;
+  totalBorrowShares: bigint;
+  collateralPrice: bigint;
+  lltv: bigint;
+};
 
 /**
  * The per-pair reading, with the market's `params` echoed back from the input. When `valid` is true
  * the onchain id-commitment check passed, so these params are the ones the market at that id was
  * created with — safe to feed straight into `quote`, `plan`, and `liquidate`.
  */
-export type LensOut = RawLensOut & { params: MarketParams }
+export type LensOut = RawLensOut & { params: MarketParams };
 
 /**
  * Reads the liquidation lens for every pair in one deployless, chunked `eth_call` (no signer, no
@@ -177,7 +177,7 @@ export type LensOut = RawLensOut & { params: MarketParams }
 export async function readBlueLiquidationLens(
   client: Client<Transport<BatchLensTransportType>>,
   morpho: Address,
-  { pairs, blockHash }: { pairs: readonly LensInput[]; blockHash?: Hex }
+  { pairs, blockHash }: { pairs: readonly LensInput[]; blockHash?: Hex },
 ): Promise<Map<string, LensOut>> {
   // Leave gas adaptive: the old fit includes CREATE overhead and can't seed viem-dlc's model.
   // Unseeded calls resize from page feedback; this costs extra rounds, not coverage. Calibrate
@@ -188,9 +188,9 @@ export async function readBlueLiquidationLens(
       ...BlueLiquidationLens.with(morpho),
       functionName: 'computeOne',
       args: pairs,
-      ...(blockHash === undefined ? {} : { blockTag: blockTagAt(blockHash) })
+      ...(blockHash === undefined ? {} : { blockTag: blockTagAt(blockHash) }),
     },
     key: ({ params, borrower }) => lensKey(marketId(params), borrower),
-    value: (input, out): LensOut => ({ ...out, params: input.params })
-  })
+    value: (input, out): LensOut => ({ ...out, params: input.params }),
+  });
 }

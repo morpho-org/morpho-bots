@@ -1,21 +1,21 @@
-import { getAddress, isHex } from 'viem'
+import { getAddress, isHex } from 'viem';
 
-import type { RateLimitedClient } from '../http-client'
-import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../types'
+import type { RateLimitedClient } from '../http-client';
+import type { PriceParameters, PriceQuote, QuoteParameters, Swap } from '../types';
 
-import { ZEROX_ALLOWANCE_HOLDER, ZEROX_BASE_URL } from '../constants'
-import { QuoteError } from '../errors'
+import { ZEROX_ALLOWANCE_HOLDER, ZEROX_BASE_URL } from '../constants';
+import { QuoteError } from '../errors';
 
-type ZeroxEntry = { baseUrl?: string }
+type ZeroxEntry = { baseUrl?: string };
 
 // Subset of the 0x Swap API v2 (AllowanceHolder) `/quote` response we consume.
 type ZeroxQuote = {
-  liquidityAvailable?: boolean
-  buyAmount?: string
-  minBuyAmount?: string
-  transaction?: { to?: string; data?: string; value?: string }
-  issues?: { allowance?: { spender?: string } | null } | null
-}
+  liquidityAvailable?: boolean;
+  buyAmount?: string;
+  minBuyAmount?: string;
+  transaction?: { to?: string; data?: string; value?: string };
+  issues?: { allowance?: { spender?: string } | null } | null;
+};
 
 /**
  * Quotes 0x via the one-step AllowanceHolder `/quote` endpoint, which returns ready-to-use calldata
@@ -26,7 +26,7 @@ type ZeroxQuote = {
 export async function quoteZerox(
   client: RateLimitedClient,
   entry: ZeroxEntry,
-  params: QuoteParameters
+  params: QuoteParameters,
 ): Promise<Swap> {
   const json = await client.getJson<ZeroxQuote>({
     venue: '0x',
@@ -37,21 +37,21 @@ export async function quoteZerox(
       buyToken: params.tokenOut,
       sellAmount: params.amountIn.toString(),
       taker: params.executor,
-      slippageBps: String(params.slippageBps)
-    }
-  })
+      slippageBps: String(params.slippageBps),
+    },
+  });
 
   if (json.liquidityAvailable === false || !json.transaction?.to || !json.transaction.data) {
-    throw new QuoteError('no_route', '0x: no liquidity available for this pair/size')
+    throw new QuoteError('no_route', '0x: no liquidity available for this pair/size');
   }
   if (!isHex(json.transaction.data)) {
-    throw new QuoteError('api_error', '0x: transaction.data is not hex')
+    throw new QuoteError('api_error', '0x: transaction.data is not hex');
   }
 
   // The docs say approve AllowanceHolder, not the Settler. Prefer the response's spender; fall back to
   // the canonical AllowanceHolder (the response omits `issues.allowance` when it thinks allowance is
   // already sufficient, which never holds for the always-zeroed Executor).
-  const spender = getAddress(json.issues?.allowance?.spender ?? ZEROX_ALLOWANCE_HOLDER)
+  const spender = getAddress(json.issues?.allowance?.spender ?? ZEROX_ALLOWANCE_HOLDER);
 
   return {
     spender,
@@ -61,8 +61,8 @@ export async function quoteZerox(
     amountIn: { source: 'fixed', value: params.amountIn },
     expectedAmountOut: BigInt(json.buyAmount ?? '0'),
     amountOutMinimum: BigInt(json.minBuyAmount ?? '0'),
-    minOutSource: 'venue'
-  }
+    minOutSource: 'venue',
+  };
 }
 
 /**
@@ -73,7 +73,7 @@ export async function quoteZerox(
 export async function priceZerox(
   client: RateLimitedClient,
   entry: ZeroxEntry,
-  params: PriceParameters
+  params: PriceParameters,
 ): Promise<PriceQuote> {
   const json = await client.getJson<{ liquidityAvailable?: boolean; buyAmount?: string }>({
     venue: '0x',
@@ -82,12 +82,12 @@ export async function priceZerox(
       chainId: String(params.chainId),
       sellToken: params.tokenIn,
       buyToken: params.tokenOut,
-      sellAmount: params.amountIn.toString()
-    }
-  })
+      sellAmount: params.amountIn.toString(),
+    },
+  });
 
   if (json.liquidityAvailable === false || !json.buyAmount) {
-    throw new QuoteError('no_route', '0x: no liquidity available for this pair/size')
+    throw new QuoteError('no_route', '0x: no liquidity available for this pair/size');
   }
-  return { expectedAmountOut: BigInt(json.buyAmount) }
+  return { expectedAmountOut: BigInt(json.buyAmount) };
 }

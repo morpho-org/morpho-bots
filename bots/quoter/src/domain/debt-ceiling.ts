@@ -1,5 +1,5 @@
-import { MathLib } from '@morpho-org/morpho-ts'
-import { bigintMin, zeroFloorSub } from '@repo/utils'
+import { MathLib } from '@morpho-org/morpho-ts';
+import { bigintMin, zeroFloorSub } from '@repo/utils';
 
 /**
  * Lets a ladder market's sells borrow once credit runs out, against loan-asset collateral the
@@ -9,13 +9,13 @@ import { bigintMin, zeroFloorSub } from '@repo/utils'
  */
 export type LadderDebtConfig = {
   /** Most face debt the maker may carry in the market, in loan-token base units. */
-  maximumDebtUnits: bigint
+  maximumDebtUnits: bigint;
   /** Seconds before maturity at which sells stop borrowing; `0` borrows until maturity. */
-  stopBorrowingBeforeMaturitySeconds: number
-}
+  stopBorrowingBeforeMaturitySeconds: number;
+};
 
 /** The maker's loan-asset collateral in one market and the LLTV it borrows at. */
-export type LoanCollateral = { assets: bigint; lltv: bigint }
+export type LoanCollateral = { assets: bigint; lltv: bigint };
 
 /**
  * The most face debt the maker may carry in one market.
@@ -28,14 +28,14 @@ export type LoanCollateral = { assets: bigint; lltv: bigint }
  */
 export const debtCeilingUnits = (
   config: Pick<LadderDebtConfig, 'maximumDebtUnits'>,
-  collateral?: LoanCollateral
+  collateral?: LoanCollateral,
 ) =>
   bigintMin(
     config.maximumDebtUnits,
     collateral === undefined
       ? 0n
-      : MathLib.mulDiv(collateral.assets, collateral.lltv, MathLib.WAD, 'Down')
-  )
+      : MathLib.mulDiv(collateral.assets, collateral.lltv, MathLib.WAD, 'Down'),
+  );
 
 /**
  * Face units the maker's sells may still borrow in one market.
@@ -47,5 +47,5 @@ export const debtCeilingUnits = (
  */
 export const debtHeadroomUnits = (
   config: Pick<LadderDebtConfig, 'maximumDebtUnits'>,
-  position: { debt: bigint; loanCollateral?: LoanCollateral }
-) => zeroFloorSub(debtCeilingUnits(config, position.loanCollateral), position.debt)
+  position: { debt: bigint; loanCollateral?: LoanCollateral },
+) => zeroFloorSub(debtCeilingUnits(config, position.loanCollateral), position.debt);

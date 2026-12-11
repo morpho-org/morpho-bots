@@ -1,208 +1,208 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Logger, LogLevel } from '../src/logger'
+import type { Logger, LogLevel } from '../src/logger';
 
-import { createHeartbeatMonitor } from '../src/heartbeat'
-import { leaves } from '../src/testing'
+import { createHeartbeatMonitor } from '../src/heartbeat';
+import { leaves } from '../src/testing';
 
 function captureLogger() {
-  const events: { level: LogLevel; event: string; fields?: Record<string, unknown> }[] = []
+  const events: { level: LogLevel; event: string; fields?: Record<string, unknown> }[] = [];
   const make = (level: LogLevel) => (event: string, fields?: Record<string, unknown>) => {
-    events.push({ level, event, fields })
-  }
+    events.push({ level, event, fields });
+  };
   const logger: Logger = {
     debug: make('debug'),
     info: make('info'),
     warn: make('warn'),
-    error: make('error')
-  }
-  return { logger, events }
+    error: make('error'),
+  };
+  return { logger, events };
 }
 
-const SECRET = 'canary-credential-0123'
-const LEAK_URL = 'https://rpc.example/v2/abcdef'
+const SECRET = 'canary-credential-0123';
+const LEAK_URL = 'https://rpc.example/v2/abcdef';
 
 const leaky = (Base: new (message: string) => Error) => {
-  const name = `${LEAK_URL}${SECRET}`
-  const Leaky = { [name]: class extends Base {} }[name]
-  const error = new Leaky(`${LEAK_URL} rejected ${SECRET}`)
-  error.name = `${LEAK_URL}${SECRET}`
-  return error
-}
+  const name = `${LEAK_URL}${SECRET}`;
+  const Leaky = { [name]: class extends Base {} }[name];
+  const error = new Leaky(`${LEAK_URL} rejected ${SECRET}`);
+  error.name = `${LEAK_URL}${SECRET}`;
+  return error;
+};
 
 const leakyTimeout = () => {
-  const name = `${LEAK_URL}${SECRET}`
+  const name = `${LEAK_URL}${SECRET}`;
   const Leaky = {
     [name]: class extends DOMException {
       constructor() {
-        super(`${LEAK_URL} timed out ${SECRET}`, 'TimeoutError')
+        super(`${LEAK_URL} timed out ${SECRET}`, 'TimeoutError');
       }
-    }
-  }[name]
-  return new Leaky()
-}
+    },
+  }[name];
+  return new Leaky();
+};
 
 describe('createHeartbeatMonitor', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => vi.restoreAllMocks());
 
   it('is inert when the URL is unset', async () => {
-    const { logger } = captureLogger()
-    let pings = 0
+    const { logger } = captureLogger();
+    let pings = 0;
     const monitor = createHeartbeatMonitor({
       logger,
       ping: async () => {
-        pings += 1
-        return { ok: true, status: 200 }
-      }
-    })
+        pings += 1;
+        return { ok: true, status: 200 };
+      },
+    });
 
-    await monitor.start()
-    expect(pings).toBe(0)
-  })
+    await monitor.start();
+    expect(pings).toBe(0);
+  });
 
   it('is inert without warning or scheduling when the URL contains only whitespace', async () => {
-    const { logger, events } = captureLogger()
-    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
-    let pings = 0
+    const { logger, events } = captureLogger();
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    let pings = 0;
     const monitor = createHeartbeatMonitor({
       url: ' \t\r\n ',
       logger,
       ping: async () => {
-        pings += 1
-        return { ok: true, status: 200 }
-      }
-    })
+        pings += 1;
+        return { ok: true, status: 200 };
+      },
+    });
 
-    await monitor.start()
-    monitor.stop()
+    await monitor.start();
+    monitor.stop();
 
-    expect(events).toEqual([])
-    expect(pings).toBe(0)
-    expect(setIntervalSpy).not.toHaveBeenCalled()
-  })
+    expect(events).toEqual([]);
+    expect(pings).toBe(0);
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+  });
 
   it('pings immediately and then on a wall-clock interval', async () => {
-    const { logger } = captureLogger()
-    const urls: string[] = []
-    let callback: (() => void) | undefined
+    const { logger } = captureLogger();
+    const urls: string[] = [];
+    let callback: (() => void) | undefined;
     const setIntervalSpy = vi
       .spyOn(globalThis, 'setInterval')
       .mockImplementation((...args: Parameters<typeof setInterval>) => {
-        const [handler, delay] = args
-        callback = handler
-        expect(delay).toBe(60_000)
-        return 1 as unknown as ReturnType<typeof setInterval>
-      })
+        const [handler, delay] = args;
+        callback = handler;
+        expect(delay).toBe(60_000);
+        return 1 as unknown as ReturnType<typeof setInterval>;
+      });
     const monitor = createHeartbeatMonitor({
       url: 'https://uptime.betterstack.com/api/v1/heartbeat/secret',
       logger,
-      ping: async url => {
-        urls.push(url)
-        return { ok: true, status: 200 }
-      }
-    })
+      ping: async (url) => {
+        urls.push(url);
+        return { ok: true, status: 200 };
+      },
+    });
 
-    await monitor.start()
-    callback?.()
-    await Promise.resolve()
+    await monitor.start();
+    callback?.();
+    await Promise.resolve();
     expect(urls).toEqual([
       'https://uptime.betterstack.com/api/v1/heartbeat/secret',
-      'https://uptime.betterstack.com/api/v1/heartbeat/secret'
-    ])
-    expect(setIntervalSpy).toHaveBeenCalledTimes(1)
-    monitor.stop()
-  })
+      'https://uptime.betterstack.com/api/v1/heartbeat/secret',
+    ]);
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    monitor.stop();
+  });
 
   it.each([
     ['the ping times out', leakyTimeout(), 'timeout'],
     ['the request fails before a response', leaky(TypeError), 'request_failed'],
     ['anything else throws', leaky(Error), 'unknown'],
-    ['a non-error is thrown', `${LEAK_URL} ${SECRET}`, 'unknown']
+    ['a non-error is thrown', `${LEAK_URL} ${SECRET}`, 'unknown'],
   ])('logs a fixed code and no error text when %s', async (_, thrown, code) => {
-    const { logger, events } = captureLogger()
+    const { logger, events } = captureLogger();
     const monitor = createHeartbeatMonitor({
       url: 'https://uptime.betterstack.com/api/v1/heartbeat/secret',
       logger,
       ping: async () => {
-        throw thrown
-      }
-    })
+        throw thrown;
+      },
+    });
 
-    await monitor.start()
-    monitor.stop()
-    expect(events.map(({ level }) => level)).toStrictEqual(['warn'])
-    expect(leaves(events)).toContain(code)
-    expect(JSON.stringify(events)).not.toContain(SECRET)
-    expect(JSON.stringify(events)).not.toContain('rpc.example')
-  })
+    await monitor.start();
+    monitor.stop();
+    expect(events.map(({ level }) => level)).toStrictEqual(['warn']);
+    expect(leaves(events)).toContain(code);
+    expect(JSON.stringify(events)).not.toContain(SECRET);
+    expect(JSON.stringify(events)).not.toContain('rpc.example');
+  });
 
   it('leaves no live interval to hold the process open once a failed run unwinds', async () => {
-    const { logger } = captureLogger()
+    const { logger } = captureLogger();
     const liveTimers = () =>
-      process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length
-    const before = liveTimers()
-    let duringRun = 0
+      process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
+    const before = liveTimers();
+    let duringRun = 0;
     const run = async () => {
       using monitor = createHeartbeatMonitor({
         url: 'https://uptime.betterstack.com/api/v1/heartbeat/secret',
         logger,
-        ping: async () => ({ ok: true, status: 200 })
-      })
-      await monitor.start()
-      duringRun = liveTimers()
-      throw new Error('runner failed')
-    }
+        ping: async () => ({ ok: true, status: 200 }),
+      });
+      await monitor.start();
+      duringRun = liveTimers();
+      throw new Error('runner failed');
+    };
 
-    await expect(run()).rejects.toThrow('runner failed')
-    expect(duringRun).toBe(before + 1)
-    expect(liveTimers()).toBe(before)
-  })
+    await expect(run()).rejects.toThrow('runner failed');
+    expect(duringRun).toBe(before + 1);
+    expect(liveTimers()).toBe(before);
+  });
 
   it('logs the HTTP status of a ping the endpoint refuses', async () => {
-    const { logger, events } = captureLogger()
+    const { logger, events } = captureLogger();
     const monitor = createHeartbeatMonitor({
       url: 'https://uptime.betterstack.com/api/v1/heartbeat/secret',
       logger,
-      ping: async () => ({ ok: false, status: 503 })
-    })
+      ping: async () => ({ ok: false, status: 503 }),
+    });
 
-    await monitor.start()
-    monitor.stop()
-    expect(events.map(({ level }) => level)).toStrictEqual(['warn'])
-    expect(leaves(events)).toEqual(expect.arrayContaining(['http_error', 503]))
-  })
+    await monitor.start();
+    monitor.stop();
+    expect(events.map(({ level }) => level)).toStrictEqual(['warn']);
+    expect(leaves(events)).toEqual(expect.arrayContaining(['http_error', 503]));
+  });
 
   it.each([
     [
       '  https://uptime.betterstack.com:443/api/v1/heartbeat/secret?source=maker#status  ',
-      'https://uptime.betterstack.com:443/api/v1/heartbeat/secret?source=maker#status'
+      'https://uptime.betterstack.com:443/api/v1/heartbeat/secret?source=maker#status',
     ],
     ['http://example.test:8080/heartbeat', 'http://example.test:8080/heartbeat'],
     [
       '  HTTPS://user:pass@example.test:8443/heartbeat  ',
-      'HTTPS://user:pass@example.test:8443/heartbeat'
-    ]
+      'HTTPS://user:pass@example.test:8443/heartbeat',
+    ],
   ])('uses the exact trimmed HTTP(S) URL %s', async (url, expectedUrl) => {
-    const { logger } = captureLogger()
+    const { logger } = captureLogger();
     const setIntervalSpy = vi
       .spyOn(globalThis, 'setInterval')
-      .mockImplementation(() => 1 as unknown as ReturnType<typeof setInterval>)
-    const urls: string[] = []
+      .mockImplementation(() => 1 as unknown as ReturnType<typeof setInterval>);
+    const urls: string[] = [];
     const monitor = createHeartbeatMonitor({
       url,
       logger,
-      ping: async endpoint => {
-        urls.push(endpoint)
-        return { ok: true, status: 200 }
-      }
-    })
+      ping: async (endpoint) => {
+        urls.push(endpoint);
+        return { ok: true, status: 200 };
+      },
+    });
 
-    await monitor.start()
-    monitor.stop()
+    await monitor.start();
+    monitor.stop();
 
-    expect(urls).toEqual([expectedUrl])
-    expect(setIntervalSpy).toHaveBeenCalledTimes(1)
-  })
+    expect(urls).toEqual([expectedUrl]);
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     'ftp://example.test/heartbeat',
@@ -211,26 +211,26 @@ describe('createHeartbeatMonitor', () => {
     'wss://example.test/heartbeat',
     'javascript:alert(1)',
     'not a URL',
-    'https://example.test:bad-port/heartbeat'
-  ])('warns once and stays inert for invalid URL %s', async url => {
-    const { logger, events } = captureLogger()
-    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
-    let pings = 0
+    'https://example.test:bad-port/heartbeat',
+  ])('warns once and stays inert for invalid URL %s', async (url) => {
+    const { logger, events } = captureLogger();
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    let pings = 0;
     const monitor = createHeartbeatMonitor({
       url,
       logger,
       ping: async () => {
-        pings += 1
-        return { ok: true, status: 200 }
-      }
-    })
+        pings += 1;
+        return { ok: true, status: 200 };
+      },
+    });
 
-    await monitor.start()
-    monitor.stop()
+    await monitor.start();
+    monitor.stop();
 
-    expect(pings).toBe(0)
-    expect(setIntervalSpy).not.toHaveBeenCalled()
-    expect(events.map(({ level }) => level)).toStrictEqual(['warn'])
-    expect(JSON.stringify(events)).not.toContain(url)
-  })
-})
+    expect(pings).toBe(0);
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(events.map(({ level }) => level)).toStrictEqual(['warn']);
+    expect(JSON.stringify(events)).not.toContain(url);
+  });
+});

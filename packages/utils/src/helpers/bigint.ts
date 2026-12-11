@@ -8,7 +8,7 @@
  * @returns `⌊x * y / d⌋`.
  */
 export function mulDivDown(x: bigint, y: bigint, d: bigint): bigint {
-  return (x * y) / d
+  return (x * y) / d;
 }
 
 /**
@@ -21,7 +21,7 @@ export function mulDivDown(x: bigint, y: bigint, d: bigint): bigint {
  * @returns `⌈x * y / d⌉`.
  */
 export function mulDivUp(x: bigint, y: bigint, d: bigint): bigint {
-  return (x * y + (d - 1n)) / d
+  return (x * y + (d - 1n)) / d;
 }
 
 /**
@@ -32,7 +32,7 @@ export function mulDivUp(x: bigint, y: bigint, d: bigint): bigint {
  * @returns `x - y` when positive, otherwise `0n`.
  */
 export function zeroFloorSub(x: bigint, y: bigint): bigint {
-  return x > y ? x - y : 0n
+  return x > y ? x - y : 0n;
 }
 
 /**
@@ -43,5 +43,5 @@ export function zeroFloorSub(x: bigint, y: bigint): bigint {
  * @returns The smaller of `x` and `y`.
  */
 export function bigintMin(x: bigint, y: bigint): bigint {
-  return y < x ? y : x
+  return y < x ? y : x;
 }

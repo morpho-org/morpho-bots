@@ -5,7 +5,7 @@ export class BundleFailedError extends Error {
    * @param detail - Bundler-reported reason for the failure.
    */
   constructor(readonly detail: string) {
-    super(`Bundle failed: ${detail}`)
-    this.name = 'BundleFailedError'
+    super(`Bundle failed: ${detail}`);
+    this.name = 'BundleFailedError';
   }
 }

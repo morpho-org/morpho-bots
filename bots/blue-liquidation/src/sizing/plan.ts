@@ -1,5 +1,5 @@
-import { ORACLE_PRICE_SCALE } from '../constants'
-import { lifFromLltv } from './lif'
+import { ORACLE_PRICE_SCALE } from '../constants';
+import { lifFromLltv } from './lif';
 import {
   min,
   mulDivDown,
@@ -8,8 +8,8 @@ import {
   toAssetsUp,
   toSharesUp,
   wDivUp,
-  wMulDown
-} from './math'
+  wMulDown,
+} from './math';
 
 /**
  * The loan assets `liquidate` pulls from the liquidator for a given seize — the swap's break-even
@@ -28,20 +28,20 @@ import {
  * {@link LiquidationPlan.impliedRepaidAssets}, which is the surface callers want.
  */
 const impliedRepaidAssets = (args: {
-  seizedAssets: bigint
-  collateralPrice: bigint
-  lltv: bigint
-  accruedTotalBorrowAssets: bigint
-  totalBorrowShares: bigint
+  seizedAssets: bigint;
+  collateralPrice: bigint;
+  lltv: bigint;
+  accruedTotalBorrowAssets: bigint;
+  totalBorrowShares: bigint;
 }): bigint => {
-  const quoted = mulDivUp(args.seizedAssets, args.collateralPrice, ORACLE_PRICE_SCALE)
+  const quoted = mulDivUp(args.seizedAssets, args.collateralPrice, ORACLE_PRICE_SCALE);
   const shares = toSharesUp(
     wDivUp(quoted, lifFromLltv(args.lltv)),
     args.accruedTotalBorrowAssets,
-    args.totalBorrowShares
-  )
-  return toAssetsUp(shares, args.accruedTotalBorrowAssets, args.totalBorrowShares)
-}
+    args.totalBorrowShares,
+  );
+  return toAssetsUp(shares, args.accruedTotalBorrowAssets, args.totalBorrowShares);
+};
 
 /**
  * The fresh, lens-derived inputs the sizing decision depends on. All fields come from one `eth_call`
@@ -50,29 +50,29 @@ const impliedRepaidAssets = (args: {
  * changes it).
  */
 export type PlanInput = {
-  hasDebt: boolean
+  hasDebt: boolean;
   /** `_isHealthy`: `maxBorrow >= borrowed` (so `!healthy` ⟺ liquidatable, given debt). */
-  healthy: boolean
-  borrowShares: bigint
-  collateral: bigint
-  accruedTotalBorrowAssets: bigint
-  totalBorrowShares: bigint
+  healthy: boolean;
+  borrowShares: bigint;
+  collateral: bigint;
+  accruedTotalBorrowAssets: bigint;
+  totalBorrowShares: bigint;
   /** Oracle price in `ORACLE_PRICE_SCALE` units (both tokens' decimals already baked in). */
-  collateralPrice: bigint
-  lltv: bigint
-}
+  collateralPrice: bigint;
+  lltv: bigint;
+};
 
 /** A seize-exact plan: pin `seizedAssets` and pass `repaidShares = 0`, letting Blue ceil-derive it. */
 export type LiquidationPlan = {
-  seizedAssets: bigint
+  seizedAssets: bigint;
   /**
    * The loan assets Blue will pull for `seizedAssets` — the swap's break-even output. Mirrors
    * `liquidate`'s own derivation, including the shares round-trip: Blue converts the quoted seize to
    * shares and back, and BOTH conversions round up, so an assets-only estimate understates what is
    * actually transferred.
    */
-  impliedRepaidAssets: bigint
-}
+  impliedRepaidAssets: bigint;
+};
 
 /**
  * Why sizing produced no plan, one per guard in {@link planWithReason}. `no_debt` / `healthy` negate
@@ -83,7 +83,7 @@ export type PlanSkipReason =
   | 'healthy'
   | 'no_collateral'
   | 'zero_price'
-  | 'seize_rounds_to_zero'
+  | 'seize_rounds_to_zero';
 
 /**
  * Sizing result: exactly one of `plan` / `reason` is set. A skip carries its reason so the caller can
@@ -95,9 +95,9 @@ export type PlanSkipReason =
  */
 type PlanOutcome =
   | { plan: LiquidationPlan; reason?: undefined }
-  | { plan: null; reason: PlanSkipReason }
+  | { plan: null; reason: PlanSkipReason };
 
-const skip = (reason: PlanSkipReason): PlanOutcome => ({ plan: null, reason })
+const skip = (reason: PlanSkipReason): PlanOutcome => ({ plan: null, reason });
 
 /**
  * Turns a fresh lens reading into a seize-exact liquidation plan, or the reason there is none.
@@ -119,31 +119,31 @@ const skip = (reason: PlanSkipReason): PlanOutcome => ({ plan: null, reason })
  * Side-effect free.
  */
 export const planWithReason = (input: PlanInput): PlanOutcome => {
-  if (!input.hasDebt) return skip('no_debt')
-  if (input.healthy) return skip('healthy')
+  if (!input.hasDebt) return skip('no_debt');
+  if (input.healthy) return skip('healthy');
   // Degenerate: pure residual bad debt (borrowShares > 0 but collateral == 0). Nothing to seize; a
   // backstop bot does not perform an uncompensated loan-token repay, and Blue rejects a (0, 0)
   // liquidate anyway (`exactlyOneZero`).
-  if (input.collateral === 0n) return skip('no_collateral')
+  if (input.collateral === 0n) return skip('no_collateral');
   // A zero (non-reverting) oracle price would divide-by-zero below. It also makes maxBorrow 0, so the
   // lens reports the position unhealthy — but we cannot size against it; skip rather than throw and
   // abort the whole tick. (A reverting oracle is already dropped by the lens as valid=false.)
-  if (input.collateralPrice === 0n) return skip('zero_price')
+  if (input.collateralPrice === 0n) return skip('zero_price');
 
-  const lif = lifFromLltv(input.lltv)
+  const lif = lifFromLltv(input.lltv);
   const repaidAssetsFull = toAssetsDown(
     input.borrowShares,
     input.accruedTotalBorrowAssets,
-    input.totalBorrowShares
-  )
+    input.totalBorrowShares,
+  );
   const seizeForFullDebt = mulDivDown(
     wMulDown(repaidAssetsFull, lif),
     ORACLE_PRICE_SCALE,
-    input.collateralPrice
-  )
-  const seizedAssets = min(input.collateral, seizeForFullDebt)
+    input.collateralPrice,
+  );
+  const seizedAssets = min(input.collateral, seizeForFullDebt);
   // Rounds to nothing (dust position, or price ≫ debt): can't pass 0 to `liquidate`, so skip it.
-  if (seizedAssets === 0n) return skip('seize_rounds_to_zero')
+  if (seizedAssets === 0n) return skip('seize_rounds_to_zero');
   return {
     plan: {
       seizedAssets,
@@ -152,13 +152,8 @@ export const planWithReason = (input: PlanInput): PlanOutcome => {
         collateralPrice: input.collateralPrice,
         lltv: input.lltv,
         accruedTotalBorrowAssets: input.accruedTotalBorrowAssets,
-        totalBorrowShares: input.totalBorrowShares
-      })
-    }
-  }
-}
-
-/**
- * {@link planWithReason} projected to just the plan, for callers that do not report the skip reason.
- */
-export const plan = (input: PlanInput): LiquidationPlan | null => planWithReason(input).plan
+        totalBorrowShares: input.totalBorrowShares,
+      }),
+    },
+  };
+};

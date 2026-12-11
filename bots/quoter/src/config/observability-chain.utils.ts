@@ -1,7 +1,7 @@
-import type { Environment } from './config.utils'
+import type { Environment } from './config.utils';
 
-import { loadConfigurationSources } from './config-source.utils'
-import { BASE_CHAIN_ID, observabilityChainId } from './supported-chains.utils'
+import { loadConfigurationSources } from './config-source.utils';
+import { BASE_CHAIN_ID, observabilityChainId } from './supported-chains.utils';
 
 /**
  * Reads the configuration path from raw argv without running full CLI parsing.
@@ -13,11 +13,11 @@ import { BASE_CHAIN_ID, observabilityChainId } from './supported-chains.utils'
  * labelled with the wrong chain.
  */
 const explicitConfigPath = (argv: readonly string[]) => {
-  const index = argv.findIndex(argument => argument === '--config' || argument === '-c')
-  if (index !== -1 && argv[index + 1] !== undefined) return argv[index + 1]
-  const inline = argv.find(argument => argument.startsWith('--config='))
-  return inline?.slice('--config='.length) || undefined
-}
+  const index = argv.findIndex((argument) => argument === '--config' || argument === '-c');
+  if (index !== -1 && argv[index + 1] !== undefined) return argv[index + 1];
+  const inline = argv.find((argument) => argument.startsWith('--config='));
+  return inline?.slice('--config='.length) || undefined;
+};
 
 /**
  * Resolves the chain used to label observability from the same sources configuration reads.
@@ -32,16 +32,16 @@ const explicitConfigPath = (argv: readonly string[]) => {
  */
 export const resolveObservabilityChainId = async (
   environment: Environment,
-  argv: readonly string[] = []
+  argv: readonly string[] = [],
 ) => {
-  if (environment.CHAIN_ID?.trim()) return observabilityChainId(environment)
+  if (environment.CHAIN_ID?.trim()) return observabilityChainId(environment);
   try {
     const source = await loadConfigurationSources(environment, {
       configPath: explicitConfigPath(argv),
-      readOnly: true
-    })
-    return observabilityChainId(source.values as Environment)
+      readOnly: true,
+    });
+    return observabilityChainId(source.values as Environment);
   } catch {
-    return BASE_CHAIN_ID
+    return BASE_CHAIN_ID;
   }
-}
+};

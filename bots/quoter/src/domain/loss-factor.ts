@@ -1,12 +1,12 @@
-import { type Hex, maxUint128 } from 'viem'
+import { type Hex, maxUint128 } from 'viem';
 
 /** Midnight's loss-factor ceiling, `type(uint128).max`; a market at it rejects every take. */
-export const MAX_LOSS_FACTOR = maxUint128
+export const MAX_LOSS_FACTOR = maxUint128;
 
-const BPS = 10_000n
+const BPS = 10_000n;
 
 /** Which side of the accepted value an observed loss factor sits on. */
-export type LossFactorDirection = 'above' | 'below'
+export type LossFactorDirection = 'above' | 'below';
 
 /**
  * A market's loss factor at one block beside the value the operator accepted for it.
@@ -14,13 +14,13 @@ export type LossFactorDirection = 'above' | 'below'
  * value is therefore `0`.
  */
 export type LossFactorObservation = {
-  lossFactor: bigint
-  acceptedLossFactor: bigint
-  defaulted: boolean
-}
+  lossFactor: bigint;
+  acceptedLossFactor: bigint;
+  defaulted: boolean;
+};
 
 /** A loss-factor observation that differs from the accepted value, so lending must stop. */
-export type LendHalt = LossFactorObservation & { direction: LossFactorDirection }
+export type LendHalt = LossFactorObservation & { direction: LossFactorDirection };
 
 /**
  * Resolves the operator-accepted loss factor for one market.
@@ -30,13 +30,13 @@ export type LendHalt = LossFactorObservation & { direction: LossFactorDirection 
  */
 export const acceptedLossFactorOf = (
   accepted: ReadonlyMap<Hex, bigint> | undefined,
-  marketId: Hex
+  marketId: Hex,
 ) => {
-  const value = accepted?.get(marketId)
+  const value = accepted?.get(marketId);
   return value === undefined
     ? { acceptedLossFactor: 0n, defaulted: true }
-    : { acceptedLossFactor: value, defaulted: false }
-}
+    : { acceptedLossFactor: value, defaulted: false };
+};
 
 /**
  * Decides whether one observation halts lending.
@@ -46,12 +46,12 @@ export const acceptedLossFactorOf = (
  * `below` is configuration ahead of the chain; both fail closed.
  */
 export const lendHalt = (observation: LossFactorObservation): LendHalt | undefined => {
-  if (observation.lossFactor === observation.acceptedLossFactor) return undefined
+  if (observation.lossFactor === observation.acceptedLossFactor) return undefined;
   return {
     ...observation,
-    direction: observation.lossFactor > observation.acceptedLossFactor ? 'above' : 'below'
-  }
-}
+    direction: observation.lossFactor > observation.acceptedLossFactor ? 'above' : 'below',
+  };
+};
 
 /**
  * Measures the lender credit slashed since the accepted loss factor, rounded up.
@@ -61,8 +61,8 @@ export const lendHalt = (observation: LossFactorObservation): LendHalt | undefin
  * @remarks Mirrors the credit slash in `Midnight.updatePositionView`.
  */
 export const incrementalLossBps = (halt: LendHalt): bigint | undefined => {
-  if (halt.direction !== 'above') return undefined
-  const numerator = (halt.lossFactor - halt.acceptedLossFactor) * BPS
-  const denominator = MAX_LOSS_FACTOR - halt.acceptedLossFactor
-  return (numerator + denominator - 1n) / denominator
-}
+  if (halt.direction !== 'above') return undefined;
+  const numerator = (halt.lossFactor - halt.acceptedLossFactor) * BPS;
+  const denominator = MAX_LOSS_FACTOR - halt.acceptedLossFactor;
+  return (numerator + denominator - 1n) / denominator;
+};

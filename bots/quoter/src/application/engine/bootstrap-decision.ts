@@ -3,32 +3,32 @@ import type {
   BootstrapOffer,
   BootstrapRate,
   PositionBootstrapDecision,
-  ValidBootstrapConfig
-} from '../../domain/position-bootstrap'
-import type { BootstrapPreparation } from '../../infrastructure/bootstrap/production-bootstrap'
-import type { Act, Decision, LiveView, Observed, Prepared } from './decision'
-import type { BootstrapFacts, Classification, MarketReport } from './market-report'
-import type { BootstrapReading, Read, ReferenceReading } from './readings'
+  ValidBootstrapConfig,
+} from '../../domain/position-bootstrap';
+import type { BootstrapPreparation } from '../../infrastructure/bootstrap/production-bootstrap';
+import type { Act, Decision, LiveView, Observed, Prepared } from './decision';
+import type { BootstrapFacts, Classification, MarketReport } from './market-report';
+import type { BootstrapReading, Read, ReferenceReading } from './readings';
 
-import { marketObservationMatured } from '../../domain/market-maturity'
+import { marketObservationMatured } from '../../domain/market-maturity';
 import {
   decidePositionBootstrapTransition,
   decidePositionBootstrapWithDiagnostics,
-  effectiveBootstrapPremiumBps
-} from '../../domain/position-bootstrap'
-import { BootstrapConfigurationError } from '../../errors'
-import { operatorErrorName } from '../monitoring/operator-error-name.utils'
-import { decisionClassification } from './market-report'
+  effectiveBootstrapPremiumBps,
+} from '../../domain/position-bootstrap';
+import { BootstrapConfigurationError } from '../../errors';
+import { operatorErrorName } from '../monitoring/operator-error-name.utils';
+import { decisionClassification } from './market-report';
 
 /** What a bootstrap act carries: the plan's data and the outcome to report once it settles. */
 export type BootstrapActPayload =
   | Readonly<{ cancel: readonly string[]; report: Classification }>
   | Readonly<{
-      cancel: readonly string[]
-      offer: BootstrapOffer
-      publication: NonNullable<BootstrapPreparation['publication']>
-      report: Classification
-    }>
+      cancel: readonly string[];
+      offer: BootstrapOffer;
+      publication: NonNullable<BootstrapPreparation['publication']>;
+      report: Classification;
+    }>;
 
 /**
  * What the bootstrap prepare need returns: the preparation, or a sanitized failure. A Router
@@ -36,7 +36,7 @@ export type BootstrapActPayload =
  */
 export type BootstrapPrepareAnswer =
   | Extract<Read<BootstrapPreparation>, { ok: true }>
-  | (Extract<Read<BootstrapPreparation>, { ok: false }> & Readonly<{ minimumAssets?: bigint }>)
+  | (Extract<Read<BootstrapPreparation>, { ok: false }> & Readonly<{ minimumAssets?: bigint }>);
 
 /**
  * A bootstrap offer's semantic identity: what decides whether an active offer still rests.
@@ -49,59 +49,59 @@ export const bootstrapIdentity = (offer: BootstrapOffer) =>
     offer.marketId.toLowerCase(),
     offer.assets,
     offer.rateBps,
-    offer.referenceObservationId
-  ].join('|')
+    offer.referenceObservationId,
+  ].join('|');
 
-type DecisionWithDetail = Decision & Readonly<{ detail: Classification }>
+type DecisionWithDetail = Decision & Readonly<{ detail: Classification }>;
 
 type BootstrapInput = Readonly<{
-  config: ValidBootstrapConfig
-  reading: BootstrapReading
-  reference: Observed<ReferenceReading>
-  view: LiveView
-  prepare: Prepared<BootstrapPrepareAnswer>
-}>
+  config: ValidBootstrapConfig;
+  reading: BootstrapReading;
+  reference: Observed<ReferenceReading>;
+  view: LiveView;
+  prepare: Prepared<BootstrapPrepareAnswer>;
+}>;
 
 const cancel = (ids: readonly string[], condition: string, report: Classification): Act => ({
   kind: 'cancel',
   identity: `cancel:${ids.join(',')}`,
   payload: { cancel: [...ids], report },
-  condition
-})
+  condition,
+});
 
 type Planned =
   | Readonly<{ waiting: true }>
   | Readonly<{ halt: string; stage: string; errorName: string; rate?: BootstrapRate }>
   | Readonly<{
-      decision: PositionBootstrapDecision
-      rate?: BootstrapRate
-      diagnostics?: BootstrapDecisionDiagnostics
-    }>
+      decision: PositionBootstrapDecision;
+      rate?: BootstrapRate;
+      diagnostics?: BootstrapDecisionDiagnostics;
+    }>;
 
 const planBootstrap = (
   input: Omit<BootstrapInput, 'view' | 'prepare'>,
-  position: Extract<BootstrapReading['position'], { ok: true }>['value']
+  position: Extract<BootstrapReading['position'], { ok: true }>['value'],
 ): Planned => {
-  const { config, reading } = input
-  let transition: ReturnType<typeof decidePositionBootstrapTransition>
+  const { config, reading } = input;
+  let transition: ReturnType<typeof decidePositionBootstrapTransition>;
   try {
     transition = decidePositionBootstrapTransition({
       config,
       position,
       lossFactor: position.lossFactor,
       ...(position.activeOffer ? { activeOffer: position.activeOffer } : {}),
-      initialTargetCompleted: reading.initialTargetCompleted
-    })
+      initialTargetCompleted: reading.initialTargetCompleted,
+    });
   } catch (error) {
     return {
       halt: 'bootstrap-decision-failed',
       stage: 'decision',
-      errorName: operatorErrorName(error)
-    }
+      errorName: operatorErrorName(error),
+    };
   }
-  if (transition) return { decision: transition }
-  const reference = input.reference
-  if (reference.status === 'unobserved') return { waiting: true }
+  if (transition) return { decision: transition };
+  const reference = input.reference;
+  if (reference.status === 'unobserved') return { waiting: true };
   if (reference.status !== 'ready' || !reference.value.ok)
     return {
       halt: 'reference-read-failed',
@@ -111,9 +111,9 @@ const planBootstrap = (
           ? reference.value.errorName
           : reference.status === 'failed'
             ? reference.failure.code
-            : 'UnknownError'
-    }
-  const rate = reference.value.value
+            : 'UnknownError',
+    };
+  const rate = reference.value.value;
   try {
     const derived = decidePositionBootstrapWithDiagnostics({
       config,
@@ -122,18 +122,18 @@ const planBootstrap = (
       rate,
       ...(position.activeOffer ? { activeOffer: position.activeOffer } : {}),
       ...(position.requiresReconciliation ? { requiresReconciliation: true } : {}),
-      initialTargetCompleted: reading.initialTargetCompleted
-    })
-    return { ...derived, rate }
+      initialTargetCompleted: reading.initialTargetCompleted,
+    });
+    return { ...derived, rate };
   } catch (error) {
     return {
       halt: 'bootstrap-decision-failed',
       stage: 'decision',
       errorName: operatorErrorName(error),
-      rate
-    }
+      rate,
+    };
   }
-}
+};
 
 /**
  * The prepare need's request: asked only while a publication or replacement is decided.
@@ -142,21 +142,21 @@ const planBootstrap = (
  */
 export const bootstrapPrepareRequest = (input: Omit<BootstrapInput, 'view' | 'prepare'>) => {
   if (!input.reading.position.ok || marketObservationMatured(input.reading.position.value))
-    return undefined
-  const planned = planBootstrap(input, input.reading.position.value)
-  if (!('decision' in planned)) return undefined
-  const { decision } = planned
+    return undefined;
+  const planned = planBootstrap(input, input.reading.position.value);
+  if (!('decision' in planned)) return undefined;
+  const { decision } = planned;
   return decision.kind === 'publish' || decision.kind === 'replace'
     ? {
         marketId: input.reading.marketId,
         desiredOffer: decision.offer,
-        block: input.reading.block
+        block: input.reading.block,
       }
-    : undefined
-}
+    : undefined;
+};
 
 const invalidateAction = (reason: string) =>
-  reason === 'loss-factor-mismatch' ? 'lend-halted' : 'invalidate'
+  reason === 'loss-factor-mismatch' ? 'lend-halted' : 'invalidate';
 
 /**
  * One bootstrap market's decision, checked in order: the position read, maturity, the transitions
@@ -167,105 +167,105 @@ const invalidateAction = (reason: string) =>
  * @returns The decision with its act, if any, and the market report detail.
  */
 export const decideBootstrap = (
-  input: BootstrapInput
+  input: BootstrapInput,
 ): Decision & Readonly<{ detail: MarketReport }> => {
-  const derived: { planned?: Planned } = {}
-  const decision = decide(input, derived)
+  const derived: { planned?: Planned } = {};
+  const decision = decide(input, derived);
   return {
     ...decision,
     detail: {
       workflow: 'bootstrap',
       marketId: input.reading.marketId,
       ...decisionClassification(decision.detail, decision.act !== undefined),
-      facts: bootstrapFacts(input, derived.planned)
-    }
-  }
-}
+      facts: bootstrapFacts(input, derived.planned),
+    },
+  };
+};
 
 const decide = (input: BootstrapInput, derived: { planned?: Planned }): DecisionWithDetail => {
-  const { reading, view } = input
-  const ids = view.live.map(commitment => commitment.id)
-  const at = (decision: DecisionWithDetail): DecisionWithDetail => decision
+  const { reading, view } = input;
+  const ids = view.live.map((commitment) => commitment.id);
+  const at = (decision: DecisionWithDetail): DecisionWithDetail => decision;
 
   if (!reading.position.ok) {
-    const { errorName, adapterOperation } = reading.position
+    const { errorName, adapterOperation } = reading.position;
     const report: Classification = {
       status: 'failed',
       stage: adapterOperation === 'loss-factor-read' ? 'guard-read' : 'position-read',
       invalidated: ids.length > 0,
       errorName,
-      ...(adapterOperation && { adapterOperation })
-    }
+      ...(adapterOperation && { adapterOperation }),
+    };
     return ids.length > 0
       ? at({
           keep: [],
           act: cancel(ids, 'market-read-failed', report),
           steady: false,
-          detail: report
+          detail: report,
         })
-      : at({ keep: [], steady: true, detail: report })
+      : at({ keep: [], steady: true, detail: report });
   }
   if (marketObservationMatured(reading.position.value))
-    return at({ keep: ids, steady: true, detail: { status: 'observed', action: 'matured' } })
+    return at({ keep: ids, steady: true, detail: { status: 'observed', action: 'matured' } });
 
-  const planned = planBootstrap(input, reading.position.value)
-  derived.planned = planned
+  const planned = planBootstrap(input, reading.position.value);
+  derived.planned = planned;
   if ('waiting' in planned)
-    return at({ keep: ids, steady: false, detail: { status: 'observed', action: 'rest' } })
+    return at({ keep: ids, steady: false, detail: { status: 'observed', action: 'rest' } });
   if ('halt' in planned)
     return at({
       keep: ids,
       steady: false,
       halt: planned.halt,
-      detail: { status: 'halted', stage: planned.stage, errorName: planned.errorName }
-    })
-  return decided(input, planned, { ids, at })
-}
+      detail: { status: 'halted', stage: planned.stage, errorName: planned.errorName },
+    });
+  return decided(input, planned, { ids, at });
+};
 
 /** What a bootstrap market observed and derived, from its decision's inputs and its sizing. */
 const bootstrapFacts = (input: BootstrapInput, planned: Planned | undefined): BootstrapFacts => {
-  const { config, reading } = input
-  const rate = planned && 'rate' in planned ? planned.rate : undefined
-  const diagnostics = planned && 'diagnostics' in planned ? planned.diagnostics : undefined
+  const { config, reading } = input;
+  const rate = planned && 'rate' in planned ? planned.rate : undefined;
+  const diagnostics = planned && 'diagnostics' in planned ? planned.diagnostics : undefined;
   return {
     bounds: { minimumRateBps: config.minimumRateBps, maximumRateBps: config.maximumRateBps },
     creditTargetAssets: config.creditTarget,
     ...(reading.position.ok ? { creditAssets: reading.position.value.credit } : {}),
     ...(reading.parked ? { parked: reading.parked } : {}),
     ...(rate ? { referenceRateBps: rate.rateBps, ...targetOf(config, rate) } : {}),
-    ...(diagnostics ? { diagnostics } : {})
-  }
-}
+    ...(diagnostics ? { diagnostics } : {}),
+  };
+};
 
 /** The target rate at a reference; a missing maturity is the decision's to report. */
 const targetOf = (config: ValidBootstrapConfig, rate: BootstrapRate) => {
   try {
     return {
-      targetRateBps: rate.rateBps + effectiveBootstrapPremiumBps(config, rate.secondsToMaturity)
-    }
+      targetRateBps: rate.rateBps + effectiveBootstrapPremiumBps(config, rate.secondsToMaturity),
+    };
   } catch (error) {
-    if (error instanceof BootstrapConfigurationError) return {}
-    throw error
+    if (error instanceof BootstrapConfigurationError) return {};
+    throw error;
   }
-}
+};
 
 const decided = (
   input: BootstrapInput,
   { decision, diagnostics }: Extract<Planned, { decision: PositionBootstrapDecision }>,
-  { ids, at }: { ids: readonly string[]; at: (decision: DecisionWithDetail) => DecisionWithDetail }
+  { ids, at }: { ids: readonly string[]; at: (decision: DecisionWithDetail) => DecisionWithDetail },
 ): DecisionWithDetail => {
   const withdraw = (condition: string, report: Classification) =>
     ids.length > 0
       ? at({ keep: [], act: cancel(ids, condition, report), steady: false, detail: report })
-      : at({ keep: [], steady: true, detail: { ...report, status: 'observed' } })
+      : at({ keep: [], steady: true, detail: { ...report, status: 'observed' } });
   switch (decision.kind) {
     case 'invalidate':
       return withdraw(decision.reason, {
         status: 'applied',
         action: invalidateAction(decision.reason),
         reason: decision.reason,
-        ...('halt' in decision ? decision.halt : {})
-      })
+        ...('halt' in decision ? decision.halt : {}),
+      });
     case 'observe':
       return at({
         keep: ids,
@@ -273,38 +273,42 @@ const decided = (
         detail: {
           status: 'observed',
           action: decision.reason === 'loss-factor-mismatch' ? 'lend-halted' : decision.reason,
-          ...('halt' in decision ? { reason: decision.reason, ...decision.halt } : {})
-        }
-      })
+          ...('halt' in decision ? { reason: decision.reason, ...decision.halt } : {}),
+        },
+      });
     case 'target-reached':
       return at({
         keep: ids,
         steady: true,
-        detail: { status: 'observed', action: 'target-reached' }
-      })
+        detail: { status: 'observed', action: 'target-reached' },
+      });
     case 'rest':
       return at({
         keep: ids,
         desire: bootstrapIdentity(decision.offer),
         steady: true,
-        detail: { status: 'observed', action: 'rest' }
-      })
+        detail: { status: 'observed', action: 'rest' },
+      });
     case 'publish':
     case 'replace':
-      return replacement(input, decision, { cashBound: boundBySpendableCash(diagnostics), ids, at })
+      return replacement(input, decision, {
+        cashBound: boundBySpendableCash(diagnostics),
+        ids,
+        at,
+      });
     default: {
-      const unhandled: never = decision
-      throw new TypeError(`unhandled bootstrap decision ${String(unhandled)}`)
+      const unhandled: never = decision;
+      throw new TypeError(`unhandled bootstrap decision ${String(unhandled)}`);
     }
   }
-}
+};
 
 /**
  * Whether the cash buys can draw, the `cash-balance` cap, shrank the offer: wallet cash or the
  * remaining allowance, or the parked position while a callback funds buys.
  */
 const boundBySpendableCash = (diagnostics: BootstrapDecisionDiagnostics | undefined) =>
-  diagnostics?.cap === 'cash-balance' && diagnostics.cappedAssets < diagnostics.requestedAssets
+  diagnostics?.cap === 'cash-balance' && diagnostics.cappedAssets < diagnostics.requestedAssets;
 
 /**
  * A publication that could not be prepared: an empty rate window, or a cash-bound buy the Router
@@ -318,18 +322,18 @@ const unprepared = (
   {
     cashBound,
     ids,
-    at
+    at,
   }: {
-    cashBound: boolean
-    ids: readonly string[]
-    at: (decision: DecisionWithDetail) => DecisionWithDetail
-  }
+    cashBound: boolean;
+    ids: readonly string[];
+    at: (decision: DecisionWithDetail) => DecisionWithDetail;
+  },
 ): DecisionWithDetail => {
-  const failure = prepare.status === 'ready' && !prepare.value.ok ? prepare.value : undefined
+  const failure = prepare.status === 'ready' && !prepare.value.ok ? prepare.value : undefined;
   const withhold = (condition: string, report: Classification) =>
     ids.length > 0
       ? at({ keep: [], desire, act: cancel(ids, condition, report), steady: false, detail: report })
-      : at({ keep: [], desire, steady: true, detail: { ...report, status: 'observed' } })
+      : at({ keep: [], desire, steady: true, detail: { ...report, status: 'observed' } });
   if (failure?.adapterOperation === 'head-behind-world')
     return at({
       keep: ids,
@@ -339,22 +343,22 @@ const unprepared = (
         status: 'failed',
         stage: 'decision',
         errorName: failure.errorName,
-        adapterOperation: failure.adapterOperation
-      }
-    })
+        adapterOperation: failure.adapterOperation,
+      },
+    });
   if (failure?.minimumAssets !== undefined && cashBound)
     return withhold('no-capacity', {
       status: 'applied',
       action: 'publication-withheld',
       reason: 'below-minimum-offer',
-      minimumAssets: String(failure.minimumAssets)
-    })
+      minimumAssets: String(failure.minimumAssets),
+    });
   if (failure?.adapterOperation === 'rate-window-empty')
     return withhold('rate-out-of-range', {
       status: 'applied',
       action: 'publication-withheld',
-      reason: 'rate-out-of-range'
-    })
+      reason: 'rate-out-of-range',
+    });
   return at({
     keep: ids,
     desire,
@@ -364,10 +368,10 @@ const unprepared = (
       status: 'halted',
       stage: 'decision',
       errorName: failure?.errorName ?? `Prepare${prepare.status}`,
-      ...(failure?.adapterOperation ? { adapterOperation: failure.adapterOperation } : {})
-    }
-  })
-}
+      ...(failure?.adapterOperation ? { adapterOperation: failure.adapterOperation } : {}),
+    },
+  });
+};
 
 const replacement = (
   input: BootstrapInput,
@@ -375,47 +379,47 @@ const replacement = (
   {
     cashBound,
     ids,
-    at
+    at,
   }: {
-    cashBound: boolean
-    ids: readonly string[]
-    at: (decision: DecisionWithDetail) => DecisionWithDetail
-  }
+    cashBound: boolean;
+    ids: readonly string[];
+    at: (decision: DecisionWithDetail) => DecisionWithDetail;
+  },
 ): DecisionWithDetail => {
-  const desire = bootstrapIdentity(decision.offer)
-  const prepare = input.prepare
+  const desire = bootstrapIdentity(decision.offer);
+  const prepare = input.prepare;
   if (prepare.status === 'pending' || prepare.status === 'unrequested')
     return at({
       keep: ids,
       desire,
       steady: false,
-      detail: { status: 'observed', action: 'preparing' }
-    })
+      detail: { status: 'observed', action: 'preparing' },
+    });
   if (prepare.status !== 'ready' || !prepare.value.ok)
-    return unprepared(prepare, desire, { cashBound, ids, at })
-  const prepared = prepare.value.value
-  const report: Classification = { status: 'applied', action: decision.kind }
+    return unprepared(prepare, desire, { cashBound, ids, at });
+  const prepared = prepare.value.value;
+  const report: Classification = { status: 'applied', action: decision.kind };
   if (prepared.retainedGroupId !== undefined) {
     const retained = input.view.live.find(
-      commitment =>
+      (commitment) =>
         (commitment.detail as { groupId: string }).groupId.toLowerCase() ===
-        prepared.retainedGroupId!.toLowerCase()
-    )
-    const others = ids.filter(id => id !== retained?.id)
+        prepared.retainedGroupId!.toLowerCase(),
+    );
+    const others = ids.filter((id) => id !== retained?.id);
     return others.length > 0
       ? at({
           keep: retained ? [retained.id] : [],
           desire,
           act: cancel(others, 'unchanged', { status: 'observed', action: 'rest' }),
           steady: false,
-          detail: { status: 'observed', action: 'rest' }
+          detail: { status: 'observed', action: 'rest' },
         })
       : at({
           keep: retained ? [retained.id] : [],
           desire,
           steady: true,
-          detail: { status: 'observed', action: 'rest' }
-        })
+          detail: { status: 'observed', action: 'rest' },
+        });
   }
   if (!prepared.offer || !prepared.publication)
     return ids.length > 0
@@ -424,9 +428,9 @@ const replacement = (
           desire,
           act: cancel(ids, decision.kind, report),
           steady: false,
-          detail: report
+          detail: report,
         })
-      : at({ keep: [], desire, steady: true, detail: { ...report, status: 'observed' } })
+      : at({ keep: [], desire, steady: true, detail: { ...report, status: 'observed' } });
   return at({
     keep: [],
     desire,
@@ -437,11 +441,11 @@ const replacement = (
         cancel: [...ids],
         offer: prepared.offer,
         publication: prepared.publication,
-        report
+        report,
       } as never,
-      condition: `${decision.kind}: ${bootstrapIdentity(prepared.offer)}`
+      condition: `${decision.kind}: ${bootstrapIdentity(prepared.offer)}`,
     },
     steady: false,
-    detail: report
-  })
-}
+    detail: report,
+  });
+};

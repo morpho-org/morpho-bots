@@ -1,36 +1,36 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import type { TargetRateStrategyConfig } from '../../domain/target-rate'
-import type { MonitoringEvent } from './monitoring-event'
+import type { TargetRateStrategyConfig } from '../../domain/target-rate';
+import type { MonitoringEvent } from './monitoring-event';
 
 type ConfiguredMarkets = {
-  loanAsset: Address
-  readOnly: boolean
-  bootstrap: readonly { marketId: Hex; targetRate: TargetRateStrategyConfig }[]
+  loanAsset: Address;
+  readOnly: boolean;
+  bootstrap: readonly { marketId: Hex; targetRate: TargetRateStrategyConfig }[];
   ladder: readonly {
-    marketId: Hex
-    loopIntervalSeconds: number
-    targetRate: TargetRateStrategyConfig
-  }[]
-  bootstrapIntervalSeconds: number
-  referenceLookbackSeconds: number
-}
+    marketId: Hex;
+    loopIntervalSeconds: number;
+    targetRate: TargetRateStrategyConfig;
+  }[];
+  bootstrapIntervalSeconds: number;
+  referenceLookbackSeconds: number;
+};
 
 const configuredMarketIds = (configured: ConfiguredMarkets) => [
   ...new Set([
-    ...configured.ladder.map(market => market.marketId),
-    ...configured.bootstrap.map(market => market.marketId)
-  ])
-]
+    ...configured.ladder.map((market) => market.marketId),
+    ...configured.bootstrap.map((market) => market.marketId),
+  ]),
+];
 
 const referenceMode = (
-  configurations: readonly { targetRate: TargetRateStrategyConfig }[]
+  configurations: readonly { targetRate: TargetRateStrategyConfig }[],
 ): 'static' | 'variable' | 'mixed' => {
-  const variable = configurations.some(item => item.targetRate.strategy === 'variable_rate_avg')
-  const staticRate = configurations.some(item => item.targetRate.strategy === 'hardcoded')
-  if (variable && staticRate) return 'mixed'
-  return variable ? 'variable' : 'static'
-}
+  const variable = configurations.some((item) => item.targetRate.strategy === 'variable_rate_avg');
+  const staticRate = configurations.some((item) => item.targetRate.strategy === 'hardcoded');
+  if (variable && staticRate) return 'mixed';
+  return variable ? 'variable' : 'static';
+};
 
 /**
  * Projects the startup manifest describing what this process is configured to quote.
@@ -55,18 +55,18 @@ export const botConfiguredEvents = (configured: ConfiguredMarkets): readonly Mon
     loanAsset: configured.loanAsset,
     referenceMode: referenceMode([...configured.bootstrap, ...configured.ladder]),
     referenceLookbackSeconds: configured.referenceLookbackSeconds,
-    readOnly: configured.readOnly
+    readOnly: configured.readOnly,
   },
   ...configuredMarketIds(configured).map((marketId): MonitoringEvent => {
     const ladderIntervalSeconds = configured.ladder.find(
-      market => market.marketId === marketId
-    )?.loopIntervalSeconds
+      (market) => market.marketId === marketId,
+    )?.loopIntervalSeconds;
     return {
       event: 'market.configured',
       marketId,
       ladder: ladderIntervalSeconds !== undefined,
-      bootstrap: configured.bootstrap.some(market => market.marketId === marketId),
-      ...(ladderIntervalSeconds === undefined ? {} : { ladderIntervalSeconds })
-    }
-  })
-]
+      bootstrap: configured.bootstrap.some((market) => market.marketId === marketId),
+      ...(ladderIntervalSeconds === undefined ? {} : { ladderIntervalSeconds }),
+    };
+  }),
+];

@@ -1,17 +1,17 @@
-import type { SwapPlan } from '@repo/swaps'
-import type { Address, Hex } from 'viem'
+import type { SwapPlan } from '@repo/swaps';
+import type { Address, Hex } from 'viem';
 
-import { MorphoAbi } from '@repo/contracts'
-import { approvePair, stepCalls, sweepCalls } from '@repo/swaps'
-import { ExecutorEncoder, executorAbi } from 'executooor-viem'
-import { encodeAbiParameters, encodeFunctionData } from 'viem'
+import { MorphoAbi } from '@repo/contracts';
+import { approvePair, stepCalls, sweepCalls } from '@repo/swaps';
+import { ExecutorEncoder, executorAbi } from 'executooor-viem';
+import { encodeAbiParameters, encodeFunctionData } from 'viem';
 
-import type { MarketParams } from '../market'
+import type { MarketParams } from '../market';
 
 // onMorphoLiquidate(uint256 repaidAssets, bytes data) — `data` is the 2nd arg, so its head word (the
 // offset pointer the Executor's fallback reads the queue from) is at index 1. This mirrors
 // executooor-viem's `morphoBlueLiquidate` (verified against executooor-viem@1.3.3).
-const CALLBACK_DATA_INDEX = 1n
+const CALLBACK_DATA_INDEX = 1n;
 
 /**
  * Encodes the `Executor.exec_606BaXt(bytes[])` calldata for one Morpho Blue liquidation against the
@@ -28,39 +28,39 @@ const CALLBACK_DATA_INDEX = 1n
  * Trailing sweeps drain both market tokens plus every intermediate to the EOA.
  *
  * Every plan is seize-exact with `seizedAssets > 0` (Blue forbids a `(0,0)` liquidate; the degenerate
- * collateral-less residual is skipped upstream in `plan()`), so a swap plan is always required.
+ * collateral-less residual is skipped upstream in `planWithReason`), so a swap plan is always required.
  */
 export function encodeLiquidationExec(params: {
-  executor: Address
-  morpho: Address
-  market: MarketParams
-  seizedAssets: bigint
-  borrower: Address
-  plan: SwapPlan
-  recipient: Address
+  executor: Address;
+  morpho: Address;
+  market: MarketParams;
+  seizedAssets: bigint;
+  borrower: Address;
+  plan: SwapPlan;
+  recipient: Address;
 }): Hex {
-  const { executor, morpho, market, plan } = params
-  const collateralToken = market.collateralToken
-  const loanToken = market.loanToken
+  const { executor, morpho, market, plan } = params;
+  const collateralToken = market.collateralToken;
+  const loanToken = market.loanToken;
 
   // Blue transfers collateral to the Executor before the callback. Swap it to fund repayment;
   // approve against the balance because Blue derives `repaidAssets` onchain.
   const callbackQueue: Hex[] = [
-    ...plan.steps.flatMap(step => stepCalls(step, executor)),
-    ...approvePair(loanToken, morpho, executor)
-  ]
+    ...plan.steps.flatMap((step) => stepCalls(step, executor)),
+    ...approvePair(loanToken, morpho, executor),
+  ];
 
   // Blue ignores `onMorphoLiquidate`'s return value, so callback return data is empty.
   const callbackData = encodeAbiParameters(
     [{ type: 'bytes[]' }, { type: 'bytes' }],
-    [callbackQueue, '0x']
-  )
+    [callbackQueue, '0x'],
+  );
 
   const liquidateData = encodeFunctionData({
     abi: MorphoAbi,
     functionName: 'liquidate',
-    args: [market, params.borrower, params.seizedAssets, 0n, callbackData]
-  })
+    args: [market, params.borrower, params.seizedAssets, 0n, callbackData],
+  });
 
   const calls: Hex[] = [
     // The liquidate call carries the callback context so the Executor's `fallback` authorizes
@@ -68,7 +68,7 @@ export function encodeLiquidationExec(params: {
     // index 1 in `onMorphoLiquidate(uint256 repaidAssets, bytes data)`.
     ExecutorEncoder.buildCall(morpho, 0n, liquidateData, {
       sender: morpho,
-      dataIndex: CALLBACK_DATA_INDEX
+      dataIndex: CALLBACK_DATA_INDEX,
     }),
     // Trailing sweeps run after Blue pulls the repay token inside `liquidate` — see
     // {@link sweepCalls} for the ordering and the same-token dedupe.
@@ -77,9 +77,9 @@ export function encodeLiquidationExec(params: {
       collateralToken,
       steps: plan.steps,
       recipient: params.recipient,
-      executor
-    })
-  ]
+      executor,
+    }),
+  ];
 
-  return encodeFunctionData({ abi: executorAbi, functionName: 'exec_606BaXt', args: [calls] })
+  return encodeFunctionData({ abi: executorAbi, functionName: 'exec_606BaXt', args: [calls] });
 }

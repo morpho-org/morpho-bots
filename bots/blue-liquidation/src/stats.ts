@@ -4,15 +4,15 @@
  */
 export type TickCounters = {
   /** Pairs discovery handed the lens. */
-  pairs: number
-  noSwapPath: number
-  quoteFailed: number
-  ok: number
-  reverted: number
-  broadcast: number
+  pairs: number;
+  noSwapPath: number;
+  quoteFailed: number;
+  ok: number;
+  reverted: number;
+  broadcast: number;
   /** Acts the kernel refused, or whose bytes it kept home. */
-  notSent: number
-}
+  notSent: number;
+};
 
 const EMPTY: TickCounters = {
   pairs: 0,
@@ -21,26 +21,26 @@ const EMPTY: TickCounters = {
   ok: 0,
   reverted: 0,
   broadcast: 0,
-  notSent: 0
-}
+  notSent: 0,
+};
 
 export type TickStats = Readonly<{
-  add: (counts: Partial<TickCounters>) => void
+  add: (counts: Partial<TickCounters>) => void;
   /** The counts since the last flush, which it resets. */
-  flush: () => TickCounters
-}>
+  flush: () => TickCounters;
+}>;
 
 export const createTickStats = (): TickStats => {
-  let counters = { ...EMPTY }
+  let counters = { ...EMPTY };
   return {
-    add: counts => {
+    add: (counts) => {
       for (const [name, count] of Object.entries(counts) as [keyof TickCounters, number][])
-        counters[name] += count
+        counters[name] += count;
     },
     flush: () => {
-      const flushed = counters
-      counters = { ...EMPTY }
-      return flushed
-    }
-  }
-}
+      const flushed = counters;
+      counters = { ...EMPTY };
+      return flushed;
+    },
+  };
+};

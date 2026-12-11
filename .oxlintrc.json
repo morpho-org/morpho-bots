@@ -74,6 +74,7 @@
     {
       "files": [
         "**/vitest{,.*}.config.ts",
+        "oxfmt.config.mts",
         "packages/oxlint-plugin/src/index.ts",
         "tools/realtime-app/app/**/page.tsx",
         "tools/realtime-app/app/**/layout.tsx"

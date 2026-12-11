@@ -1,14 +1,14 @@
-import type { BookOffer } from '@repo/offers'
-import type { Address } from 'viem'
+import type { BookOffer } from '@repo/offers';
+import type { Address } from 'viem';
 
 /** Ownership evidence attached only after durable strategy-state validation. */
 export type OwnedOverlapBookOffer = BookOffer & {
-  overlapOwner?: 'bootstrap-buy' | 'ladder-sell'
+  overlapOwner?: 'bootstrap-buy' | 'ladder-sell';
   /** Signing maker, when the projection that produced the offer knows it. */
-  maker?: Address
+  maker?: Address;
   /** Executable size in credit units, when the projection that produced the offer knows it. */
-  units?: bigint
-}
+  units?: bigint;
+};
 
 /**
  * Detects a crossed maker book while exempting only one exact, durably owned bootstrap-buy /
@@ -23,34 +23,34 @@ export type OwnedOverlapBookOffer = BookOffer & {
  * legacy published overlaps.
  */
 export const hasInvalidOwnedBootstrapLadderSpread = (
-  offers: readonly OwnedOverlapBookOffer[]
+  offers: readonly OwnedOverlapBookOffer[],
 ): boolean => {
-  const marketIds = new Set(offers.map(offer => offer.marketId))
+  const marketIds = new Set(offers.map((offer) => offer.marketId));
   for (const marketId of marketIds) {
-    const market = offers.filter(offer => offer.marketId === marketId)
-    const buys = market.filter(offer => offer.buy)
-    const sells = market.filter(offer => !offer.buy)
-    if (buys.length === 0 || sells.length === 0) continue
+    const market = offers.filter((offer) => offer.marketId === marketId);
+    const buys = market.filter((offer) => offer.buy);
+    const sells = market.filter((offer) => !offer.buy);
+    if (buys.length === 0 || sells.length === 0) continue;
     const highestBuyTick = buys.reduce(
       (highest, offer) => (offer.tick > highest ? offer.tick : highest),
-      buys[0]!.tick
-    )
+      buys[0]!.tick,
+    );
     const lowestSellTick = sells.reduce(
       (lowest, offer) => (offer.tick < lowest ? offer.tick : lowest),
-      sells[0]!.tick
-    )
-    if (highestBuyTick < lowestSellTick) continue
-    if (highestBuyTick > lowestSellTick) return true
-    const highestBuys = buys.filter(offer => offer.tick === highestBuyTick)
-    const lowestSells = sells.filter(offer => offer.tick === lowestSellTick)
+      sells[0]!.tick,
+    );
+    if (highestBuyTick < lowestSellTick) continue;
+    if (highestBuyTick > lowestSellTick) return true;
+    const highestBuys = buys.filter((offer) => offer.tick === highestBuyTick);
+    const lowestSells = sells.filter((offer) => offer.tick === lowestSellTick);
     if (
       highestBuys.length !== 1 ||
       lowestSells.length !== 1 ||
       highestBuys[0]!.overlapOwner !== 'bootstrap-buy' ||
       lowestSells[0]!.overlapOwner !== 'ladder-sell'
     ) {
-      return true
+      return true;
     }
   }
-  return false
-}
+  return false;
+};

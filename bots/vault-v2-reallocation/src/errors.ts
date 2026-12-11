@@ -1,10 +1,10 @@
 /** Raised when a required env var is missing or malformed — the bot must fail loud at startup. */
 export class InvalidConfigError extends Error {
-  readonly code = 'invalid_config'
+  readonly code = 'invalid_config';
 
   constructor(message: string) {
-    super(message)
-    this.name = 'InvalidConfigError'
+    super(message);
+    this.name = 'InvalidConfigError';
   }
 }
 
@@ -14,10 +14,10 @@ export class InvalidConfigError extends Error {
  * strategies only understand that adapter shape.
  */
 export class InvalidVaultError extends Error {
-  readonly code = 'invalid_vault'
+  readonly code = 'invalid_vault';
 
   constructor(message: string) {
-    super(message)
-    this.name = 'InvalidVaultError'
+    super(message);
+    this.name = 'InvalidVaultError';
   }
 }

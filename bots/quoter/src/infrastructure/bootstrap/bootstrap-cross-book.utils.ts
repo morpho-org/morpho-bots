@@ -1,32 +1,32 @@
-import type { BookOffer } from '@repo/offers'
-import type { Hex } from 'viem'
+import type { BookOffer } from '@repo/offers';
+import type { Hex } from 'viem';
 
-import { MathLib } from '@morpho-org/morpho-ts'
+import { MathLib } from '@morpho-org/morpho-ts';
 
-import type { BootstrapOffer } from '../../domain/position-bootstrap'
+import type { BootstrapOffer } from '../../domain/position-bootstrap';
 
-import { clampRateBps, CROSS_BOOK_CLEARANCE_BPS } from '../../domain/cross-book'
-import { isAprWadInRange } from '../../domain/tick-window'
-import { BootstrapAdapterError } from '../../errors'
+import { clampRateBps, CROSS_BOOK_CLEARANCE_BPS } from '../../domain/cross-book';
+import { isAprWadInRange } from '../../domain/tick-window';
+import { BootstrapAdapterError } from '../../errors';
 
 /** Book projection of one live, pending, or prospective offer used for bootstrap crossing checks. */
 export type BootstrapCrossBookOffer = BookOffer & {
   /** Maximum market continuous fee accepted by a projected prospective offer. */
-  continuousFeeCap?: bigint
+  continuousFeeCap?: bigint;
   /** Exact encoded WAD APR (`TickLib.tickToApr`), attached to exact-tick projections. */
-  effectiveRateWad?: bigint
+  effectiveRateWad?: bigint;
   /** Market tick spacing, attached by projections that read fresh market state. */
-  tickSpacing?: bigint
-}
+  tickSpacing?: bigint;
+};
 
-const negativeSpread = () => new BootstrapAdapterError('negative-spread')
-const evidenceMissing = () => new BootstrapAdapterError('cross-book-evidence-missing')
-const BPS_WAD = MathLib.WAD / 10_000n
+const negativeSpread = () => new BootstrapAdapterError('negative-spread');
+const evidenceMissing = () => new BootstrapAdapterError('cross-book-evidence-missing');
+const BPS_WAD = MathLib.WAD / 10_000n;
 
 const encodedRateWad = (projection: BootstrapCrossBookOffer) => {
-  if (projection.effectiveRateWad === undefined) throw evidenceMissing()
-  return projection.effectiveRateWad
-}
+  if (projection.effectiveRateWad === undefined) throw evidenceMissing();
+  return projection.effectiveRateWad;
+};
 
 /**
  * Resolves a premium-adjusted bootstrap buy against the current maker book.
@@ -48,56 +48,56 @@ const encodedRateWad = (projection: BootstrapCrossBookOffer) => {
  * projection's encoded APR is re-validated against the hard bounds at full precision.
  */
 export const resolveBootstrapProspectiveOffer = (parameters: {
-  desiredOffer: BootstrapOffer
-  prospective: BootstrapCrossBookOffer
-  replacedGroupIds: ReadonlySet<Hex>
-  book: readonly BootstrapCrossBookOffer[]
-  toProspectiveBookOffer: (offer: BootstrapOffer, exactTick?: bigint) => BootstrapCrossBookOffer
-  minimumRateBps: bigint
-  maximumRateBps: bigint
+  desiredOffer: BootstrapOffer;
+  prospective: BootstrapCrossBookOffer;
+  replacedGroupIds: ReadonlySet<Hex>;
+  book: readonly BootstrapCrossBookOffer[];
+  toProspectiveBookOffer: (offer: BootstrapOffer, exactTick?: bigint) => BootstrapCrossBookOffer;
+  minimumRateBps: bigint;
+  maximumRateBps: bigint;
 }) => {
   const retained = parameters.book.filter(
-    offer =>
+    (offer) =>
       offer.marketId === parameters.desiredOffer.marketId &&
-      (offer.groupId === undefined || !parameters.replacedGroupIds.has(offer.groupId))
-  )
-  const prospective = parameters.prospective
+      (offer.groupId === undefined || !parameters.replacedGroupIds.has(offer.groupId)),
+  );
+  const prospective = parameters.prospective;
   if (!prospective.buy || prospective.marketId !== parameters.desiredOffer.marketId) {
-    throw negativeSpread()
+    throw negativeSpread();
   }
 
   const highestRateSellTick = retained
-    .filter(offer => !offer.buy)
+    .filter((offer) => !offer.buy)
     .reduce<bigint | undefined>(
       (lowest, offer) => (lowest === undefined || offer.tick < lowest ? offer.tick : lowest),
-      undefined
-    )
+      undefined,
+    );
   if (highestRateSellTick === undefined || prospective.tick < highestRateSellTick) {
-    return { offer: parameters.desiredOffer, prospective }
+    return { offer: parameters.desiredOffer, prospective };
   }
 
-  const reference = parameters.toProspectiveBookOffer(parameters.desiredOffer, highestRateSellTick)
+  const reference = parameters.toProspectiveBookOffer(parameters.desiredOffer, highestRateSellTick);
   let offer = {
     ...parameters.desiredOffer,
     rateBps: clampRateBps(
       encodedRateWad(reference) / BPS_WAD + CROSS_BOOK_CLEARANCE_BPS,
       parameters.minimumRateBps,
-      parameters.maximumRateBps
-    )
-  }
-  let adjusted = parameters.toProspectiveBookOffer(offer)
+      parameters.maximumRateBps,
+    ),
+  };
+  let adjusted = parameters.toProspectiveBookOffer(offer);
   if (adjusted.tick >= highestRateSellTick) {
-    const tickSpacing = adjusted.tickSpacing ?? reference.tickSpacing
-    if (tickSpacing === undefined || tickSpacing <= 0n) throw evidenceMissing()
-    const clearedTick = highestRateSellTick - tickSpacing
-    if (clearedTick < 0n) return undefined
-    const cleared = parameters.toProspectiveBookOffer(offer, clearedTick)
-    const clearedRateWad = encodedRateWad(cleared)
-    if (!isAprWadInRange(clearedRateWad, parameters)) return undefined
-    offer = { ...offer, rateBps: clearedRateWad / BPS_WAD }
-    adjusted = parameters.toProspectiveBookOffer(offer, clearedTick)
-    if (!isAprWadInRange(encodedRateWad(adjusted), parameters)) return undefined
+    const tickSpacing = adjusted.tickSpacing ?? reference.tickSpacing;
+    if (tickSpacing === undefined || tickSpacing <= 0n) throw evidenceMissing();
+    const clearedTick = highestRateSellTick - tickSpacing;
+    if (clearedTick < 0n) return undefined;
+    const cleared = parameters.toProspectiveBookOffer(offer, clearedTick);
+    const clearedRateWad = encodedRateWad(cleared);
+    if (!isAprWadInRange(clearedRateWad, parameters)) return undefined;
+    offer = { ...offer, rateBps: clearedRateWad / BPS_WAD };
+    adjusted = parameters.toProspectiveBookOffer(offer, clearedTick);
+    if (!isAprWadInRange(encodedRateWad(adjusted), parameters)) return undefined;
   }
-  if (adjusted.tick >= highestRateSellTick) throw negativeSpread()
-  return { offer, prospective: adjusted }
-}
+  if (adjusted.tick >= highestRateSellTick) throw negativeSpread();
+  return { offer, prospective: adjusted };
+};

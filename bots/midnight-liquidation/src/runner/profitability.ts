@@ -1,26 +1,26 @@
-import type { SwapPlan } from '@repo/swaps'
+import type { SwapPlan } from '@repo/swaps';
 
-import type { LiquidationPlan } from '../sizing/plan'
+import type { LiquidationPlan } from '../sizing/plan';
 
-import { BPS } from '../constants'
-import { mulDivUp } from '../sizing/math'
+import { BPS } from '../constants';
+import { mulDivUp } from '../sizing/math';
 
 type ProfitabilityAssessment = {
-  viable: boolean
+  viable: boolean;
   /** Loan units `liquidate` will pull from the Executor — {@link LiquidationPlan.impliedRepaidUnits}. */
-  requiredRepay: bigint
+  requiredRepay: bigint;
   /** Loan units the quoted route is expected to deliver. */
-  achievableOut: bigint
+  achievableOut: bigint;
   /** `requiredRepay` plus the configured surplus — the value `viable` actually compares against. */
-  requiredThreshold: bigint
+  requiredThreshold: bigint;
   /**
    * How far the route falls short of {@link ProfitabilityAssessment.requiredThreshold}, in bps of
    * `requiredRepay`. Measured against the threshold, not against break-even, so a rejected route never
    * reports a non-positive shortfall: with `minSurplusBps > 0` a route can clear the repay and still
    * miss the bar, and a "shortfall" of -12 bps on a rejection is not diagnosable.
    */
-  shortfallBps: bigint
-}
+  shortfallBps: bigint;
+};
 
 /**
  * Whether a quoted route covers the repay `liquidate` will pull, evaluated BEFORE simulating.
@@ -48,22 +48,22 @@ type ProfitabilityAssessment = {
 export const assessProfitability = ({
   plan,
   swapPlan,
-  minSurplusBps
+  minSurplusBps,
 }: {
-  plan: LiquidationPlan
-  swapPlan: SwapPlan
+  plan: LiquidationPlan;
+  swapPlan: SwapPlan;
   /** Surplus over break-even required to pass, in bps of `requiredRepay`. `0` is pure break-even. */
-  minSurplusBps: number
+  minSurplusBps: number;
 }): ProfitabilityAssessment => {
-  const requiredRepay = plan.impliedRepaidUnits
-  const achievableOut = swapPlan.expectedAmountOut
-  const threshold = requiredRepay + mulDivUp(requiredRepay, BigInt(minSurplusBps), BPS)
+  const requiredRepay = plan.impliedRepaidUnits;
+  const achievableOut = swapPlan.expectedAmountOut;
+  const threshold = requiredRepay + mulDivUp(requiredRepay, BigInt(minSurplusBps), BPS);
 
   return {
     viable: achievableOut >= threshold,
     requiredRepay,
     achievableOut,
     requiredThreshold: threshold,
-    shortfallBps: requiredRepay === 0n ? 0n : ((threshold - achievableOut) * BPS) / requiredRepay
-  }
-}
+    shortfallBps: requiredRepay === 0n ? 0n : ((threshold - achievableOut) * BPS) / requiredRepay,
+  };
+};

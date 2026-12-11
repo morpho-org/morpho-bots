@@ -1,30 +1,30 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { TickLib } from '@morpho-org/midnight-sdk'
-import { MathLib } from '@morpho-org/morpho-ts'
+import { TickLib } from '@morpho-org/midnight-sdk';
+import { MathLib } from '@morpho-org/morpho-ts';
 
-import type { MakerBookOffer, MakerOfferGroup } from '../provider/offer-groups.utils'
+import type { MakerBookOffer, MakerOfferGroup } from '../provider/offer-groups.utils';
 
-import { remainingCap } from '../../domain/offer-cap'
+import { remainingCap } from '../../domain/offer-cap';
 
-const BPS_WAD = MathLib.WAD / 10_000n
+const BPS_WAD = MathLib.WAD / 10_000n;
 
 /** Active lend group projection required by bootstrap reconciliation. */
 export type BootstrapActiveGroup = {
-  id: Hex
-  marketId: Hex
-  assets: bigint
-  rateBps: bigint
+  id: Hex;
+  marketId: Hex;
+  assets: bigint;
+  rateBps: bigint;
   /** Exact protocol tick when this projection represents a bootstrap offer. */
-  tick?: bigint
+  tick?: bigint;
   /** Original protocol group cap before cumulative consumption. */
-  maximumAssets?: bigint
+  maximumAssets?: bigint;
   /** Total number of offers sharing the protocol group. */
-  offerCount?: number
+  offerCount?: number;
   /** Maximum market continuous fee accepted by the resting protocol offer. */
-  continuousFeeCap?: bigint
-  referenceObservationId?: string
-}
+  continuousFeeCap?: bigint;
+  referenceObservationId?: string;
+};
 
 /**
  * Selects strategy groups using durable explicit ownership evidence.
@@ -35,18 +35,18 @@ export type BootstrapActiveGroup = {
  */
 export const strategyBootstrapGroups = (
   groups: readonly MakerOfferGroup[],
-  ownedGroupIds: readonly Hex[]
+  ownedGroupIds: readonly Hex[],
 ) => {
-  const ownedGroups = new Set(ownedGroupIds)
+  const ownedGroups = new Set(ownedGroupIds);
   return groups.filter(
-    group =>
+    (group) =>
       ownedGroups.has(group.id) &&
       group.marketId !== undefined &&
       group.tick !== undefined &&
       group.maturity !== undefined &&
-      group.offers.length > 0
-  )
-}
+      group.offers.length > 0,
+  );
+};
 
 /**
  * Annualizes one indexed group's resting tick over the term it still has left.
@@ -58,14 +58,14 @@ export const strategyBootstrapGroups = (
  * cleanup evidence instead of failing the whole inventory read for every configured market.
  */
 export const bootstrapGroupRateBps = (parameters: {
-  tick: bigint
-  maturity: bigint
-  observedTimestamp: bigint
+  tick: bigint;
+  maturity: bigint;
+  observedTimestamp: bigint;
 }) =>
   parameters.maturity > parameters.observedTimestamp
     ? TickLib.tickToApr(parameters.tick, parameters.maturity - parameters.observedTimestamp) /
       BPS_WAD
-    : 0n
+    : 0n;
 
 /**
  * Flattens the provider book without re-expanding each multi-market group projection.
@@ -77,30 +77,30 @@ export const bootstrapGroupRateBps = (parameters: {
  */
 export const bootstrapBookOffers = (
   groups: readonly MakerOfferGroup[],
-  ignoredGroupIds: readonly Hex[] = []
+  ignoredGroupIds: readonly Hex[] = [],
 ) => {
-  const ignoredGroups = new Set(ignoredGroupIds)
-  const visitedGroups = new Set<Hex>()
+  const ignoredGroups = new Set(ignoredGroupIds);
+  const visitedGroups = new Set<Hex>();
   const offers = new Map<
     string,
     MakerBookOffer & {
-      groupId: Hex
-      remainingAssets: bigint
+      groupId: Hex;
+      remainingAssets: bigint;
     }
-  >()
+  >();
   for (const group of groups) {
-    const remainingAssets = remainingCap(group.cap, group.consumed)
+    const remainingAssets = remainingCap(group.cap, group.consumed);
     if (remainingAssets === 0n || ignoredGroups.has(group.id) || visitedGroups.has(group.id))
-      continue
-    visitedGroups.add(group.id)
+      continue;
+    visitedGroups.add(group.id);
     for (const offer of group.offers) {
-      const key = `${group.id}:${offer.marketId}:${offer.buy ? 'buy' : 'sell'}:${offer.tick}`
+      const key = `${group.id}:${offer.marketId}:${offer.buy ? 'buy' : 'sell'}:${offer.tick}`;
       offers.set(key, {
         ...offer,
         groupId: group.id,
-        remainingAssets
-      })
+        remainingAssets,
+      });
     }
   }
-  return [...offers.values()]
-}
+  return [...offers.values()];
+};

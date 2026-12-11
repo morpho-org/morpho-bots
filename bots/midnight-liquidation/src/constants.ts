@@ -1,18 +1,18 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { MathLib } from '@morpho-org/morpho-ts'
+import { MathLib } from '@morpho-org/morpho-ts';
 
 // The constants tests check these values against onchain derivations.
 // Chain-dependent tuning lives in the chain's config row.
 
 /** 1e18 fixed-point one ("WAD") — the base scalar for Midnight's rate and share math. */
-export const WAD = MathLib.WAD
+export const WAD = MathLib.WAD;
 
 /** Oracle price scale (1e36 = WAD²): collateralUsd = amount * price / ORACLE_PRICE_SCALE. */
-export const ORACLE_PRICE_SCALE = 10n ** 36n
+export const ORACLE_PRICE_SCALE = 10n ** 36n;
 
 /** Seconds over which the post-maturity LIF ramps from WAD up to maxLif (60 minutes). */
-export const TIME_TO_MAX_LIF = 3600n
+export const TIME_TO_MAX_LIF = 3600n;
 
 /**
  * Magic value an `ILiquidateCallback` must return from `onLiquidate`, or the liquidation
@@ -20,7 +20,7 @@ export const TIME_TO_MAX_LIF = 3600n
  * (ConstantsLib, morpho-org/midnight@main — the version deployed on Base).
  */
 export const CALLBACK_SUCCESS: Hex =
-  '0x7f87788ea698181ea4d28d1576d0ba4fc92c0dbe5bf75b43692af2ce91dbaea2'
+  '0x7f87788ea698181ea4d28d1576d0ba4fc92c0dbe5bf75b43692af2ce91dbaea2';
 
 /**
  * Max age of the listed-markets whitelist before it is treated as EMPTY (fail-closed). The
@@ -29,7 +29,7 @@ export const CALLBACK_SUCCESS: Hex =
  * gone unrefreshed through a sustained markets-API outage — may keep a since-delisted market in
  * scope. Sized well above the refresh interval so ordinary API blips never trip it.
  */
-export const LISTED_MARKETS_MAX_AGE_MS = 10 * 60_000
+export const LISTED_MARKETS_MAX_AGE_MS = 10 * 60_000;
 
 /**
  * How often the token USD-price snapshot is refetched. Build-time rather than an env var, like
@@ -37,10 +37,10 @@ export const LISTED_MARKETS_MAX_AGE_MS = 10 * 60_000
  * tune it. Matched to the endpoint's own `max-age=30, stale-while-revalidate=60` cache, and refreshed
  * on its own timer so a slow tokens fetch cannot delay the fail-closed whitelist refresh.
  */
-export const TOKEN_PRICES_REFRESH_MS = 60_000
+export const TOKEN_PRICES_REFRESH_MS = 60_000;
 
 /** How long a fetched price table orders work: five missed refreshes, then it reads as unpriced. */
-export const TOKEN_PRICES_VALID_MS = 5 * TOKEN_PRICES_REFRESH_MS
+export const TOKEN_PRICES_VALID_MS = 5 * TOKEN_PRICES_REFRESH_MS;
 
 /**
  * Firm-quote attempts one position may spend in a single tick before its remaining, lower-ranked
@@ -55,11 +55,11 @@ export const TOKEN_PRICES_VALID_MS = 5 * TOKEN_PRICES_REFRESH_MS
  * Applied ONLY to a position whose route costs are all known, and never to its best swap-free
  * candidate — see the `preselectSkipped` counter for both exemptions.
  */
-export const MAX_PRESELECTED_CANDIDATES_PER_POSITION = 2
+export const MAX_PRESELECTED_CANDIDATES_PER_POSITION = 2;
 
 /**
  * Basis-point denominator (100% = 10_000 bps) for the sizing layer's `seizeCapMarginBps` math.
  * `@repo/swaps` carries its own copy for slippage/route-quality math — kept separate so protocol
  * sizing never depends on the swap-quoting package.
  */
-export const BPS = 10_000n
+export const BPS = 10_000n;

@@ -1,4 +1,4 @@
-import type { QuoteFailureReason } from './types'
+import type { QuoteFailureReason } from './types';
 
 /**
  * A configured probe-ladder rung (`PROBE_LADDER`) that is not a positive decimal number.
@@ -14,22 +14,22 @@ import type { QuoteFailureReason } from './types'
  * coverage degradation with a log line, not a crash.
  */
 export class InvalidProbeLadderError extends Error {
-  readonly size: string
+  readonly size: string;
 
   constructor(size: string) {
-    super(`invalid probe ladder size: "${size}"`)
-    this.name = 'InvalidProbeLadderError'
-    this.size = size
+    super(`invalid probe ladder size: "${size}"`);
+    this.name = 'InvalidProbeLadderError';
+    this.size = size;
   }
 }
 
 /** Thrown by adapters/HTTP client to carry a classified {@link QuoteFailureReason}. */
 export class QuoteError extends Error {
-  readonly reason: QuoteFailureReason
+  readonly reason: QuoteFailureReason;
 
   constructor(reason: QuoteFailureReason, message: string) {
-    super(message)
-    this.name = 'QuoteError'
-    this.reason = reason
+    super(message);
+    this.name = 'QuoteError';
+    this.reason = reason;
   }
 }

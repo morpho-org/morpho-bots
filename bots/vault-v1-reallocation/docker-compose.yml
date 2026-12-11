@@ -1,7 +1,7 @@
 # Runs the per-chain vault-v1-reallocation bots. All data comes over RPC, so there is no indexer or
 # database to run. The bots' build context is the repo root so the Bun workspace (packages/*)
-# resolves — see Dockerfile. Set the chainId-suffixed RPCs/whitelists (RPC_URL_1, VAULT_WHITELIST_1,
-# …) and a REALLOCATOR_PRIVATE_KEY holding the allocator role on every whitelisted vault. The tuning
+# resolves — see Dockerfile. Set chainId-suffixed RPC source inputs and whitelists, and a
+# REALLOCATOR_PRIVATE_KEY holding the allocator role on every whitelisted vault. The tuning
 # knobs are chainId-suffixed too (REALLOCATION_INTERVAL_MS_1, …) so chains can differ; leave one
 # unset to take the bot's own default. MAX_FEE_GWEI_<id>, FINALITY_<id> and KERNEL_ENROLLMENT_<id>
 # have no default: the bot refuses to start without them. KERNEL_ENROLLMENT_<id> is `enrolling` on a
@@ -20,8 +20,13 @@ services:
       KERNEL_STATE_DIR: /repo/state
       JOURNAL_RUN_CAP_BYTES: ${JOURNAL_RUN_CAP_BYTES:-1073741824}
       KERNEL_ENROLLMENT: ${KERNEL_ENROLLMENT_1:?set KERNEL_ENROLLMENT_1}
-      RPC_URL: ${RPC_URL_1:?set RPC_URL_1}
+      RPC_URL: ${RPC_URL_1:-}
       RPC_URL_FALLBACK: ${RPC_URL_FALLBACK_1:-}
+      RPC_PROVIDERS: ${RPC_PROVIDERS_1:-}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY_1:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL_1:-}
+      ERPC_POOL: ${ERPC_POOL_1:-}
+      ERPC_SECRET: ${ERPC_SECRET_1:-}
       REALLOCATOR_PRIVATE_KEY: ${REALLOCATOR_PRIVATE_KEY:?set REALLOCATOR_PRIVATE_KEY}
       VAULT_WHITELIST: ${VAULT_WHITELIST_1:?set VAULT_WHITELIST_1}
       STRATEGY: ${STRATEGY_1:-apy-range}
@@ -55,8 +60,13 @@ services:
       KERNEL_STATE_DIR: /repo/state
       JOURNAL_RUN_CAP_BYTES: ${JOURNAL_RUN_CAP_BYTES:-1073741824}
       KERNEL_ENROLLMENT: ${KERNEL_ENROLLMENT_8453:?set KERNEL_ENROLLMENT_8453}
-      RPC_URL: ${RPC_URL_8453:?set RPC_URL_8453}
+      RPC_URL: ${RPC_URL_8453:-}
       RPC_URL_FALLBACK: ${RPC_URL_FALLBACK_8453:-}
+      RPC_PROVIDERS: ${RPC_PROVIDERS_8453:-}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY_8453:-}
+      ERPC_BASE_URL: ${ERPC_BASE_URL_8453:-}
+      ERPC_POOL: ${ERPC_POOL_8453:-}
+      ERPC_SECRET: ${ERPC_SECRET_8453:-}
       REALLOCATOR_PRIVATE_KEY: ${REALLOCATOR_PRIVATE_KEY:?set REALLOCATOR_PRIVATE_KEY}
       VAULT_WHITELIST: ${VAULT_WHITELIST_8453:?set VAULT_WHITELIST_8453}
       STRATEGY: ${STRATEGY_8453:-apy-range}

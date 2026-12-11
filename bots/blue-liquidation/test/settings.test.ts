@@ -1,15 +1,15 @@
-import type { Data } from '@repo/engine'
+import type { Data } from '@repo/engine';
 
-import { decode, encode } from '@repo/engine'
-import { tryCatch } from '@repo/utils'
-import { getAddress } from 'viem'
-import { describe, expect, it } from 'vitest'
+import { decode, encode } from '@repo/engine';
+import { tryCatch } from '@repo/utils';
+import { getAddress } from 'viem';
+import { describe, expect, it } from 'vitest';
 
-import { loadConfig } from '../src/config'
-import { InvalidSettingsError } from '../src/errors'
-import { liquidatorAccount } from '../src/kernel'
-import { liquidatorSettings, parseLiquidatorSettings } from '../src/settings'
-import { testSettings } from './scenario/bot'
+import { loadConfig } from '../src/config';
+import { InvalidSettingsError } from '../src/errors';
+import { liquidatorAccount } from '../src/kernel';
+import { liquidatorSettings, parseLiquidatorSettings } from '../src/settings';
+import { testSettings } from './scenario/bot';
 
 const config = loadConfig({
   CHAIN_ID: '8453',
@@ -27,13 +27,13 @@ const config = loadConfig({
   HTTP_RPS: '7',
   BACKOFF_BASE_BLOCKS: '3',
   BACKOFF_MAX_BLOCKS: '96',
-  ZEROX_API_KEY: 'zx-key'
-})
-const account = liquidatorAccount(config).address
+  ZEROX_API_KEY: 'zx-key',
+});
+const account = liquidatorAccount(config).address;
 
 describe('liquidatorSettings', () => {
   it('records what the live run builds its graph from, and survives the journal codec', () => {
-    const settings = liquidatorSettings(config, { account, runId: 'lq7f-0a1b2c3d' })
+    const settings = liquidatorSettings(config, { account, runId: 'lq7f-0a1b2c3d' });
     expect(settings).toStrictEqual({
       runId: 'lq7f-0a1b2c3d',
       chainId: 8453,
@@ -45,44 +45,44 @@ describe('liquidatorSettings', () => {
         maxSpendWei: config.kernel.maxSpendWei,
         maxGasLimit: config.kernel.maxGasLimit,
         finality: { depth: 12 },
-        enrollment: 'enrolled'
+        enrollment: 'enrolled',
       },
       worldValidMs: 30_000,
       quotes: { validForMs: 30_000, retryMs: 10_000 },
       venue: { concurrency: 3, budget: { calls: 7, perMs: 1_000 } },
       simulations: 3,
       maxReservations: 3,
-      backoff: { baseBlocks: 3, maxBlocks: 96 }
-    })
-    expect(parseLiquidatorSettings(decode(encode(settings as Data)))).toStrictEqual(settings)
-  })
-})
+      backoff: { baseBlocks: 3, maxBlocks: 96 },
+    });
+    expect(parseLiquidatorSettings(decode(encode(settings as Data)))).toStrictEqual(settings);
+  });
+});
 
 describe('parseLiquidatorSettings', () => {
   it('refuses unknown fields, at any depth, by name', () => {
-    const settings = testSettings()
+    const settings = testSettings();
     expect(() =>
       parseLiquidatorSettings({
         ...settings,
         privateKey: 'secret',
-        kernel: { ...settings.kernel, rpcUrl: 'secret' }
-      })
-    ).toThrow(new InvalidSettingsError(['kernel.rpcUrl', 'privateKey']))
-  })
+        kernel: { ...settings.kernel, rpcUrl: 'secret' },
+      }),
+    ).toThrow(new InvalidSettingsError(['kernel.rpcUrl', 'privateKey']));
+  });
 
   it('refuses missing and malformed fields, naming each and echoing no value', () => {
-    const { simulations: _, ...settings } = testSettings()
+    const { simulations: _, ...settings } = testSettings();
     const { error } = tryCatch(() =>
       parseLiquidatorSettings({
         ...settings,
         runId: 'has a secret-value in it',
         account: '0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb',
-        kernel: { ...settings.kernel, maxSpendWei: 0n }
-      })
-    )
+        kernel: { ...settings.kernel, maxSpendWei: 0n },
+      }),
+    );
     expect(error).toStrictEqual(
-      new InvalidSettingsError(['runId', 'account', 'kernel.maxSpendWei', 'simulations'])
-    )
-    expect(error?.message).not.toMatch(/secret|0x/)
-  })
-})
+      new InvalidSettingsError(['runId', 'account', 'kernel.maxSpendWei', 'simulations']),
+    );
+    expect(error?.message).not.toMatch(/secret|0x/);
+  });
+});

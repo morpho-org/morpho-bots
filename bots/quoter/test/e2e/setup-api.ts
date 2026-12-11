@@ -1,16 +1,16 @@
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
-import { createServer } from 'node:http'
+import { createServer } from 'node:http';
 
-import { ANVIL_DEFAULT_ACCOUNT, MARKET, MARKET_ID } from './constants'
+import { ANVIL_DEFAULT_ACCOUNT, MARKET, MARKET_ID } from './constants';
 
-const json = (body: unknown, status = 200) => Response.json(body, { status })
-type SetupApiMode = 'ready' | 'books-failed' | 'offers-failed'
-let mode: SetupApiMode = 'ready'
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+type SetupApiMode = 'ready' | 'books-failed' | 'offers-failed';
+let mode: SetupApiMode = 'ready';
 
 const route = (request: Request) => {
-  const { pathname } = new URL(request.url)
+  const { pathname } = new URL(request.url);
 
   if (pathname === '/v0/midnight/markets') {
     return json({
@@ -21,10 +21,10 @@ const route = (request: Request) => {
           market_id: MARKET_ID,
           listed: mode !== 'books-failed',
           loan_token: MARKET.loanToken,
-          maturity: MARKET.maturity
-        }
-      ]
-    })
+          maturity: MARKET.maturity,
+        },
+      ],
+    });
   }
 
   if (pathname.startsWith('/v0/midnight/users/') && pathname.endsWith('/offer-groups')) {
@@ -47,23 +47,23 @@ const route = (request: Request) => {
                     maker: ANVIL_DEFAULT_ACCOUNT.address,
                     buy: true,
                     tick: 100,
-                    market: { maturity: MARKET.maturity }
-                  }
-                ]
-              }
+                    market: { maturity: MARKET.maturity },
+                  },
+                ],
+              },
             ]
-          : []
-    })
+          : [],
+    });
   }
 
-  return json({ message: 'unsupported e2e fixture route' }, 404)
-}
+  return json({ message: 'unsupported e2e fixture route' }, 404);
+};
 
 export type SetupApiHandle = {
-  baseUrl: string
-  server: Server
-  setMode(mode: SetupApiMode): void
-}
+  baseUrl: string;
+  server: Server;
+  setMode(mode: SetupApiMode): void;
+};
 
 // Adapt the HTTP request to Web `Request`/`Response` without touching `route`. Consume the
 // listener's promise so handler failures answer 500 instead of rejecting unhandled.
@@ -71,38 +71,38 @@ const toNodeListener =
   (handle: (incoming: IncomingMessage, outgoing: ServerResponse) => Promise<void>) =>
   (incoming: IncomingMessage, outgoing: ServerResponse): void => {
     void handle(incoming, outgoing).catch(() => {
-      if (!outgoing.headersSent) outgoing.writeHead(500)
-      outgoing.end()
-    })
-  }
+      if (!outgoing.headersSent) outgoing.writeHead(500);
+      outgoing.end();
+    });
+  };
 
 const toNodeHandler =
   (handler: (request: Request) => Response) =>
   async (
     incoming: import('node:http').IncomingMessage,
-    outgoing: import('node:http').ServerResponse
+    outgoing: import('node:http').ServerResponse,
   ) => {
-    const url = `http://${incoming.headers.host ?? '127.0.0.1'}${incoming.url ?? '/'}`
-    const headers = new Headers()
+    const url = `http://${incoming.headers.host ?? '127.0.0.1'}${incoming.url ?? '/'}`;
+    const headers = new Headers();
     for (const [key, value] of Object.entries(incoming.headers)) {
-      if (typeof value === 'string') headers.set(key, value)
-      else if (Array.isArray(value)) for (const v of value) headers.append(key, v)
+      if (typeof value === 'string') headers.set(key, value);
+      else if (Array.isArray(value)) for (const v of value) headers.append(key, v);
     }
-    const method = incoming.method ?? 'GET'
+    const method = incoming.method ?? 'GET';
     const body =
       method === 'GET' || method === 'HEAD'
         ? undefined
-        : await new Promise<Buffer>(resolve => {
-            const chunks: Buffer[] = []
-            incoming.on('data', chunk => chunks.push(chunk as Buffer))
-            incoming.on('end', () => resolve(Buffer.concat(chunks)))
-          })
+        : await new Promise<Buffer>((resolve) => {
+            const chunks: Buffer[] = [];
+            incoming.on('data', (chunk) => chunks.push(chunk as Buffer));
+            incoming.on('end', () => resolve(Buffer.concat(chunks)));
+          });
     const response = handler(
-      new Request(url, { method, headers, body: body ? new Uint8Array(body) : undefined })
-    )
-    outgoing.writeHead(response.status, Object.fromEntries(response.headers))
-    outgoing.end(Buffer.from(await response.arrayBuffer()))
-  }
+      new Request(url, { method, headers, body: body ? new Uint8Array(body) : undefined }),
+    );
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+    outgoing.end(Buffer.from(await response.arrayBuffer()));
+  };
 
 /**
  * Starts deterministic Morpho API fixtures for setup-check provider reads.
@@ -113,16 +113,16 @@ const toNodeHandler =
  * {@link stopSetupApi}.
  */
 export const startSetupApi = async (): Promise<SetupApiHandle> => {
-  mode = 'ready'
-  const server = createServer(toNodeListener(toNodeHandler(route)))
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
+  mode = 'ready';
+  const server = createServer(toNodeListener(toNodeHandler(route)));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     server,
-    setMode: value => void (mode = value)
-  }
-}
+    setMode: (value) => void (mode = value),
+  };
+};
 
 /**
  * Stops the deterministic setup API fixture.
@@ -131,9 +131,9 @@ export const startSetupApi = async (): Promise<SetupApiHandle> => {
  * @returns A promise that resolves after active connections close.
  */
 export const stopSetupApi = async (handle: SetupApiHandle | undefined) => {
-  if (!handle) return
-  handle.server.closeAllConnections()
+  if (!handle) return;
+  handle.server.closeAllConnections();
   await new Promise<void>((resolve, reject) => {
-    handle.server.close(error => (error ? reject(error) : resolve()))
-  })
-}
+    handle.server.close((error) => (error ? reject(error) : resolve()));
+  });
+};

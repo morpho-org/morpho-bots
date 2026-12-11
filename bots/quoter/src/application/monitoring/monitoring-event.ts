@@ -1,20 +1,20 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import type { LossFactorDirection } from '../../domain/loss-factor'
-import type { OperatorAdapterOperation } from './operator-error-name.utils'
+import type { LossFactorDirection } from '../../domain/loss-factor';
+import type { OperatorAdapterOperation } from './operator-error-name.utils';
 
 /**
  * Version of the shipped event contract, bound once into logger context rather than onto each record.
  * @remarks Bump on any breaking field rename or removal so a consumer can pin. Adding an optional
  * field is not breaking.
  */
-export const MONITORING_SCHEMA_VERSION = 5
+export const MONITORING_SCHEMA_VERSION = 5;
 
 /** Workflow that produced one monitoring record. */
-type MonitoringWorkflow = 'setup-check' | 'bootstrap' | 'ladder'
+type MonitoringWorkflow = 'setup-check' | 'bootstrap' | 'ladder';
 
 /** Rate side of a ladder quote: `lower` sells accrued credit, `higher` lends fresh cash. */
-export type MonitoringSide = 'lower' | 'higher'
+export type MonitoringSide = 'lower' | 'higher';
 
 /**
  * One flat, aggregatable record shipped to the log source.
@@ -38,73 +38,73 @@ export type MonitoringSide = 'lower' | 'higher'
 export type MonitoringEvent = MonitoringRecord &
   Readonly<{
     /** The shared lend budget a ladder market's record belongs to; absent for an ordinary one. */
-    deskId?: string
-  }>
+    deskId?: string;
+  }>;
 
 type MonitoringRecord =
   | {
-      event: 'bot.configured'
-      bootstrapIntervalSeconds: number
-      loanAsset: Address
-      referenceMode: 'static' | 'variable' | 'mixed'
-      referenceLookbackSeconds: number
-      readOnly: boolean
+      event: 'bot.configured';
+      bootstrapIntervalSeconds: number;
+      loanAsset: Address;
+      referenceMode: 'static' | 'variable' | 'mixed';
+      referenceLookbackSeconds: number;
+      readOnly: boolean;
     }
   | {
-      event: 'market.configured'
-      marketId: Hex
-      ladder: boolean
-      bootstrap: boolean
-      ladderIntervalSeconds?: number
+      event: 'market.configured';
+      marketId: Hex;
+      ladder: boolean;
+      bootstrap: boolean;
+      ladderIntervalSeconds?: number;
     }
   | {
-      event: 'bot.failed'
-      workflow?: MonitoringWorkflow
-      reason: string
-      errorName?: string
+      event: 'bot.failed';
+      workflow?: MonitoringWorkflow;
+      reason: string;
+      errorName?: string;
     }
   | {
-      event: 'cycle.completed'
-      workflow: MonitoringWorkflow
-      marketId?: Hex
-      status: string
-      stage?: string
-      action?: string
-      reason?: string
-      errorName?: string
-      adapterOperation?: OperatorAdapterOperation
+      event: 'cycle.completed';
+      workflow: MonitoringWorkflow;
+      marketId?: Hex;
+      status: string;
+      stage?: string;
+      action?: string;
+      reason?: string;
+      errorName?: string;
+      adapterOperation?: OperatorAdapterOperation;
       /** A dry run's act condition. */
-      condition?: string
+      condition?: string;
       /** A shared lend budget's members, and the member a failure came from. */
-      marketIds?: readonly Hex[]
-      failedMarketId?: Hex
+      marketIds?: readonly Hex[];
+      failedMarketId?: Hex;
       /** The member whose room for new buys sets the shared budget, and that room. */
-      bindingMarketId?: Hex
-      bindingCapacityAssets?: bigint
+      bindingMarketId?: Hex;
+      bindingCapacityAssets?: bigint;
     }
   | {
       /**
        * Derived rates outside the hard range were omitted, never clamped onto `bound`;
        * `outermostRateBps` is the most extreme omitted rate.
        */
-      event: 'guardrail.rate-omitted'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      side?: MonitoringSide
-      omittedRungs: number
-      omittedAssets: bigint
-      bound: 'minimum' | 'maximum'
-      outermostRateBps: bigint
-      referenceRateBps?: bigint
-      minimumRateBps: bigint
-      maximumRateBps: bigint
+      event: 'guardrail.rate-omitted';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      side?: MonitoringSide;
+      omittedRungs: number;
+      omittedAssets: bigint;
+      bound: 'minimum' | 'maximum';
+      outermostRateBps: bigint;
+      referenceRateBps?: bigint;
+      minimumRateBps: bigint;
+      maximumRateBps: bigint;
     }
   | {
-      event: 'guardrail.cross-book-cleared'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      side: MonitoringSide
-      clearedRungs: number
+      event: 'guardrail.cross-book-cleared';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      side: MonitoringSide;
+      clearedRungs: number;
     }
   | {
       /**
@@ -112,43 +112,43 @@ type MonitoringRecord =
        * the configured rate window could still clear it, `suppressed` that the replacement cooldown
        * held.
        */
-      event: 'guardrail.book-crossed'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      side: MonitoringSide
-      clearable: boolean
-      suppressed: boolean
+      event: 'guardrail.book-crossed';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      side: MonitoringSide;
+      clearable: boolean;
+      suppressed: boolean;
     }
   | {
-      event: 'guardrail.exposure-capped'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      requestedAssets: bigint
-      cappedAssets: bigint
-      cap: string
+      event: 'guardrail.exposure-capped';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      requestedAssets: bigint;
+      cappedAssets: bigint;
+      cap: string;
     }
   | {
-      event: 'guardrail.rungs-truncated'
-      marketId: Hex
-      side: MonitoringSide
-      configuredRungs: number
-      fundedRungs: number
+      event: 'guardrail.rungs-truncated';
+      marketId: Hex;
+      side: MonitoringSide;
+      configuredRungs: number;
+      fundedRungs: number;
     }
   | { event: 'guardrail.spread-rejected'; marketId: Hex }
   | {
       /** A prepared publication was released unpublished after its replaced groups were cancelled. */
-      event: 'guardrail.publication-withheld'
-      workflow: MonitoringWorkflow
-      marketId: Hex
+      event: 'guardrail.publication-withheld';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
       reason:
         | 'capacity-changed'
         | 'price-changed'
         | 'loss-factor-mismatch'
         | 'snapshot-unavailable'
         | 'below-minimum-offer'
-        | 'rate-out-of-range'
+        | 'rate-out-of-range';
       /** Router minimum offer size in raw loan assets, present for `below-minimum-offer`. */
-      minimumAssets?: string
+      minimumAssets?: string;
     }
   | {
       /**
@@ -157,127 +157,127 @@ type MonitoringRecord =
        * `higher` and reports only its snapshot here; its publication block reports
        * `guardrail.publication-withheld` with `rate-out-of-range`.
        */
-      event: 'guardrail.side-withdrawn'
-      workflow: 'ladder' | 'bootstrap'
-      marketId: Hex
-      side: MonitoringSide
+      event: 'guardrail.side-withdrawn';
+      workflow: 'ladder' | 'bootstrap';
+      marketId: Hex;
+      side: MonitoringSide;
     }
   | {
       /** Lending is halted by a loss-factor mismatch; cadence per `LEND_HALTED_REPEAT_POLLS`. */
-      event: 'guardrail.lend-halted'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      lossFactor: bigint
-      acceptedLossFactor: bigint
-      defaulted: boolean
-      direction: LossFactorDirection
+      event: 'guardrail.lend-halted';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      lossFactor: bigint;
+      acceptedLossFactor: bigint;
+      defaulted: boolean;
+      direction: LossFactorDirection;
       /** Lender credit slashed since the accepted value; present only for `above`. */
-      incrementalLossBps?: bigint
+      incrementalLossBps?: bigint;
     }
   | {
-      event: 'guardrail.halted'
-      workflow: MonitoringWorkflow
-      marketId?: Hex
-      stage: string
-      reason: string
-      strategyInvalidated: boolean
-      adapterOperation?: OperatorAdapterOperation
+      event: 'guardrail.halted';
+      workflow: MonitoringWorkflow;
+      marketId?: Hex;
+      stage: string;
+      reason: string;
+      strategyInvalidated: boolean;
+      adapterOperation?: OperatorAdapterOperation;
       /** The member market a shared ladder's halt came from. */
-      failedMarketId?: Hex
+      failedMarketId?: Hex;
     }
   | {
-      event: 'reference.observed'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      referenceRateBps: bigint
-      targetRateBps?: bigint
+      event: 'reference.observed';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      referenceRateBps: bigint;
+      targetRateBps?: bigint;
     }
   | {
       /** Lend-rate skew a configured inventory skew applied to the decision's higher side. */
-      event: 'inventory-skew.observed'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      inventorySkewBps: bigint
-      skewClamped: boolean
-      creditAssets: bigint
-      neutralCredit: bigint
+      event: 'inventory-skew.observed';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      inventorySkewBps: bigint;
+      skewClamped: boolean;
+      creditAssets: bigint;
+      neutralCredit: bigint;
     }
   | {
-      event: 'position.observed'
-      marketId: Hex
-      cashBalanceAssets?: bigint
+      event: 'position.observed';
+      marketId: Hex;
+      cashBalanceAssets?: bigint;
       /** The callback's supply in its Blue Market, and that market's liquidity; only with a callback. */
-      parkedAssets?: bigint
-      parkedLiquidityAssets?: bigint
-      creditAssets?: bigint
-      otherMarketCreditAssets?: bigint
-      reservedAssets?: bigint
-      marketReservedAssets?: bigint
-      maturityTimestamp?: bigint
-      lowerRateCapacityAssets?: bigint
-      higherRateCapacityAssets?: bigint
-      targetMarketCapacityAssets?: bigint
-      maximumTotalCapacityAssets?: bigint
-      debtAssets?: bigint
-      debtCeilingAssets?: bigint
-      sellOnly?: true
+      parkedAssets?: bigint;
+      parkedLiquidityAssets?: bigint;
+      creditAssets?: bigint;
+      otherMarketCreditAssets?: bigint;
+      reservedAssets?: bigint;
+      marketReservedAssets?: bigint;
+      maturityTimestamp?: bigint;
+      lowerRateCapacityAssets?: bigint;
+      higherRateCapacityAssets?: bigint;
+      targetMarketCapacityAssets?: bigint;
+      maximumTotalCapacityAssets?: bigint;
+      debtAssets?: bigint;
+      debtCeilingAssets?: bigint;
+      sellOnly?: true;
     }
   | {
-      event: 'bootstrap.progress'
-      marketId: Hex
-      creditAssets: bigint
-      creditTargetAssets: bigint
+      event: 'bootstrap.progress';
+      marketId: Hex;
+      creditAssets: bigint;
+      creditTargetAssets: bigint;
     }
   | {
-      event: 'book.observed'
-      marketId: Hex
-      side: MonitoringSide
-      state: 'quoting' | 'empty'
-      rungs: number
-      totalUnits: bigint
-      bestRateBps?: bigint
-      worstRateBps?: bigint
-      centerRateBps?: bigint
+      event: 'book.observed';
+      marketId: Hex;
+      side: MonitoringSide;
+      state: 'quoting' | 'empty';
+      rungs: number;
+      totalUnits: bigint;
+      bestRateBps?: bigint;
+      worstRateBps?: bigint;
+      centerRateBps?: bigint;
     }
   | {
-      event: 'offer.consumed'
-      marketId: Hex
-      side: MonitoringSide
-      consumedDeltaUnits: bigint
-      groupRateBps: bigint
-      remainingUnits: bigint
-      groupId: Hex
+      event: 'offer.consumed';
+      marketId: Hex;
+      side: MonitoringSide;
+      consumedDeltaUnits: bigint;
+      groupRateBps: bigint;
+      remainingUnits: bigint;
+      groupId: Hex;
     }
   | {
-      event: 'transaction.settled'
-      workflow: MonitoringWorkflow
-      marketId?: Hex
-      operation: 'cancel' | 'ratify' | 'publish' | 'redeem'
-      txHash: Hex
+      event: 'transaction.settled';
+      workflow: MonitoringWorkflow;
+      marketId?: Hex;
+      operation: 'cancel' | 'ratify' | 'publish' | 'redeem';
+      txHash: Hex;
     }
   | {
       /** A redemption withdrew `redeemedUnits` of the maker's credit at par, in `txHash`. */
-      event: 'position.redeemed'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      redeemedUnits: bigint
-      txHash: Hex
+      event: 'position.redeemed';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      redeemedUnits: bigint;
+      txHash: Hex;
     }
   | {
       /**
        * One read of the signer's loan-token balance, `signerCashAssets`, with the funding call it
        * decides on, or `reason` naming why it makes none; `unavailable` when the read failed.
        */
-      event: 'funding.observed'
-      mode: 'supply' | 'return' | 'off'
-      status: 'observed' | 'unavailable'
-      signerCashAssets?: bigint
-      minimumSupplyAssets?: bigint
-      minimumReturnAssets?: bigint
-      operation?: 'approve' | 'supply' | 'return'
-      amountAssets?: bigint
-      reason?: string
-      errorName?: string
+      event: 'funding.observed';
+      mode: 'supply' | 'return' | 'off';
+      status: 'observed' | 'unavailable';
+      signerCashAssets?: bigint;
+      minimumSupplyAssets?: bigint;
+      minimumReturnAssets?: bigint;
+      operation?: 'approve' | 'supply' | 'return';
+      amountAssets?: bigint;
+      reason?: string;
+      errorName?: string;
     }
   | {
       /**
@@ -285,115 +285,115 @@ type MonitoringRecord =
        * `failed`, its `reason` the kernel's notice, which `kernel.notice` for `intentId` details; a
        * failed act is decided again from the next read.
        */
-      event: 'funding.act'
-      mode: 'supply' | 'return' | 'off'
-      status: 'applied' | 'logged' | 'failed'
-      operation: 'approve' | 'supply' | 'return'
-      amountAssets: bigint
+      event: 'funding.act';
+      mode: 'supply' | 'return' | 'off';
+      status: 'applied' | 'logged' | 'failed';
+      operation: 'approve' | 'supply' | 'return';
+      amountAssets: bigint;
       /** The signer's balance, and the mode's minimum, the act was decided on. */
-      signerCashAssets?: bigint
-      minimumSupplyAssets?: bigint
-      minimumReturnAssets?: bigint
+      signerCashAssets?: bigint;
+      minimumSupplyAssets?: bigint;
+      minimumReturnAssets?: bigint;
       /** The kernel plan of the act; trace-only. */
-      intentId: string
-      txHash?: Hex
-      reason?: string
-      errorName?: string
+      intentId: string;
+      txHash?: Hex;
+      reason?: string;
+      errorName?: string;
     }
   | {
-      event: 'transaction.lifecycle'
-      state: 'submitted' | 'broadcast-unknown' | 'replaced' | 'confirmed' | 'reverted' | 'dropped'
-      nonce: number
-      txHash: Hex
+      event: 'transaction.lifecycle';
+      state: 'submitted' | 'broadcast-unknown' | 'replaced' | 'confirmed' | 'reverted' | 'dropped';
+      nonce: number;
+      txHash: Hex;
       /** The kernel plan the transaction belongs to; trace-only. */
-      intentId?: string
-      previousTxHash?: Hex
-      blockNumber?: bigint
-      reason?: string
+      intentId?: string;
+      previousTxHash?: Hex;
+      blockNumber?: bigint;
+      reason?: string;
     }
   | {
       /** A kernel plan's outcome: admitted, refused, settled, abandoned, compensating, and so on. */
-      event: 'kernel.notice'
-      intentId: string
-      notice: string
-      reason?: string
+      event: 'kernel.notice';
+      intentId: string;
+      notice: string;
+      reason?: string;
     }
   | {
       /** One offer group changing kernel state, from exposure to retirement. */
-      event: 'kernel.commitment'
-      groupId: Hex
-      intentId: string
-      state: string
-      reason?: string
+      event: 'kernel.commitment';
+      groupId: Hex;
+      intentId: string;
+      state: string;
+      reason?: string;
     }
   | {
       /** A parked workflow advanced to its next stage on facts read at `block`, after its own inclusion. */
-      event: 'kernel.advance'
-      intentId: string
-      stage: number
-      block: number
+      event: 'kernel.advance';
+      intentId: string;
+      stage: number;
+      block: number;
     }
   | {
       /** A market has waited `heldMs` since other markets' plans first held the book from it; `intentId` is the last of them that executed. */
-      event: 'book.held'
-      workflow: MonitoringWorkflow
-      marketId: Hex
-      deskId?: string
-      intentId: string
-      heldMs: number
+      event: 'book.held';
+      workflow: MonitoringWorkflow;
+      marketId: Hex;
+      deskId?: string;
+      intentId: string;
+      heldMs: number;
     }
   | { event: 'kernel.error'; source: string; errorName: string }
   | {
       /** A kernel alarm; `intentId` names the recovery plan it is about. */
-      event: 'kernel.alarm'
-      reason: string
-      intentId?: string
+      event: 'kernel.alarm';
+      reason: string;
+      intentId?: string;
     }
   | {
       /** Groups the Morpho API index lists that the kernel holds retired, over the last minute. */
-      event: 'kernel.retired-indexed'
-      count: number
-      maxBlocksSinceRetired: number
-      maxSecondsSinceRetired: number
+      event: 'kernel.retired-indexed';
+      count: number;
+      maxBlocksSinceRetired: number;
+      maxSecondsSinceRetired: number;
     }
   | {
-      event: 'kernel.stopped'
-      outcome: 'clean' | 'unsafe' | 'refused'
-      reason: string
-      openEntries: number
-      openNonces: number
+      event: 'kernel.stopped';
+      outcome: 'clean' | 'unsafe' | 'refused';
+      reason: string;
+      openEntries: number;
+      openNonces: number;
     }
   | {
       /** Earlier runs' journal files deleted at this run's start, and how many were kept. */
-      event: 'journal.pruned'
-      files: number
-      bytes: number
-      kept: number
+      event: 'journal.pruned';
+      files: number;
+      bytes: number;
+      kept: number;
     }
   | {
       /** This run's journal reached its cap, so the bot stops cleanly to start a fresh one. */
-      event: 'journal.capped'
-      bytes: number
-      runCapBytes: number
+      event: 'journal.capped';
+      bytes: number;
+      runCapBytes: number;
     }
   | {
       /** The kit signer's policy refused a transaction the kernel asked it to sign. */
-      event: 'signer.policy_violation'
-      check: string
-      reason: string
-      to: Address
-      nonce: number
+      event: 'signer.policy_violation';
+      check: string;
+      reason: string;
+      to: Address;
+      nonce: number;
     }
   | {
       /** The signer's native balance, about once a minute, so an alert can watch gas drain. */
-      event: 'signer.balance'
-      address: Address
-      balanceWei: bigint
-      balanceEth: number
+      event: 'signer.balance';
+      address: Address;
+      balanceWei: bigint;
+      balanceEth: number;
     }
   | { event: 'signer.balance_failed'; address: Address; status: 'failed' }
   | { event: 'setup.check-failed'; check: string; status: 'failed' }
-  | { event: 'setup.check-warning'; check: string; status: 'warning' }
+  | { event: 'setup.check-warning'; check: string; status: 'warning' };
 
 /**
  * Event names that may be shipped to the log source.
@@ -443,20 +443,20 @@ const MONITORING_EVENT_NAMES = [
   'signer.balance',
   'signer.balance_failed',
   'setup.check-failed',
-  'setup.check-warning'
-] as const satisfies readonly MonitoringEvent['event'][]
+  'setup.check-warning',
+] as const satisfies readonly MonitoringEvent['event'][];
 
 type MissingFromAllowlist = Exclude<
   MonitoringEvent['event'],
   (typeof MONITORING_EVENT_NAMES)[number]
->
-const allowlistIsExhaustive: MissingFromAllowlist extends never ? true : never = true
-void allowlistIsExhaustive
+>;
+const allowlistIsExhaustive: MissingFromAllowlist extends never ? true : never = true;
+void allowlistIsExhaustive;
 
 const shippableEvents: ReadonlySet<string> = new Set([
   ...MONITORING_EVENT_NAMES,
-  'offer-invalidation.transaction-submitted'
-])
+  'offer-invalidation.transaction-submitted',
+]);
 
 /**
  * Reports whether one written record belongs on the shipped monitoring stream.
@@ -469,4 +469,4 @@ export const isShippableRecord = (value: unknown) =>
   typeof value === 'object' &&
   value !== null &&
   !Array.isArray(value) &&
-  shippableEvents.has(String((value as { event?: unknown }).event))
+  shippableEvents.has(String((value as { event?: unknown }).event));

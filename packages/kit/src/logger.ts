@@ -1,15 +1,15 @@
-import type { LogLayerTransport, LogLayerTransportParams } from 'loglayer'
+import type { LogLayerTransport, LogLayerTransportParams } from 'loglayer';
 
-import { BetterStackTransport } from '@loglayer/transport-betterstack'
-import { HttpTransportError, LogSizeError, RateLimitError } from '@loglayer/transport-http'
-import { BlankTransport, LogLayer } from 'loglayer'
+import { BetterStackTransport } from '@loglayer/transport-betterstack';
+import { HttpTransportError, LogSizeError, RateLimitError } from '@loglayer/transport-http';
+import { BlankTransport, LogLayer } from 'loglayer';
 
-import { rpcFailureCode } from './rpc-failure'
-import { classifyShippingConfig } from './shipping-config'
+import { rpcFailureCode } from './rpc-failure';
+import { classifyShippingConfig } from './shipping-config';
 
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
-export type Logger = Record<LogLevel, (event: string, fields?: Record<string, unknown>) => void>
+export type Logger = Record<LogLevel, (event: string, fields?: Record<string, unknown>) => void>;
 
 /**
  * What {@link createLogger} returns: the event-shaped facade, plus the underlying `LogLayer` for the
@@ -19,28 +19,28 @@ export type Logger = Record<LogLevel, (event: string, fields?: Record<string, un
  *
  * Test doubles can stay plain {@link Logger}; only a caller reaching for `layer` needs this.
  */
-export type BotLogger = Logger & { readonly layer: LogLayer }
+export type BotLogger = Logger & { readonly layer: LogLayer };
 
 /** How long a line waits to ship with others; it sets how far a live view trails the bot. */
-const BATCH_SEND_TIMEOUT_MS = 1_000
+const BATCH_SEND_TIMEOUT_MS = 1_000;
 
-const LEVEL_RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 }
+const LEVEL_RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 /** Fields bound once and stamped onto every line — the wide-log context (e.g. bot, chainId). */
-export type LogContext = Record<string, unknown>
+export type LogContext = Record<string, unknown>;
 
 export type CreateLoggerOptions = {
   /** Persistent fields stamped onto every line (see {@link LogContext}). */
-  context?: LogContext
+  context?: LogContext;
   /** Env source for the BetterStack opt-in vars; defaults to `process.env`. Injectable for tests. */
-  env?: Record<string, string | undefined>
-}
+  env?: Record<string, string | undefined>;
+};
 
 // Both stderr and Better Stack JSON serialization reject raw bigints.
 function toJsonSafe(fields: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(
-    JSON.stringify(fields, (_key, value) => (typeof value === 'bigint' ? value.toString() : value))
-  ) as Record<string, unknown>
+    JSON.stringify(fields, (_key, value) => (typeof value === 'bigint' ? value.toString() : value)),
+  ) as Record<string, unknown>;
 }
 
 /**
@@ -49,12 +49,12 @@ function toJsonSafe(fields: Record<string, unknown>): Record<string, unknown> {
  * Year deliberately omitted for line width; the shipped BetterStack record keeps its own full `dt`.
  */
 function formatTime(date: Date) {
-  const iso = date.toISOString()
-  return `${iso.slice(5, 10)} ${iso.slice(11, 19)}`
+  const iso = date.toISOString();
+  return `${iso.slice(5, 10)} ${iso.slice(11, 19)}`;
 }
 
 /** The live log's lines: only `tools/realtime-app` reads them, and from Better Stack. */
-const LIVE_PREFIX = 'live.'
+const LIVE_PREFIX = 'live.';
 
 // Send all levels to stderr in the existing JSON envelope. Keep stdout for program output;
 // the built-in console transport would reshape the event.
@@ -62,61 +62,61 @@ function stderrTransport(): LogLayerTransport {
   return new BlankTransport({
     id: 'stderr',
     shipToLogger: ({ logLevel, messages, data }: LogLayerTransportParams) => {
-      const event = messages.map(part => String(part)).join(' ')
+      const event = messages.map((part) => String(part)).join(' ');
       if (!event.startsWith(LIVE_PREFIX))
         console.error(
-          JSON.stringify({ level: logLevel, time: formatTime(new Date()), event, ...data })
-        )
-      return messages
-    }
-  })
+          JSON.stringify({ level: logLevel, time: formatTime(new Date()), event, ...data }),
+        );
+      return messages;
+    },
+  });
 }
 
 const logshipFailure = (error: unknown) => {
-  if (error instanceof HttpTransportError) return { code: 'http_error', http_status: error.status }
-  if (error instanceof RateLimitError) return { code: 'rate_limited' }
-  if (error instanceof LogSizeError) return { code: 'oversize' }
-  return { code: error instanceof TypeError ? 'request_failed' : 'unknown' }
-}
+  if (error instanceof HttpTransportError) return { code: 'http_error', http_status: error.status };
+  if (error instanceof RateLimitError) return { code: 'rate_limited' };
+  if (error instanceof LogSizeError) return { code: 'oversize' };
+  return { code: error instanceof TypeError ? 'request_failed' : 'unknown' };
+};
 
 // Shipping requires both opt-in variables. With only one set, log the missing name but
 // don't ship or stop the bot. Write transport errors directly to stderr to avoid recursion.
 // Batches may be dropped after retries or on exit; shipping stays off the tick path.
 function betterStackTransport(
-  env: Record<string, string | undefined>
+  env: Record<string, string | undefined>,
 ): BetterStackTransport | null {
-  const sourceToken = env.BETTERSTACK_SOURCE_TOKEN?.trim()
-  const host = env.BETTERSTACK_INGESTING_HOST?.trim()
-  const config = classifyShippingConfig(env)
-  if (config.state === 'disabled') return null
+  const sourceToken = env.BETTERSTACK_SOURCE_TOKEN?.trim();
+  const host = env.BETTERSTACK_INGESTING_HOST?.trim();
+  const config = classifyShippingConfig(env);
+  if (config.state === 'disabled') return null;
   if (config.state === 'misconfigured') {
     console.error(
       JSON.stringify({
         level: 'error',
         time: formatTime(new Date()),
         event: 'logship.misconfigured',
-        detail: `partial BetterStack config: ${config.missing} is unset — shipping nothing`
-      })
-    )
-    return null
+        detail: `partial BetterStack config: ${config.missing} is unset — shipping nothing`,
+      }),
+    );
+    return null;
   }
-  if (!sourceToken || !host) return null
-  const url = /^https?:\/\//.test(host) ? host : `https://${host}`
+  if (!sourceToken || !host) return null;
+  const url = /^https?:\/\//.test(host) ? host : `https://${host}`;
   return new BetterStackTransport({
     sourceToken,
     url,
     batchSendTimeout: BATCH_SEND_TIMEOUT_MS,
-    onError: error => {
+    onError: (error) => {
       console.error(
         JSON.stringify({
           level: 'error',
           time: formatTime(new Date()),
           event: 'logship.error',
-          ...logshipFailure(error)
-        })
-      )
-    }
-  })
+          ...logshipFailure(error),
+        }),
+      );
+    },
+  });
 }
 
 /**
@@ -130,15 +130,15 @@ function betterStackTransport(
  */
 export function createLogger(
   minLevel: LogLevel = 'info',
-  options: CreateLoggerOptions = {}
+  options: CreateLoggerOptions = {},
 ): BotLogger {
-  const threshold = LEVEL_RANK[minLevel]
-  const env = options.env ?? process.env
+  const threshold = LEVEL_RANK[minLevel];
+  const env = options.env ?? process.env;
 
-  const betterStack = betterStackTransport(env)
+  const betterStack = betterStackTransport(env);
   const transports: LogLayerTransport[] = betterStack
     ? [stderrTransport(), betterStack]
-    : [stderrTransport()]
+    : [stderrTransport()];
 
   const layer = new LogLayer({
     transport: transports,
@@ -148,31 +148,31 @@ export function createLogger(
     // endpoint's URL and its response.
     plugins: [
       {
-        onContextCalled: context =>
+        onContextCalled: (context) =>
           Object.fromEntries(
-            Object.entries(context).filter(([key]) => !key.endsWith('.branch_errors'))
-          )
-      }
-    ]
-  })
+            Object.entries(context).filter(([key]) => !key.endsWith('.branch_errors')),
+          ),
+      },
+    ],
+  });
   // The facade below enforces `minLevel` itself, but viem-dlc is handed the raw layer and calls
   // `.info()` on it directly — so the threshold has to live on the layer too, or wide events would
   // ignore LOG_LEVEL entirely.
-  layer.setLevel(minLevel)
-  if (options.context) layer.withContext(toJsonSafe(options.context))
+  layer.setLevel(minLevel);
+  if (options.context) layer.withContext(toJsonSafe(options.context));
 
   const emit =
     (level: LogLevel) =>
     (event: string, fields: Record<string, unknown> = {}) => {
-      if (LEVEL_RANK[level] < threshold) return
-      layer.withMetadata(toJsonSafe(fields))[level](event)
-    }
+      if (LEVEL_RANK[level] < threshold) return;
+      layer.withMetadata(toJsonSafe(fields))[level](event);
+    };
 
   return {
     debug: emit('debug'),
     info: emit('info'),
     warn: emit('warn'),
     error: emit('error'),
-    layer
-  }
+    layer,
+  };
 }

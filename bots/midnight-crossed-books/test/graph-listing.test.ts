@@ -1,17 +1,17 @@
-import { describeGraph } from '@repo/engine'
-import { graphMarkdown } from '@repo/engine/testing'
-import { createLogger } from '@repo/kit'
-import { describe, expect, it } from 'vitest'
+import { describeGraph } from '@repo/engine';
+import { graphMarkdown } from '@repo/engine/testing';
+import { createLogger } from '@repo/kit';
+import { describe, expect, it } from 'vitest';
 
-import type { WriteConfig } from '../src/config'
+import type { WriteConfig } from '../src/config';
 
-import { loadConfig } from '../src/config'
-import { declareResolver } from '../src/graph'
-import { resolverAccount, resolverKernel } from '../src/kernel'
+import { loadConfig } from '../src/config';
+import { declareResolver } from '../src/graph';
+import { resolverAccount, resolverKernel } from '../src/kernel';
 
 const unused = () => {
-  throw new Error('declaring the graph runs nothing')
-}
+  throw new Error('declaring the graph runs nothing');
+};
 
 /** A writer's environment on Base, with placeholders for its secrets. */
 const WRITER_ENV = {
@@ -26,18 +26,18 @@ const WRITER_ENV = {
   KERNEL_STATE_DIR: '/nonexistent',
   JOURNAL_RUN_CAP_BYTES: '1073741824',
   BUILD_REVISION: '0d58dd8e5',
-  BUILD_IMAGE_TAG: 'test'
-}
+  BUILD_IMAGE_TAG: 'test',
+};
 
 /**
  * The graph `src/index.ts` starts in write mode, from the same config, with its reads and callbacks
  * stubbed; backoff and reservations are placeholders, since neither reaches the description.
  */
 const declared = () => {
-  const config = loadConfig(WRITER_ENV)
-  const mode = config.mode as WriteConfig
-  const logger = createLogger('error', { env: {} })
-  const kernel = resolverKernel({ config, mode, account: resolverAccount(mode), logger })
+  const config = loadConfig(WRITER_ENV);
+  const mode = config.mode as WriteConfig;
+  const logger = createLogger('error', { env: {} });
+  const kernel = resolverKernel({ config, mode, account: resolverAccount(mode), logger });
   return declareResolver({
     kernel: kernel.live,
     scan: {
@@ -45,7 +45,7 @@ const declared = () => {
       getBook: unused,
       simulate: unused,
       maxMatches: config.maxMatches,
-      minimumProfit: config.minimumProfit
+      minimumProfit: config.minimumProfit,
     },
     resolver: config.resolver,
     scanIntervalMs: config.scanIntervalMs,
@@ -54,9 +54,9 @@ const declared = () => {
     backoff: { baseBlocks: 1, maxBlocks: 1 },
     runId: 'run',
     maxReservations: 1,
-    logger
-  }).graph
-}
+    logger,
+  }).graph;
+};
 
 describe('the resolver graph', () => {
   it('is the one GRAPH.md lists', async () => {
@@ -64,8 +64,8 @@ describe('the resolver graph', () => {
       graphMarkdown(describeGraph(declared()), {
         declaration: './src/graph.ts',
         fixture: './test/graph-listing.test.ts',
-        spec: '../../framework/engine/SPEC.md'
-      })
-    ).toMatchFileSnapshot('../GRAPH.md')
-  })
-})
+        spec: '../../framework/engine/SPEC.md',
+      }),
+    ).toMatchFileSnapshot('../GRAPH.md');
+  });
+});

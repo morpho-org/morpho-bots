@@ -1,18 +1,18 @@
 /** One page of a cursor-paginated list response: the rows plus the next cursor (`null` = last page). */
-export type CursorPage<T> = { cursor: string | null; data: readonly T[] }
+export type CursorPage<T> = { cursor: string | null; data: readonly T[] };
 
 /** Fetches one page given the previous page's cursor; `null` requests the first page. */
-export type FetchPage<T> = (cursor: string | null) => Promise<CursorPage<T>>
+export type FetchPage<T> = (cursor: string | null) => Promise<CursorPage<T>>;
 
 /** Outcome of a {@link collectPages} walk. `truncated` is the only signal that rows are missing. */
 export type CollectedPages<T> = {
   /** Every row returned, in page order. Not de-duplicated — that needs the row shape. */
-  rows: T[]
+  rows: T[];
   /** Pages actually fetched, always at least 1. */
-  pages: number
+  pages: number;
   /** `true` when the walk stopped at `maxPages` with a cursor still outstanding. */
-  truncated: boolean
-}
+  truncated: boolean;
+};
 
 /**
  * Walks every page of a cursor-paginated endpoint and returns the concatenated rows.
@@ -39,19 +39,19 @@ export type CollectedPages<T> = {
  */
 export const collectPages = async <T>(
   fetchPage: FetchPage<T>,
-  options: { maxPages: number }
+  options: { maxPages: number },
 ): Promise<CollectedPages<T>> => {
-  const rows: T[] = []
-  let cursor: string | null = null
-  let pages = 0
+  const rows: T[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
 
   do {
-    const page: CursorPage<T> = await fetchPage(cursor)
-    pages += 1
-    rows.push(...page.data)
-    cursor = page.cursor
-    if (cursor && pages >= options.maxPages) return { rows, pages, truncated: true }
-  } while (cursor)
+    const page: CursorPage<T> = await fetchPage(cursor);
+    pages += 1;
+    rows.push(...page.data);
+    cursor = page.cursor;
+    if (cursor && pages >= options.maxPages) return { rows, pages, truncated: true };
+  } while (cursor);
 
-  return { rows, pages, truncated: false }
-}
+  return { rows, pages, truncated: false };
+};

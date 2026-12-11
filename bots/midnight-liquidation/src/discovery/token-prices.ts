@@ -1,25 +1,25 @@
-import type { Logger } from '@repo/kit'
-import type { Address } from 'viem'
+import type { Logger } from '@repo/kit';
+import type { Address } from 'viem';
 
-import { morphoApiClientOptions } from '@repo/kit'
-import { delay, fetchWithRetry, mulDivDown, tryCatch } from '@repo/utils'
-import createClient from 'openapi-fetch'
-import { getAddress, isAddress, parseUnits } from 'viem'
+import { morphoApiClientOptions } from '@repo/kit';
+import { delay, fetchWithRetry, mulDivDown, tryCatch } from '@repo/utils';
+import createClient from 'openapi-fetch';
+import { getAddress, isAddress, parseUnits } from 'viem';
 
-import type { paths } from '../generated/markets-api'
+import type { paths } from '../generated/markets-api';
 
-import { LIQUIDATION_CANDIDATES_PATH } from './borrowers'
+import { LIQUIDATION_CANDIDATES_PATH } from './borrowers';
 
 /** The `fetch` shape `openapi-fetch` calls — a single `Request`. The global `fetch` satisfies it. */
-type FetchLike = (request: Request) => Promise<Response>
+type FetchLike = (request: Request) => Promise<Response>;
 
-const REQUEST_TIMEOUT_MS = 5_000
+const REQUEST_TIMEOUT_MS = 5_000;
 
 /**
  * Fixed-point scale for USD figures: `1e8`, the scale the venue selector's USD ladder reads
  * (`USD_LADDER_PRICE_DECIMALS` in `@repo/swaps`).
  */
-export const USD_PRICE_SCALE_DECIMALS = 8
+export const USD_PRICE_SCALE_DECIMALS = 8;
 
 /**
  * The tokens operation path — a literal key of the generated {@link paths}, so `client.GET(PATH)` is
@@ -27,7 +27,7 @@ export const USD_PRICE_SCALE_DECIMALS = 8
  * URL is derived from the configured candidates URL rather than a second env var: pointing the bot at
  * a staging host moves both endpoints together.
  */
-const PATH = '/markets/midnight/tokens'
+const PATH = '/markets/midnight/tokens';
 
 /**
  * The path prefix a gateway may mount the API under, recovered from the configured CANDIDATES url —
@@ -37,25 +37,25 @@ const PATH = '/markets/midnight/tokens'
 const gatewayPrefix = (url: URL): string =>
   url.pathname.endsWith(LIQUIDATION_CANDIDATES_PATH)
     ? url.pathname.slice(0, -LIQUIDATION_CANDIDATES_PATH.length)
-    : ''
+    : '';
 
 /** A token's price, normalized once at the API boundary so no float arithmetic survives it. */
-export type PricedToken = Readonly<{ priceE8: bigint; decimals: number }>
+export type PricedToken = Readonly<{ priceE8: bigint; decimals: number }>;
 
 /** Every usable price in one snapshot, by checksummed token address. */
-export type PriceTable = Readonly<Record<Address, PricedToken>>
+export type PriceTable = Readonly<Record<Address, PricedToken>>;
 
 /**
  * USD value of `units` of `token` in `table`, scaled by `10 ** USD_PRICE_SCALE_DECIMALS`; `null` when
  * the token is unpriced, which means unrankable, never worthless.
  */
 export const usdValueIn = (table: PriceTable, token: Address, units: bigint): bigint | null =>
-  usdValueOf(table[getAddress(token)], units)
+  usdValueOf(table[getAddress(token)], units);
 
 /** USD value of `units` at `price`, scaled as {@link usdValueIn}; `null` without a price. */
 export const usdValueOf = (price: PricedToken | undefined, units: bigint): bigint | null =>
   // oxlint-disable-next-line repo/no-pow10-bigint
-  price ? mulDivDown(units, price.priceE8, 10n ** BigInt(price.decimals)) : null
+  price ? mulDivDown(units, price.priceE8, 10n ** BigInt(price.decimals)) : null;
 
 type TokenPriceSource = {
   /**
@@ -68,7 +68,7 @@ type TokenPriceSource = {
    * than treating them as zero-value. The price is the API's latest indexed value with no freshness
    * guarantee, so beyond ranking it only bounds what a liquidation spends on gas (see `prepare.ts`).
    */
-  usdValueOf: (token: Address, loanUnits: bigint) => bigint | null
+  usdValueOf: (token: Address, loanUnits: bigint) => bigint | null;
   /**
    * USD price of ONE WHOLE `token`, scaled by `10 ** USD_PRICE_SCALE_DECIMALS`; `null` on the same
    * terms as {@link TokenPriceSource.usdValueOf}, whose per-unit form this is.
@@ -78,29 +78,29 @@ type TokenPriceSource = {
    * ladder's denomination hangs off it: an RPC blip there would leave a pair cold instead of falling
    * back to the whole-token ladder.
    */
-  usdPriceOf: (token: Address) => bigint | null
+  usdPriceOf: (token: Address) => bigint | null;
   /**
    * Refetches the snapshot. **Contractually non-throwing**: an API failure is reported as
    * `prices.refresh_failed` and the previous snapshot is retained, because ranking degrades to
    * discovery order rather than failing closed. Callers therefore never need to handle a rejection.
    */
-  refresh: () => Promise<void>
+  refresh: () => Promise<void>;
   /** The last snapshot, for {@link usdValueIn}. */
-  table: () => PriceTable
-  snapshot: () => { source: string; tokens: number; updatedAt: number | null }
-}
+  table: () => PriceTable;
+  snapshot: () => { source: string; tokens: number; updatedAt: number | null };
+};
 
 // Convert via fixed decimal text so viem doesn't see exponent notation or a float
 // multiplication. A value rounded to zero is unpriced, not a zero valuation.
 const toPriceE8 = (usd: number): bigint | null => {
-  if (!Number.isFinite(usd) || usd <= 0) return null
-  const scaled = parseUnits(usd.toFixed(USD_PRICE_SCALE_DECIMALS), USD_PRICE_SCALE_DECIMALS)
-  return scaled > 0n ? scaled : null
-}
+  if (!Number.isFinite(usd) || usd <= 0) return null;
+  const scaled = parseUnits(usd.toFixed(USD_PRICE_SCALE_DECIMALS), USD_PRICE_SCALE_DECIMALS);
+  return scaled > 0n ? scaled : null;
+};
 
 // ERC-20 decimals are nullable in the spec and unbounded in principle; 36 is far above any real token
 // and keeps `10n ** decimals` from becoming an absurd bigint on a malformed row.
-const MAX_TOKEN_DECIMALS = 36
+const MAX_TOKEN_DECIMALS = 36;
 
 /**
  * Builds a {@link TokenPriceSource} over `GET /markets/midnight/tokens`, via a typed `openapi-fetch`
@@ -119,73 +119,73 @@ const MAX_TOKEN_DECIMALS = 36
  */
 export const createTokenPriceSource = (deps: {
   /** The configured liquidation-candidates URL; only its base is used. */
-  apiUrl: string
-  apiKey: string | undefined
-  chainId: number
-  logger: Logger
-  fetchImpl?: FetchLike
-  sleep?: (ms: number) => Promise<void>
-  now?: () => number
+  apiUrl: string;
+  apiKey: string | undefined;
+  chainId: number;
+  logger: Logger;
+  fetchImpl?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }): TokenPriceSource => {
-  const sleep = deps.sleep ?? delay
-  const now = deps.now ?? (() => Date.now())
-  const url = new URL(deps.apiUrl)
-  const prefix = gatewayPrefix(url)
-  const baseUrl = `${url.origin}${prefix}`
+  const sleep = deps.sleep ?? delay;
+  const now = deps.now ?? (() => Date.now());
+  const url = new URL(deps.apiUrl);
+  const prefix = gatewayPrefix(url);
+  const baseUrl = `${url.origin}${prefix}`;
   const client = createClient<paths>({
     fetch: deps.fetchImpl ?? fetch,
-    ...morphoApiClientOptions(baseUrl, deps.apiKey)
-  })
+    ...morphoApiClientOptions(baseUrl, deps.apiKey),
+  });
   // Host + path only; the query string is excluded so nothing can ride along into a log line.
-  const source = `${url.host}${prefix}${PATH}`
+  const source = `${url.host}${prefix}${PATH}`;
 
   // Last-known-good: replaced only by a fully-successful refresh. Keyed by checksummed address so a
   // lookup cannot miss on casing.
-  let priced = new Map<Address, PricedToken>()
-  let table: PriceTable = {}
-  let updatedAt: number | null = null
+  let priced = new Map<Address, PricedToken>();
+  let table: PriceTable = {};
+  let updatedAt: number | null = null;
 
   const fetchTokens = async () => {
     const body = await fetchWithRetry(
       () =>
         client.GET(PATH, {
           params: { query: { chain_ids: [deps.chainId] } },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         }),
-      { label: 'tokens', sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
-    )
-    return Array.isArray(body.data) ? body.data : []
-  }
+      { label: 'tokens', sleep, maxWaitMs: REQUEST_TIMEOUT_MS },
+    );
+    return Array.isArray(body.data) ? body.data : [];
+  };
 
   const refresh = async () => {
     // Validation runs strictly AFTER the fetch: `fetchWithRetry` treats every throw from its callback
     // as retryable, so a parse error inside it would be retried as though it were a network blip.
-    const fetched = await tryCatch(fetchTokens())
+    const fetched = await tryCatch(fetchTokens());
     if (fetched.error) {
       deps.logger.warn('prices.refresh_failed', {
         chainId: deps.chainId,
-        source
-      })
-      return
+        source,
+      });
+      return;
     }
 
-    const next = new Map<Address, PricedToken>()
+    const next = new Map<Address, PricedToken>();
     for (const token of fetched.data) {
-      if (token.chain_id !== deps.chainId) continue
+      if (token.chain_id !== deps.chainId) continue;
       if (typeof token.address !== 'string' || !isAddress(token.address, { strict: false }))
-        continue
-      const { decimals } = token
+        continue;
+      const { decimals } = token;
       if (
         typeof decimals !== 'number' ||
         !Number.isInteger(decimals) ||
         decimals < 0 ||
         decimals > MAX_TOKEN_DECIMALS
       ) {
-        continue
+        continue;
       }
-      const priceE8 = token.price ? toPriceE8(token.price.usd) : null
-      if (priceE8 === null) continue
-      next.set(getAddress(token.address), { priceE8, decimals })
+      const priceE8 = token.price ? toPriceE8(token.price.usd) : null;
+      if (priceE8 === null) continue;
+      next.set(getAddress(token.address), { priceE8, decimals });
     }
 
     // A successful-but-empty response is not a transient failure, so it legitimately replaces
@@ -196,20 +196,20 @@ export const createTokenPriceSource = (deps: {
         chainId: deps.chainId,
         source,
         previous: priced.size,
-        detail: 'tokens source returned zero usable prices where it previously returned some'
-      })
+        detail: 'tokens source returned zero usable prices where it previously returned some',
+      });
     }
-    priced = next
-    table = Object.fromEntries(next)
-    updatedAt = now()
-    deps.logger.info('prices.tokens', { chainId: deps.chainId, source, tokens: priced.size })
-  }
+    priced = next;
+    table = Object.fromEntries(next);
+    updatedAt = now();
+    deps.logger.info('prices.tokens', { chainId: deps.chainId, source, tokens: priced.size });
+  };
 
   return {
     usdValueOf: (token, loanUnits) => usdValueIn(table, token, loanUnits),
-    usdPriceOf: token => priced.get(getAddress(token))?.priceE8 ?? null,
+    usdPriceOf: (token) => priced.get(getAddress(token))?.priceE8 ?? null,
     refresh,
     table: () => table,
-    snapshot: () => ({ source, tokens: priced.size, updatedAt })
-  }
-}
+    snapshot: () => ({ source, tokens: priced.size, updatedAt }),
+  };
+};

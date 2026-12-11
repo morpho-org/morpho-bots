@@ -1,23 +1,23 @@
-import type { Address } from 'viem'
+import type { Address } from 'viem';
 
-import { MathLib } from '@morpho-org/blue-sdk'
+import { MathLib } from '@morpho-org/blue-sdk';
 
-import type { Strategy } from './strategy'
+import type { Strategy } from './strategy';
 
-import { getUtilization, MAX_TARGET_UTILIZATION, wadToBips } from '../math'
-import { createReconciler } from './reconcile'
+import { getUtilization, MAX_TARGET_UTILIZATION, wadToBips } from '../math';
+import { createReconciler } from './reconcile';
 
 type EqualizeUtilizationsConfig = {
   /** WAD-scaled cap scale factor (e.g. 99.99% as 0.9999e18). */
-  capBufferWad: bigint
+  capBufferWad: bigint;
   /**
    * Firing threshold (bips): at least one emitted leg must move its market's utilization by more
    * than this.
    */
-  minUtilizationDeltaBips: (vault: Address) => number
-}
+  minUtilizationDeltaBips: (vault: Address) => number;
+};
 
-const { min, wDivDown } = MathLib
+const { min, wDivDown } = MathLib;
 
 /**
  * Converges every non-idle market toward the vault-wide average utilization
@@ -34,26 +34,26 @@ export const createEqualizeUtilizationsStrategy = (config: EqualizeUtilizationsC
   createReconciler({
     capBufferWad: config.capBufferWad,
     idle: 'ignore',
-    classifierFor: vaultData => {
-      const marketsData = vaultData.marketsData.filter(marketData => !marketData.isIdle)
-      const totalSupply = marketsData.reduce((acc, m) => acc + m.state.totalSupplyAssets, 0n)
-      const totalBorrow = marketsData.reduce((acc, m) => acc + m.state.totalBorrowAssets, 0n)
+    classifierFor: (vaultData) => {
+      const marketsData = vaultData.marketsData.filter((marketData) => !marketData.isIdle);
+      const totalSupply = marketsData.reduce((acc, m) => acc + m.state.totalSupplyAssets, 0n);
+      const totalBorrow = marketsData.reduce((acc, m) => acc + m.state.totalBorrowAssets, 0n);
       // Nothing supplied or nothing borrowed anywhere — every market already sits at the (degenerate)
       // target, and the per-market target math below would divide by zero.
-      if (totalSupply === 0n || totalBorrow === 0n) return () => undefined
+      if (totalSupply === 0n || totalBorrow === 0n) return () => undefined;
 
-      const minUtilizationDeltaBips = config.minUtilizationDeltaBips(vaultData.vaultAddress)
-      const rawTarget = wDivDown(totalBorrow, totalSupply)
-      const targetUtilization = min(rawTarget, MAX_TARGET_UTILIZATION)
+      const minUtilizationDeltaBips = config.minUtilizationDeltaBips(vaultData.vaultAddress);
+      const rawTarget = wDivDown(totalBorrow, totalSupply);
+      const targetUtilization = min(rawTarget, MAX_TARGET_UTILIZATION);
 
-      return marketData => {
-        const utilization = getUtilization(marketData.state)
+      return (marketData) => {
+        const utilization = getUtilization(marketData.state);
         return {
           targetUtilization,
           intent: utilization > rawTarget ? 'deposit' : 'withdraw',
-          clearsMinDelta: utilizationAfter =>
-            Math.abs(wadToBips(utilization - utilizationAfter)) > minUtilizationDeltaBips
-        }
-      }
-    }
-  })
+          clearsMinDelta: (utilizationAfter) =>
+            Math.abs(wadToBips(utilization - utilizationAfter)) > minUtilizationDeltaBips,
+        };
+      };
+    },
+  });

@@ -1,7 +1,7 @@
-import type { LiquidationPlan } from '../sizing/plan'
+import type { LiquidationPlan } from '../sizing/plan';
 
-import { ORACLE_PRICE_SCALE } from '../constants'
-import { mulDivDown } from '../sizing/math'
+import { ORACLE_PRICE_SCALE } from '../constants';
+import { mulDivDown } from '../sizing/math';
 
 /**
  * The loan-token amount the swap is expected to produce, valued at the fresh oracle price the plan
@@ -20,7 +20,7 @@ import { mulDivDown } from '../sizing/math'
  * from it, and an aggregator's quoted output is checked against it.
  */
 export function expectedLoanOut(
-  plan: Pick<LiquidationPlan, 'impliedSeizedAssets' | 'oraclePrice'>
+  plan: Pick<LiquidationPlan, 'impliedSeizedAssets' | 'oraclePrice'>,
 ): bigint {
-  return mulDivDown(plan.impliedSeizedAssets, plan.oraclePrice, ORACLE_PRICE_SCALE)
+  return mulDivDown(plan.impliedSeizedAssets, plan.oraclePrice, ORACLE_PRICE_SCALE);
 }

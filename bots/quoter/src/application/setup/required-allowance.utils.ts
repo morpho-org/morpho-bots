@@ -1,19 +1,19 @@
-import { bigintMin } from '@repo/utils'
+import { bigintMin } from '@repo/utils';
 
-import type { LadderConfig } from '../../domain/ladder'
-import type { BootstrapConfig } from '../../domain/position-bootstrap'
+import type { LadderConfig } from '../../domain/ladder';
+import type { BootstrapConfig } from '../../domain/position-bootstrap';
 
-import { ladderDeskKey } from '../../domain/ladder-desk'
+import { ladderDeskKey } from '../../domain/ladder-desk';
 
-const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right)
+const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right);
 
 const cappedTotal = (cash: readonly bigint[], caps: readonly bigint[]) =>
   caps.length === 0
     ? 0n
     : bigintMin(
         cash.reduce((sum, amount) => sum + amount, 0n),
-        caps.reduce(bigintMax)
-      )
+        caps.reduce(bigintMax),
+      );
 
 /** Configured ladder and bootstrap markets whose cash-side exposure bounds the approval floor. */
 type RequiredAllowanceInputs = {
@@ -25,13 +25,13 @@ type RequiredAllowanceInputs = {
     | 'targetMarketExposureAssets'
     | 'maximumTotalExposureAssets'
     | 'sharedLendBudget'
-  >[]
+  >[];
   /** Bootstrap markets; each offer spends allowance up to its market exposure cap. */
   bootstrap: readonly Pick<
     BootstrapConfig,
     'marketId' | 'offerSize' | 'creditTarget' | 'maximumMarketExposure' | 'maximumTotalExposure'
-  >[]
-}
+  >[];
+};
 
 /**
  * Computes the loan-asset allowance that funds one full deployment of configured buy exposure.
@@ -52,45 +52,45 @@ export const calculateRequiredAllowance = (inputs: RequiredAllowanceInputs): big
   const contributions = new Map<
     string,
     { cash: bigint[]; marketCaps: bigint[]; totalCap: bigint }
-  >()
+  >();
   const add = (
     key: string,
     cash: bigint,
-    { marketCap, totalCap }: { marketCap: bigint; totalCap: bigint }
+    { marketCap, totalCap }: { marketCap: bigint; totalCap: bigint },
   ) => {
-    const entry = contributions.get(key) ?? { cash: [], marketCaps: [], totalCap }
-    entry.cash.push(cash)
-    entry.marketCaps.push(marketCap)
-    entry.totalCap = bigintMax(entry.totalCap, totalCap)
-    contributions.set(key, entry)
-  }
-  const members = inputs.ladder.filter(market => market.sharedLendBudget)
-  const [member] = members
+    const entry = contributions.get(key) ?? { cash: [], marketCaps: [], totalCap };
+    entry.cash.push(cash);
+    entry.marketCaps.push(marketCap);
+    entry.totalCap = bigintMax(entry.totalCap, totalCap);
+    contributions.set(key, entry);
+  };
+  const members = inputs.ladder.filter((market) => market.sharedLendBudget);
+  const [member] = members;
   if (member !== undefined) {
-    const marketCap = members.map(market => market.targetMarketExposureAssets).reduce(bigintMax)
+    const marketCap = members.map((market) => market.targetMarketExposureAssets).reduce(bigintMax);
     add(
-      ladderDeskKey(members.map(market => market.marketId)),
+      ladderDeskKey(members.map((market) => market.marketId)),
       bigintMin(member.higherRateBudgetAssets, marketCap),
-      { marketCap, totalCap: member.maximumTotalExposureAssets }
-    )
+      { marketCap, totalCap: member.maximumTotalExposureAssets },
+    );
   }
-  for (const market of inputs.ladder.filter(market => !market.sharedLendBudget)) {
+  for (const market of inputs.ladder.filter((market) => !market.sharedLendBudget)) {
     add(
       market.marketId,
       bigintMin(market.higherRateBudgetAssets, market.targetMarketExposureAssets),
-      { marketCap: market.targetMarketExposureAssets, totalCap: market.maximumTotalExposureAssets }
-    )
+      { marketCap: market.targetMarketExposureAssets, totalCap: market.maximumTotalExposureAssets },
+    );
   }
   for (const market of inputs.bootstrap) {
     add(
       market.marketId,
       bigintMin(bigintMin(market.offerSize, market.creditTarget), market.maximumMarketExposure),
-      { marketCap: market.maximumMarketExposure, totalCap: market.maximumTotalExposure }
-    )
+      { marketCap: market.maximumMarketExposure, totalCap: market.maximumTotalExposure },
+    );
   }
-  const markets = [...contributions.values()]
+  const markets = [...contributions.values()];
   return cappedTotal(
-    markets.map(market => cappedTotal(market.cash, market.marketCaps)),
-    markets.map(market => market.totalCap)
-  )
-}
+    markets.map((market) => cappedTotal(market.cash, market.marketCaps)),
+    markets.map((market) => market.totalCap),
+  );
+};

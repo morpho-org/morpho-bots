@@ -1,13 +1,13 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import { ExecutorEncoder } from 'executooor-viem'
-import { encodeFunctionData, erc20Abi, getAddress, isAddressEqual } from 'viem'
+import { ExecutorEncoder } from 'executooor-viem';
+import { encodeFunctionData, erc20Abi, getAddress, isAddressEqual } from 'viem';
 
-import type { SwapStep } from '../types'
+import type { SwapStep } from '../types';
 
 // `approve(spender, amount)` / `transfer(recipient, amount)`: the amount word sits at byte offset
 // 4 (selector) + 32 (the address word).
-const ERC20_AMOUNT_OFFSET = 36n
+const ERC20_AMOUNT_OFFSET = 36n;
 
 /**
  * A self-referential placeholder: at exec time the Executor staticcalls `asset.balanceOf(executor)`
@@ -21,8 +21,8 @@ function balanceOfPlaceholder(asset: Address, executor: Address, amountOffset: b
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [executor] }),
     offset: amountOffset,
     length: 32n,
-    resOffset: 0n
-  }
+    resOffset: 0n,
+  };
 }
 
 /**
@@ -36,8 +36,8 @@ export function skimCall(asset: Address, recipient: Address, executor: Address):
     0n,
     encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [recipient, 0n] }),
     undefined,
-    [balanceOfPlaceholder(asset, executor, ERC20_AMOUNT_OFFSET)]
-  )
+    [balanceOfPlaceholder(asset, executor, ERC20_AMOUNT_OFFSET)],
+  );
 }
 
 /**
@@ -52,16 +52,16 @@ export function approvePair(token: Address, spender: Address, executor: Address)
     ExecutorEncoder.buildCall(
       token,
       0n,
-      encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 0n] })
+      encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 0n] }),
     ),
     ExecutorEncoder.buildCall(
       token,
       0n,
       encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, 0n] }),
       undefined,
-      [balanceOfPlaceholder(token, executor, ERC20_AMOUNT_OFFSET)]
-    )
-  ]
+      [balanceOfPlaceholder(token, executor, ERC20_AMOUNT_OFFSET)],
+    ),
+  ];
 }
 
 /**
@@ -78,10 +78,10 @@ export function stepCalls(step: SwapStep, executor: Address): Hex[] {
     ...(step.approvalSpender ? approvePair(step.tokenIn, step.approvalSpender, executor) : []),
     step.amountIn.source === 'balance'
       ? ExecutorEncoder.buildCall(step.target, step.value, step.callData, undefined, [
-          balanceOfPlaceholder(step.tokenIn, executor, step.amountIn.offset)
+          balanceOfPlaceholder(step.tokenIn, executor, step.amountIn.offset),
         ])
-      : ExecutorEncoder.buildCall(step.target, step.value, step.callData)
-  ]
+      : ExecutorEncoder.buildCall(step.target, step.value, step.callData),
+  ];
 }
 
 /**
@@ -91,18 +91,18 @@ export function stepCalls(step: SwapStep, executor: Address): Hex[] {
  */
 export function intermediateTokens(
   steps: readonly SwapStep[],
-  exclude: readonly Address[]
+  exclude: readonly Address[],
 ): Address[] {
-  const seen = new Set<string>()
-  const intermediates: Address[] = []
+  const seen = new Set<string>();
+  const intermediates: Address[] = [];
   for (const step of steps) {
-    if (exclude.some(token => isAddressEqual(token, step.tokenOut))) continue
-    const key = getAddress(step.tokenOut)
-    if (seen.has(key)) continue
-    seen.add(key)
-    intermediates.push(step.tokenOut)
+    if (exclude.some((token) => isAddressEqual(token, step.tokenOut))) continue;
+    const key = getAddress(step.tokenOut);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    intermediates.push(step.tokenOut);
   }
-  return intermediates
+  return intermediates;
 }
 
 /**
@@ -118,17 +118,17 @@ export function intermediateTokens(
  * Callers place this AFTER the protocol call that pulls the repay, since it drains whatever is left.
  */
 export const sweepCalls = (args: {
-  loanToken: Address
-  collateralToken: Address
-  steps: readonly SwapStep[]
-  recipient: Address
-  executor: Address
+  loanToken: Address;
+  collateralToken: Address;
+  steps: readonly SwapStep[];
+  recipient: Address;
+  executor: Address;
 }): Hex[] => {
-  const { loanToken, collateralToken, steps, recipient, executor } = args
+  const { loanToken, collateralToken, steps, recipient, executor } = args;
   const marketTokens = isAddressEqual(loanToken, collateralToken)
     ? [loanToken]
-    : [loanToken, collateralToken]
-  return [...marketTokens, ...intermediateTokens(steps, marketTokens)].map(token =>
-    skimCall(token, recipient, executor)
-  )
-}
+    : [loanToken, collateralToken];
+  return [...marketTokens, ...intermediateTokens(steps, marketTokens)].map((token) =>
+    skimCall(token, recipient, executor),
+  );
+};

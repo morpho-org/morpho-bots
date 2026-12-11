@@ -1,23 +1,23 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
 /** Inputs required to derive replacement-aware ladder inventory capacities. */
 type LadderCapacityParameters = {
-  marketId: Hex
-  balance: bigint
-  walletBalance?: bigint
-  currentCredit: bigint
-  otherMarketCredit: bigint
-  creditSaleCapacityAssets: bigint
-  targetMarketExposureAssets: bigint
-  maximumTotalExposureAssets: bigint
+  marketId: Hex;
+  balance: bigint;
+  walletBalance?: bigint;
+  currentCredit: bigint;
+  otherMarketCredit: bigint;
+  creditSaleCapacityAssets: bigint;
+  targetMarketExposureAssets: bigint;
+  maximumTotalExposureAssets: bigint;
   /** `assets` is a group's remaining face exposure, `cashAssets` the most cash it can still pay. */
   reservations: readonly {
-    id: Hex
-    marketIds: readonly Hex[]
-    assets: bigint
-    cashAssets: bigint
-  }[]
-}
+    id: Hex;
+    marketIds: readonly Hex[];
+    assets: bigint;
+    cashAssets: bigint;
+  }[];
+};
 
 /**
  * Derives market and aggregate ladder capacity without double-reserving replaced groups.
@@ -34,30 +34,30 @@ type LadderCapacityParameters = {
  * reported as `cashBalanceAssets`, defaulting to `balance` when omitted.
  */
 export const calculateLadderCapacities = (parameters: LadderCapacityParameters) => {
-  const reserved = parameters.reservations.reduce((sum, item) => sum + item.assets, 0n)
+  const reserved = parameters.reservations.reduce((sum, item) => sum + item.assets, 0n);
   const marketReserved = parameters.reservations
-    .filter(item => item.marketIds.includes(parameters.marketId))
-    .reduce((sum, item) => sum + item.assets, 0n)
-  const reservedCash = parameters.reservations.reduce((sum, item) => sum + item.cashAssets, 0n)
-  const unreservedCash = parameters.balance > reservedCash ? parameters.balance - reservedCash : 0n
-  const currentExposure = parameters.currentCredit + parameters.otherMarketCredit + reserved
+    .filter((item) => item.marketIds.includes(parameters.marketId))
+    .reduce((sum, item) => sum + item.assets, 0n);
+  const reservedCash = parameters.reservations.reduce((sum, item) => sum + item.cashAssets, 0n);
+  const unreservedCash = parameters.balance > reservedCash ? parameters.balance - reservedCash : 0n;
+  const currentExposure = parameters.currentCredit + parameters.otherMarketCredit + reserved;
   const totalLendRoom =
     parameters.maximumTotalExposureAssets > currentExposure
       ? parameters.maximumTotalExposureAssets - currentExposure
-      : 0n
-  const currentMarketExposure = parameters.currentCredit + marketReserved
+      : 0n;
+  const currentMarketExposure = parameters.currentCredit + marketReserved;
   const marketLendRoom =
     parameters.targetMarketExposureAssets > currentMarketExposure
       ? parameters.targetMarketExposureAssets - currentMarketExposure
-      : 0n
-  const lendRoom = totalLendRoom < marketLendRoom ? totalLendRoom : marketLendRoom
-  const cash = unreservedCash < lendRoom ? unreservedCash : lendRoom
+      : 0n;
+  const lendRoom = totalLendRoom < marketLendRoom ? totalLendRoom : marketLendRoom;
+  const cash = unreservedCash < lendRoom ? unreservedCash : lendRoom;
   const credit =
     parameters.currentCredit < parameters.creditSaleCapacityAssets
       ? parameters.currentCredit
-      : parameters.creditSaleCapacityAssets
-  const market = cash + credit
-  const total = totalLendRoom + credit
+      : parameters.creditSaleCapacityAssets;
+  const market = cash + credit;
+  const total = totalLendRoom + credit;
   return {
     lowerRateCapacityAssets: credit,
     higherRateCapacityAssets: cash,
@@ -67,6 +67,6 @@ export const calculateLadderCapacities = (parameters: LadderCapacityParameters) 
     creditAssets: parameters.currentCredit,
     otherMarketCreditAssets: parameters.otherMarketCredit,
     reservedAssets: reserved,
-    marketReservedAssets: marketReserved
-  }
-}
+    marketReservedAssets: marketReserved,
+  };
+};

@@ -5,15 +5,15 @@ export class BundleFailedError extends Error {
    * @param detail - Bundler-reported reason for the failure.
    */
   constructor(readonly detail: string) {
-    super(`Bundle failed: ${detail}`)
-    this.name = 'BundleFailedError'
+    super(`Bundle failed: ${detail}`);
+    this.name = 'BundleFailedError';
   }
 }
 
 /** Raised when the lens probe's environment is missing or malformed — the script must fail loud. */
 export class InvalidProbeConfigError extends Error {
   constructor(message: string) {
-    super(message)
-    this.name = 'InvalidProbeConfigError'
+    super(message);
+    this.name = 'InvalidProbeConfigError';
   }
 }

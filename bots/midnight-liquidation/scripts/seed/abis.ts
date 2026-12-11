@@ -3,8 +3,8 @@
 // the same WETH-wrap → oracle-read → Uniswap-swap steps, so the ABIs live here to avoid divergence.
 
 export const WETH_ABI = [
-  { type: 'function', name: 'deposit', stateMutability: 'payable', inputs: [], outputs: [] }
-] as const
+  { type: 'function', name: 'deposit', stateMutability: 'payable', inputs: [], outputs: [] },
+] as const;
 
 export const ORACLE_ABI = [
   {
@@ -12,9 +12,9 @@ export const ORACLE_ABI = [
     name: 'price',
     stateMutability: 'view',
     inputs: [],
-    outputs: [{ type: 'uint256' }]
-  }
-] as const
+    outputs: [{ type: 'uint256' }],
+  },
+] as const;
 
 // Uniswap `SwapRouter02` exactInputSingle (no `deadline`); same shape the bot's swap encoder uses.
 export const SWAP_ROUTER_ABI = [
@@ -33,10 +33,10 @@ export const SWAP_ROUTER_ABI = [
           { name: 'recipient', type: 'address' },
           { name: 'amountIn', type: 'uint256' },
           { name: 'amountOutMinimum', type: 'uint256' },
-          { name: 'sqrtPriceLimitX96', type: 'uint160' }
-        ]
-      }
+          { name: 'sqrtPriceLimitX96', type: 'uint160' },
+        ],
+      },
     ],
-    outputs: [{ name: 'amountOut', type: 'uint256' }]
-  }
-] as const
+    outputs: [{ name: 'amountOut', type: 'uint256' }],
+  },
+] as const;

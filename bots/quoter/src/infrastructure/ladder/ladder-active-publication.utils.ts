@@ -1,25 +1,25 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import type { LadderGroupConsumption } from '../../application/ladder/ladder-verbose'
-import type { LadderQuoteSet, LadderRung } from '../../domain/ladder'
-import type { MakerOfferGroup } from '../provider/offer-groups.utils'
-import type { OwnedLadderPublication } from './ladder-group-ownership.utils'
+import type { LadderGroupConsumption } from '../../application/ladder/ladder-verbose';
+import type { LadderQuoteSet, LadderRung } from '../../domain/ladder';
+import type { MakerOfferGroup } from '../provider/offer-groups.utils';
+import type { OwnedLadderPublication } from './ladder-group-ownership.utils';
 
-import { isGroupClosed, remainingCap } from '../../domain/offer-cap'
-import { durableLadderGroups, fundsMarket, LADDER_COMPONENT } from './ladder-group-ownership.utils'
+import { isGroupClosed, remainingCap } from '../../domain/offer-cap';
+import { durableLadderGroups, fundsMarket, LADDER_COMPONENT } from './ladder-group-ownership.utils';
 
 const distinctIndexedGroups = (groups: readonly MakerOfferGroup[]) =>
-  new Map(groups.map(group => [group.id, group]))
+  new Map(groups.map((group) => [group.id, group]));
 
 const scaleRungs = (rungs: readonly LadderRung[], assets: bigint): LadderRung[] => {
-  const total = rungs.reduce((sum, rung) => sum + rung.assets, 0n)
-  if (total === 0n || assets === 0n) return []
-  const scaled = rungs.map(rung => ({ ...rung, assets: (assets * rung.assets) / total }))
-  const allocated = scaled.reduce((sum, rung) => sum + rung.assets, 0n)
-  const last = scaled.at(-1)
-  if (last) last.assets += assets - allocated
-  return scaled.filter(rung => rung.assets > 0n)
-}
+  const total = rungs.reduce((sum, rung) => sum + rung.assets, 0n);
+  if (total === 0n || assets === 0n) return [];
+  const scaled = rungs.map((rung) => ({ ...rung, assets: (assets * rung.assets) / total }));
+  const allocated = scaled.reduce((sum, rung) => sum + rung.assets, 0n);
+  const last = scaled.at(-1);
+  if (last) last.assets += assets - allocated;
+  return scaled.filter((rung) => rung.assets > 0n);
+};
 
 /**
  * Reconstructs a durable ladder publication while treating API-missing groups as pending.
@@ -34,41 +34,41 @@ const scaleRungs = (rungs: readonly LadderRung[], assets: bigint): LadderRung[] 
 export const reconstructOwnedLadderPublication = (
   publication: OwnedLadderPublication,
   groups: readonly MakerOfferGroup[],
-  scope: Readonly<{ componentId?: string; marketId?: Hex }> = {}
+  scope: Readonly<{ componentId?: string; marketId?: Hex }> = {},
 ): LadderQuoteSet | undefined => {
-  const { marketId } = scope
-  const component = publication.components[scope.componentId ?? LADDER_COMPONENT]
+  const { marketId } = scope;
+  const component = publication.components[scope.componentId ?? LADDER_COMPONENT];
   const quote =
     marketId === undefined
       ? component?.quotes[0]
-      : component?.quotes.find(item => item.marketId === marketId)
-  if (!component || !quote) return undefined
-  const indexedGroups = distinctIndexedGroups(groups)
+      : component?.quotes.find((item) => item.marketId === marketId);
+  if (!component || !quote) return undefined;
+  const indexedGroups = distinctIndexedGroups(groups);
   const funded = component.funded.filter(
-    group => marketId === undefined || fundsMarket(group, marketId)
-  )
+    (group) => marketId === undefined || fundsMarket(group, marketId),
+  );
   const side = (name: 'lower' | 'higher') => {
-    const byIndex = new Map(quote[name].map(rung => [rung.index, rung]))
-    const reconstructed: LadderRung[] = []
-    for (const reference of funded.filter(group => group.side === name)) {
-      const rungs = reference.rungIndexes.flatMap(index => {
-        const rung = byIndex.get(index)
-        return rung ? [rung] : []
-      })
-      const indexed = indexedGroups.get(reference.groupId)
+    const byIndex = new Map(quote[name].map((rung) => [rung.index, rung]));
+    const reconstructed: LadderRung[] = [];
+    for (const reference of funded.filter((group) => group.side === name)) {
+      const rungs = reference.rungIndexes.flatMap((index) => {
+        const rung = byIndex.get(index);
+        return rung ? [rung] : [];
+      });
+      const indexed = indexedGroups.get(reference.groupId);
       const assets = indexed
         ? remainingCap(indexed.cap, indexed.consumed)
-        : rungs.reduce((sum, rung) => sum + rung.assets, 0n)
-      if (indexed && assets === 0n) continue
-      reconstructed.push(...scaleRungs(rungs, assets))
+        : rungs.reduce((sum, rung) => sum + rung.assets, 0n);
+      if (indexed && assets === 0n) continue;
+      reconstructed.push(...scaleRungs(rungs, assets));
     }
-    return reconstructed.toSorted((left, right) => left.index - right.index)
-  }
-  const lower = side('lower')
-  const higher = side('higher')
-  if (lower.length === 0 && higher.length === 0) return undefined
-  return { ...quote, lower, higher }
-}
+    return reconstructed.toSorted((left, right) => left.index - right.index);
+  };
+  const lower = side('lower');
+  const higher = side('higher');
+  if (lower.length === 0 && higher.length === 0) return undefined;
+  return { ...quote, lower, higher };
+};
 
 /**
  * Joins indexed group consumption to the side and rate each group was published at.
@@ -87,28 +87,28 @@ export const reconstructOwnedLadderPublication = (
 export const ownedLadderGroupConsumption = (
   publications: readonly OwnedLadderPublication[],
   groups: readonly MakerOfferGroup[],
-  marketId?: Hex
+  marketId?: Hex,
 ): readonly LadderGroupConsumption[] => {
-  const indexedGroups = distinctIndexedGroups(groups)
-  const consumption = new Map<Hex, LadderGroupConsumption>()
-  const funded = publications.flatMap(publication =>
-    Object.values(publication.components).flatMap(component =>
-      component.funded.map(reference => ({ reference, component }))
-    )
-  )
+  const indexedGroups = distinctIndexedGroups(groups);
+  const consumption = new Map<Hex, LadderGroupConsumption>();
+  const funded = publications.flatMap((publication) =>
+    Object.values(publication.components).flatMap((component) =>
+      component.funded.map((reference) => ({ reference, component })),
+    ),
+  );
   for (const { reference, component } of funded) {
-    const market = marketId ?? reference.offers[0]?.marketId
-    if (market === undefined || !fundsMarket(reference, market)) continue
-    const indexed = indexedGroups.get(reference.groupId)
-    if (!indexed || indexed.cap.kind !== 'units' || consumption.has(reference.groupId)) continue
+    const market = marketId ?? reference.offers[0]?.marketId;
+    if (market === undefined || !fundsMarket(reference, market)) continue;
+    const indexed = indexedGroups.get(reference.groupId);
+    if (!indexed || indexed.cap.kind !== 'units' || consumption.has(reference.groupId)) continue;
     const nearestIndex = reference.rungIndexes.reduce<number | undefined>(
       (lowest, index) => (lowest === undefined || index < lowest ? index : lowest),
-      undefined
-    )
+      undefined,
+    );
     const groupRateBps = component.quotes
-      .find(quote => quote.marketId === market)
-      ?.[reference.side].find(rung => rung.index === nearestIndex)?.rateBps
-    if (groupRateBps === undefined) continue
+      .find((quote) => quote.marketId === market)
+      ?.[reference.side].find((rung) => rung.index === nearestIndex)?.rateBps;
+    if (groupRateBps === undefined) continue;
     consumption.set(reference.groupId, {
       groupId: reference.groupId,
       marketId: market,
@@ -116,11 +116,11 @@ export const ownedLadderGroupConsumption = (
       groupRateBps,
       maxUnits: indexed.cap.maximum,
       consumed: indexed.consumed,
-      remainingUnits: remainingCap(indexed.cap, indexed.consumed)
-    })
+      remainingUnits: remainingCap(indexed.cap, indexed.consumed),
+    });
   }
-  return [...consumption.values()]
-}
+  return [...consumption.values()];
+};
 
 /**
  * Selects owned ladder groups that remain live or have not appeared in the API yet.
@@ -133,24 +133,24 @@ export const ownedLadderGroupConsumption = (
 export const activeOwnedLadderGroupIds = (
   publications: readonly OwnedLadderPublication[],
   groups: readonly MakerOfferGroup[],
-  marketId?: Hex
+  marketId?: Hex,
 ) => {
-  const indexedGroups = distinctIndexedGroups(groups)
+  const indexedGroups = distinctIndexedGroups(groups);
   return [
     ...new Set(
       durableLadderGroups(publications)
-        .filter(group => marketId === undefined || fundsMarket(group, marketId))
-        .filter(group => {
-          const indexed = indexedGroups.get(group.groupId)
+        .filter((group) => marketId === undefined || fundsMarket(group, marketId))
+        .filter((group) => {
+          const indexed = indexedGroups.get(group.groupId);
           return (
             indexed === undefined ||
             !isGroupClosed({ cap: indexed.cap, buy: group.side === 'higher' }, indexed.consumed)
-          )
+          );
         })
-        .map(group => group.groupId)
-    )
-  ]
-}
+        .map((group) => group.groupId),
+    ),
+  ];
+};
 
 /**
  * Splits owned ladder groups that remain active by the rate side each was published on.
@@ -162,15 +162,15 @@ export const activeOwnedLadderGroupIds = (
 export const activeOwnedLadderGroupIdsBySide = (
   publications: readonly OwnedLadderPublication[],
   marketId: Hex,
-  activeGroupIds: ReadonlySet<Hex>
+  activeGroupIds: ReadonlySet<Hex>,
 ) => {
   const groups = durableLadderGroups(publications).filter(
-    group => fundsMarket(group, marketId) && activeGroupIds.has(group.groupId)
-  )
+    (group) => fundsMarket(group, marketId) && activeGroupIds.has(group.groupId),
+  );
   const side = (name: 'lower' | 'higher') =>
-    new Set(groups.filter(group => group.side === name).map(group => group.groupId))
-  return { lower: side('lower'), higher: side('higher') }
-}
+    new Set(groups.filter((group) => group.side === name).map((group) => group.groupId));
+  return { lower: side('lower'), higher: side('higher') };
+};
 
 /**
  * Replays every offer of an active owned ladder group in one market, at the exact tick it was
@@ -185,19 +185,19 @@ export const activeOwnedLadderGroupIdsBySide = (
 export const ownedLadderBookOffers = (
   publications: readonly OwnedLadderPublication[],
   groups: readonly MakerOfferGroup[],
-  marketId: Hex
+  marketId: Hex,
 ) => {
-  const activeGroupIds = new Set(activeOwnedLadderGroupIds(publications, groups, marketId))
+  const activeGroupIds = new Set(activeOwnedLadderGroupIds(publications, groups, marketId));
   return durableLadderGroups(publications)
-    .filter(group => activeGroupIds.has(group.groupId))
-    .flatMap(group =>
+    .filter((group) => activeGroupIds.has(group.groupId))
+    .flatMap((group) =>
       group.offers
-        .filter(offer => offer.marketId === marketId)
-        .map(offer => ({
+        .filter((offer) => offer.marketId === marketId)
+        .map((offer) => ({
           groupId: group.groupId,
           marketId,
           buy: group.side === 'higher',
-          tick: offer.tick
-        }))
-    )
-}
+          tick: offer.tick,
+        })),
+    );
+};

@@ -1,98 +1,98 @@
-import type { IMarket, TreeInput } from '@morpho-org/midnight-sdk'
-import type { Address, Hex } from 'viem'
+import type { IMarket, TreeInput } from '@morpho-org/midnight-sdk';
+import type { Address, Hex } from 'viem';
 
-import { Group, Offer, Tree } from '@morpho-org/midnight-sdk'
-import { blueBuyCallbackData } from '@repo/validators'
+import { Group, Offer, Tree } from '@morpho-org/midnight-sdk';
+import { blueBuyCallbackData } from '@repo/validators';
 
-import type { BlueCallbackConfig } from '../../application/setup/setup-check.service'
-import type { LadderDebtConfig } from '../../domain/debt-ceiling'
-import type { LadderMarketState, LadderQuoteSet, LadderRung } from '../../domain/ladder'
-import type { TickWindow } from '../../domain/tick-window'
-import type { OpposingBookTicks } from './ladder-cross-book.utils'
-import type { LadderGroupReference } from './ladder-group-ownership.utils'
+import type { BlueCallbackConfig } from '../../application/setup/setup-check.service';
+import type { LadderDebtConfig } from '../../domain/debt-ceiling';
+import type { LadderMarketState, LadderQuoteSet, LadderRung } from '../../domain/ladder';
+import type { TickWindow } from '../../domain/tick-window';
+import type { OpposingBookTicks } from './ladder-cross-book.utils';
+import type { LadderGroupReference } from './ladder-group-ownership.utils';
 
-import { isSellOnly, offerCapsByRung } from '../../domain/ladder'
-import { borrowingCutoff } from '../../domain/market-maturity'
-import { unitsForBuyerAssetsAtTick } from '../../domain/offer-cap'
+import { isSellOnly, offerCapsByRung } from '../../domain/ladder';
+import { borrowingCutoff } from '../../domain/market-maturity';
+import { unitsForBuyerAssetsAtTick } from '../../domain/offer-cap';
 import {
   admissibleRateTick,
   alignTickDown,
   alignTickUp,
   isEmptyTickWindow,
   LOWEST_TICK,
-  rateTickWindow
-} from '../../domain/tick-window'
-import { LadderAdapterError } from '../../errors'
+  rateTickWindow,
+} from '../../domain/tick-window';
+import { LadderAdapterError } from '../../errors';
 
-const bigintMin = (left: bigint, right: bigint) => (left < right ? left : right)
-const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right)
+const bigintMin = (left: bigint, right: bigint) => (left < right ? left : right);
+const bigintMax = (left: bigint, right: bigint) => (left > right ? left : right);
 
 /** One side's quote, market, maker and bounds that a ladder tree is built from. */
 export type BuildLadderTreeParameters = {
-  quote: LadderQuoteSet
-  market: IMarket
-  maker: Address
-  ratifier: Address
-  now: bigint
-  minimumRateBps: bigint
-  maximumRateBps: bigint
-  ownBootstrapBuyTickCeiling?: bigint
-  opposingBookTicks?: OpposingBookTicks
+  quote: LadderQuoteSet;
+  market: IMarket;
+  maker: Address;
+  ratifier: Address;
+  now: bigint;
+  minimumRateBps: bigint;
+  maximumRateBps: bigint;
+  ownBootstrapBuyTickCeiling?: bigint;
+  opposingBookTicks?: OpposingBookTicks;
   /** The market's debt config; required to publish a `debtCapable` quote. */
-  debt?: LadderDebtConfig
+  debt?: LadderDebtConfig;
   /** The market's `sellOnlyFrom`; every buy expires before it, and none is signed while sell-only. */
-  sellOnlyFrom?: bigint
+  sellOnlyFrom?: bigint;
   /** The configured Blue callback; every buy names it, with its market's params as data. */
-  callback?: Pick<BlueCallbackConfig, 'address' | 'marketParams'>
+  callback?: Pick<BlueCallbackConfig, 'address' | 'marketParams'>;
   /**
    * Who a reduce-only sell pays instead of the maker: the signer, while its inflows top up the
    * callback. A borrowing sell always pays the maker, whose debt it opens.
    */
-  inflowReceiver?: Address
-}
+  inflowReceiver?: Address;
+};
 
 /** Complete locally built ladder tree plus group/rung ownership metadata. */
 type PreparedLadderTree = {
-  tree: Tree
-  groups: readonly LadderGroupReference[]
+  tree: Tree;
+  groups: readonly LadderGroupReference[];
   bookOffers: readonly {
-    marketId: Hex
-    buy: boolean
-    tick: bigint
-  }[]
+    marketId: Hex;
+    buy: boolean;
+    tick: bigint;
+  }[];
   /** Rungs per side the opposing book repriced, before equal-tick rungs merged. */
-  bookClearedRungs: { lower: number; higher: number }
-}
+  bookClearedRungs: { lower: number; higher: number };
+};
 
 /** One protocol offer merged from every same-side rung that resolved to the same tick. */
 type MergedTickRungs = {
-  tick: bigint
-  rungs: LadderRung[]
-  cap: bigint
-}
+  tick: bigint;
+  rungs: LadderRung[];
+  cap: bigint;
+};
 
 const sellTickFloor = (
   opposingBuyTick: bigint | undefined,
   parameters: BuildLadderTreeParameters,
-  window: TickWindow
+  window: TickWindow,
 ) => {
-  if (opposingBuyTick === undefined) return undefined
-  const cleared = alignTickUp(opposingBuyTick + 1n, BigInt(parameters.market.tickSpacing))
-  return window.highestTick === undefined ? cleared : bigintMin(cleared, window.highestTick)
-}
+  if (opposingBuyTick === undefined) return undefined;
+  const cleared = alignTickUp(opposingBuyTick + 1n, BigInt(parameters.market.tickSpacing));
+  return window.highestTick === undefined ? cleared : bigintMin(cleared, window.highestTick);
+};
 
 const buyTickCeiling = (
   lowestSellTick: bigint | undefined,
   parameters: BuildLadderTreeParameters,
-  window: TickWindow
+  window: TickWindow,
 ) => {
-  if (lowestSellTick === undefined) return undefined
+  if (lowestSellTick === undefined) return undefined;
   const cleared =
     lowestSellTick <= LOWEST_TICK
       ? LOWEST_TICK
-      : alignTickDown(lowestSellTick - 1n, BigInt(parameters.market.tickSpacing))
-  return window.lowestTick === undefined ? cleared : bigintMax(cleared, window.lowestTick)
-}
+      : alignTickDown(lowestSellTick - 1n, BigInt(parameters.market.tickSpacing));
+  return window.lowestTick === undefined ? cleared : bigintMax(cleared, window.lowestTick);
+};
 
 /**
  * Resolves the tick bound for one side, alongside the bound the same side would have without the
@@ -105,75 +105,75 @@ const buyTickCeiling = (
 const sideTickBounds = (
   side: 'lower' | 'higher',
   parameters: BuildLadderTreeParameters,
-  { window, lowestOwnSellTick }: SideTickDerivation
+  { window, lowestOwnSellTick }: SideTickDerivation,
 ) => {
   if (side === 'higher') {
-    const book = buyTickCeiling(parameters.opposingBookTicks?.lowestSellTick, parameters, window)
-    const own = buyTickCeiling(lowestOwnSellTick, parameters, window)
-    const bound = book === undefined || own === undefined ? (book ?? own) : bigintMin(book, own)
-    return { bound, withoutBook: own }
+    const book = buyTickCeiling(parameters.opposingBookTicks?.lowestSellTick, parameters, window);
+    const own = buyTickCeiling(lowestOwnSellTick, parameters, window);
+    const bound = book === undefined || own === undefined ? (book ?? own) : bigintMin(book, own);
+    return { bound, withoutBook: own };
   }
-  const book = sellTickFloor(parameters.opposingBookTicks?.highestBuyTick, parameters, window)
-  const lowestBuyTick = window.lowestTick ?? LOWEST_TICK
+  const book = sellTickFloor(parameters.opposingBookTicks?.highestBuyTick, parameters, window);
+  const lowestBuyTick = window.lowestTick ?? LOWEST_TICK;
   const ownBuyTick = bigintMax(
     parameters.ownBootstrapBuyTickCeiling ?? lowestBuyTick,
-    lowestBuyTick
-  )
-  const own = sellTickFloor(ownBuyTick, parameters, window)
-  const bound = book === undefined || own === undefined ? (book ?? own) : bigintMax(book, own)
-  return { bound, withoutBook: own }
-}
+    lowestBuyTick,
+  );
+  const own = sellTickFloor(ownBuyTick, parameters, window);
+  const bound = book === undefined || own === undefined ? (book ?? own) : bigintMax(book, own);
+  return { bound, withoutBook: own };
+};
 
 type SideTickDerivation = {
-  window: TickWindow
-  range: Parameters<typeof admissibleRateTick>[1]
+  window: TickWindow;
+  range: Parameters<typeof admissibleRateTick>[1];
   /** Lowest sell tick the same publication places in the market, which buys clear within the window. */
-  lowestOwnSellTick?: bigint
-}
+  lowestOwnSellTick?: bigint;
+};
 
 const mergedSideTicks = (
   side: 'lower' | 'higher',
   parameters: BuildLadderTreeParameters,
-  derivation: SideTickDerivation
+  derivation: SideTickDerivation,
 ) => {
-  const { window, range } = derivation
-  const rungs = parameters.quote[side]
-  const caps = offerCapsByRung(parameters.quote)[side]
-  const { bound, withoutBook } = sideTickBounds(side, parameters, derivation)
-  const saturate = side === 'lower' ? bigintMax : bigintMin
-  let clearedByBook = 0
-  const merged = new Map<bigint, MergedTickRungs>()
+  const { window, range } = derivation;
+  const rungs = parameters.quote[side];
+  const caps = offerCapsByRung(parameters.quote)[side];
+  const { bound, withoutBook } = sideTickBounds(side, parameters, derivation);
+  const saturate = side === 'lower' ? bigintMax : bigintMin;
+  let clearedByBook = 0;
+  const merged = new Map<bigint, MergedTickRungs>();
   rungs.forEach((rung, index) => {
-    const bounded = admissibleRateTick(rung.rateBps, range, window)
-    if (bounded === undefined) throw new LadderAdapterError('rate-out-of-range')
-    const tick = bound === undefined ? bounded : saturate(bounded, bound)
-    const withoutBookTick = withoutBook === undefined ? bounded : saturate(bounded, withoutBook)
-    if (tick !== withoutBookTick) clearedByBook += 1
-    const cap = caps[index]!
-    const entry = merged.get(tick)
+    const bounded = admissibleRateTick(rung.rateBps, range, window);
+    if (bounded === undefined) throw new LadderAdapterError('rate-out-of-range');
+    const tick = bound === undefined ? bounded : saturate(bounded, bound);
+    const withoutBookTick = withoutBook === undefined ? bounded : saturate(bounded, withoutBook);
+    if (tick !== withoutBookTick) clearedByBook += 1;
+    const cap = caps[index]!;
+    const entry = merged.get(tick);
     if (entry === undefined) {
-      merged.set(tick, { tick, rungs: [rung], cap })
-      return
+      merged.set(tick, { tick, rungs: [rung], cap });
+      return;
     }
-    entry.rungs.push(rung)
-    if (parameters.quote.groupMode === 'shared-rung') entry.cap += cap
-  })
-  return { entries: [...merged.values()], clearedByBook }
-}
+    entry.rungs.push(rung);
+    if (parameters.quote.groupMode === 'shared-rung') entry.cap += cap;
+  });
+  return { entries: [...merged.values()], clearedByBook };
+};
 
 const buyExpiry = ({ market, now, sellOnlyFrom }: BuildLadderTreeParameters) => {
-  const maturity = BigInt(market.params.maturity)
-  if (sellOnlyFrom === undefined) return maturity
-  if (isSellOnly(sellOnlyFrom, now)) throw new LadderAdapterError('sell-only')
-  return bigintMin(sellOnlyFrom - 1n, maturity)
-}
+  const maturity = BigInt(market.params.maturity);
+  if (sellOnlyFrom === undefined) return maturity;
+  if (isSellOnly(sellOnlyFrom, now)) throw new LadderAdapterError('sell-only');
+  return bigintMin(sellOnlyFrom - 1n, maturity);
+};
 
 const sellExpiry = (parameters: BuildLadderTreeParameters) => {
-  const maturity = BigInt(parameters.market.params.maturity)
-  if (parameters.quote.debtCapable !== true) return maturity
-  if (parameters.debt === undefined) throw new LadderAdapterError('configuration')
-  return borrowingCutoff(parameters.debt, maturity)
-}
+  const maturity = BigInt(parameters.market.params.maturity);
+  if (parameters.quote.debtCapable !== true) return maturity;
+  if (parameters.debt === undefined) throw new LadderAdapterError('configuration');
+  return borrowingCutoff(parameters.debt, maturity);
+};
 
 /**
  * Signs one side's offers, one per tick entry at its cap, as {@link buildLadderTree} would.
@@ -185,10 +185,10 @@ const sellExpiry = (parameters: BuildLadderTreeParameters) => {
 export const ladderSideOffers = (
   side: 'lower' | 'higher',
   entries: readonly MergedTickRungs[],
-  parameters: BuildLadderTreeParameters
+  parameters: BuildLadderTreeParameters,
 ) => {
-  if (entries.length === 0) return []
-  const buy = side === 'higher'
+  if (entries.length === 0) return [];
+  const buy = side === 'higher';
   const common = {
     market: parameters.market.params,
     buy,
@@ -201,25 +201,25 @@ export const ladderSideOffers = (
     ...(buy
       ? parameters.callback && {
           callback: parameters.callback.address,
-          callbackData: blueBuyCallbackData(parameters.callback.marketParams)
+          callbackData: blueBuyCallbackData(parameters.callback.marketParams),
         }
       : {
           reduceOnly: parameters.quote.debtCapable !== true,
           receiverIfMakerIsSeller:
             parameters.quote.debtCapable === true
               ? parameters.maker
-              : (parameters.inflowReceiver ?? parameters.maker)
-        })
-  }
-  return entries.map(entry => ({
+              : (parameters.inflowReceiver ?? parameters.maker),
+        }),
+  };
+  return entries.map((entry) => ({
     entry,
     offer: Offer.create({
       ...common,
       tick: entry.tick,
-      maxUnits: entry.cap
-    })
-  }))
-}
+      maxUnits: entry.cap,
+    }),
+  }));
+};
 
 /**
  * Converts the cash rung floor into the credit-unit floor rungs are sized by.
@@ -230,46 +230,46 @@ export const ladderSideOffers = (
  * is zero.
  */
 export const minimumOfferUnits = (parameters: {
-  minimumOfferAssets: bigint
-  minimumRateBps: bigint
-  maximumRateBps: bigint
-  timeToMaturity: bigint
-  tickSpacing: bigint
+  minimumOfferAssets: bigint;
+  minimumRateBps: bigint;
+  maximumRateBps: bigint;
+  timeToMaturity: bigint;
+  tickSpacing: bigint;
 }) => {
-  const window = rateTickWindow(parameters)
+  const window = rateTickWindow(parameters);
   const units =
     window.lowestTick === undefined || isEmptyTickWindow(window)
       ? undefined
-      : unitsForBuyerAssetsAtTick(parameters.minimumOfferAssets, window.lowestTick)
-  if (units === undefined) throw new LadderAdapterError('rate-window-empty')
-  return units
-}
+      : unitsForBuyerAssetsAtTick(parameters.minimumOfferAssets, window.lowestTick);
+  if (units === undefined) throw new LadderAdapterError('rate-window-empty');
+  return units;
+};
 
 type LadderTreeBounds = Pick<
   BuildLadderTreeParameters,
   'now' | 'minimumRateBps' | 'maximumRateBps'
-> & { market: Pick<IMarket, 'tickSpacing'> & { params: Pick<IMarket['params'], 'maturity'> } }
+> & { market: Pick<IMarket, 'tickSpacing'> & { params: Pick<IMarket['params'], 'maturity'> } };
 
 const ladderTickRanges = (parameters: LadderTreeBounds) => {
-  const timeToMaturity = BigInt(parameters.market.params.maturity) - parameters.now
+  const timeToMaturity = BigInt(parameters.market.params.maturity) - parameters.now;
   const range = {
     minimumRateBps: parameters.minimumRateBps,
     maximumRateBps: parameters.maximumRateBps,
     timeToMaturity,
-    tickSpacing: BigInt(parameters.market.tickSpacing)
-  }
-  return { timeToMaturity, range }
-}
+    tickSpacing: BigInt(parameters.market.tickSpacing),
+  };
+  return { timeToMaturity, range };
+};
 
-const LADDER_SIDES = ['lower', 'higher'] as const
+const LADDER_SIDES = ['lower', 'higher'] as const;
 
 const emptySideWindows = (
-  parameters: LadderTreeBounds & Pick<BuildLadderTreeParameters, 'sellOnlyFrom'>
+  parameters: LadderTreeBounds & Pick<BuildLadderTreeParameters, 'sellOnlyFrom'>,
 ) => {
-  const { timeToMaturity, range } = ladderTickRanges(parameters)
-  const empty = timeToMaturity > 0n && isEmptyTickWindow(rateTickWindow(range))
-  return { lower: empty, higher: empty || isSellOnly(parameters.sellOnlyFrom, parameters.now) }
-}
+  const { timeToMaturity, range } = ladderTickRanges(parameters);
+  const empty = timeToMaturity > 0n && isEmptyTickWindow(rateTickWindow(range));
+  return { lower: empty, higher: empty || isSellOnly(parameters.sellOnlyFrom, parameters.now) };
+};
 
 /**
  * Reads the snapshot-block rate-window state the ladder decision sizes and withdraws by.
@@ -282,15 +282,15 @@ const emptySideWindows = (
  */
 export const snapshotRateWindow = (
   parameters: LadderTreeBounds & {
-    minimumRateBps: bigint
-    maximumRateBps: bigint
-    minimumOfferAssets: bigint
-  }
+    minimumRateBps: bigint;
+    maximumRateBps: bigint;
+    minimumOfferAssets: bigint;
+  },
 ): Pick<LadderMarketState, 'withdrawnSides' | 'minimumOfferUnits'> => {
-  const { timeToMaturity, range } = ladderTickRanges(parameters)
-  if (timeToMaturity <= 0n) return {}
-  const empty = emptySideWindows(parameters)
-  const withdrawnSides = LADDER_SIDES.filter(side => empty[side])
+  const { timeToMaturity, range } = ladderTickRanges(parameters);
+  if (timeToMaturity <= 0n) return {};
+  const empty = emptySideWindows(parameters);
+  const withdrawnSides = LADDER_SIDES.filter((side) => empty[side]);
   return {
     ...(withdrawnSides.length === 0 ? {} : { withdrawnSides }),
     ...(empty.higher
@@ -301,11 +301,11 @@ export const snapshotRateWindow = (
             minimumRateBps: parameters.minimumRateBps,
             maximumRateBps: parameters.maximumRateBps,
             timeToMaturity,
-            tickSpacing: range.tickSpacing
-          })
-        })
-  }
-}
+            tickSpacing: range.tickSpacing,
+          }),
+        }),
+  };
+};
 
 /**
  * One side's ticks as {@link buildLadderTree} resolves them, rungs that land on one tick merged.
@@ -321,17 +321,17 @@ export const snapshotRateWindow = (
 export const ladderSideTicks = (
   side: 'lower' | 'higher',
   parameters: BuildLadderTreeParameters,
-  lowestOwnSellTick?: bigint
+  lowestOwnSellTick?: bigint,
 ) => {
-  const { timeToMaturity, range } = ladderTickRanges(parameters)
-  if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured')
-  if (emptySideWindows(parameters)[side]) return undefined
+  const { timeToMaturity, range } = ladderTickRanges(parameters);
+  if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured');
+  if (emptySideWindows(parameters)[side]) return undefined;
   return mergedSideTicks(side, parameters, {
     window: rateTickWindow(range),
     range,
-    lowestOwnSellTick
-  }).entries
-}
+    lowestOwnSellTick,
+  }).entries;
+};
 
 /**
  * Builds the publication tree with every side withdrawn whose tick window is empty at the tree's
@@ -345,21 +345,21 @@ export const ladderSideTicks = (
  * calling {@link buildLadderTree}, which fails closed rather than hide live offers.
  */
 export const buildPublishableLadderTree = (
-  parameters: BuildLadderTreeParameters
+  parameters: BuildLadderTreeParameters,
 ): { prepared?: PreparedLadderTree; withdrawnSides: readonly ('lower' | 'higher')[] } => {
-  const empty = emptySideWindows(parameters)
+  const empty = emptySideWindows(parameters);
   const withdrawnSides = LADDER_SIDES.filter(
-    side => empty[side] && parameters.quote[side].length > 0
-  )
-  if (withdrawnSides.length === 0) return { prepared: buildLadderTree(parameters), withdrawnSides }
+    (side) => empty[side] && parameters.quote[side].length > 0,
+  );
+  if (withdrawnSides.length === 0) return { prepared: buildLadderTree(parameters), withdrawnSides };
   const quote = {
     ...parameters.quote,
     lower: withdrawnSides.includes('lower') ? [] : parameters.quote.lower,
-    higher: withdrawnSides.includes('higher') ? [] : parameters.quote.higher
-  }
-  if (quote.lower.length === 0 && quote.higher.length === 0) return { withdrawnSides }
-  return { prepared: buildLadderTree({ ...parameters, quote }), withdrawnSides }
-}
+    higher: withdrawnSides.includes('higher') ? [] : parameters.quote.higher,
+  };
+  if (quote.lower.length === 0 && quote.higher.length === 0) return { withdrawnSides };
+  return { prepared: buildLadderTree({ ...parameters, quote }), withdrawnSides };
+};
 
 /**
  * Converts one domain quote set into the exact mixed-side Midnight offer tree.
@@ -390,35 +390,35 @@ export const buildPublishableLadderTree = (
  * function constructs local values only and does not publish or mutate persisted ownership.
  */
 export const buildLadderTree = (parameters: BuildLadderTreeParameters): PreparedLadderTree => {
-  const { timeToMaturity, range } = ladderTickRanges(parameters)
-  if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured')
-  const window = rateTickWindow(range)
-  if (isEmptyTickWindow(window)) throw new LadderAdapterError('rate-window-empty')
-  const lowerTicks = mergedSideTicks('lower', parameters, { window, range })
-  const sellTicks = lowerTicks.entries.map(entry => entry.tick)
+  const { timeToMaturity, range } = ladderTickRanges(parameters);
+  if (timeToMaturity <= 0n) throw new LadderAdapterError('market-matured');
+  const window = rateTickWindow(range);
+  if (isEmptyTickWindow(window)) throw new LadderAdapterError('rate-window-empty');
+  const lowerTicks = mergedSideTicks('lower', parameters, { window, range });
+  const sellTicks = lowerTicks.entries.map((entry) => entry.tick);
   const higherTicks = mergedSideTicks('higher', parameters, {
     window,
     range,
-    lowestOwnSellTick: sellTicks.length === 0 ? undefined : sellTicks.reduce(bigintMin)
-  })
-  const lower = ladderSideOffers('lower', lowerTicks.entries, parameters)
-  const higher = ladderSideOffers('higher', higherTicks.entries, parameters)
+    lowestOwnSellTick: sellTicks.length === 0 ? undefined : sellTicks.reduce(bigintMin),
+  });
+  const lower = ladderSideOffers('lower', lowerTicks.entries, parameters);
+  const higher = ladderSideOffers('higher', higherTicks.entries, parameters);
   const tagged = [
-    ...lower.map(item => ({ ...item, side: 'lower' as const })),
-    ...higher.map(item => ({ ...item, side: 'higher' as const }))
-  ]
-  if (tagged.length === 0) throw new LadderAdapterError('empty-ladder')
+    ...lower.map((item) => ({ ...item, side: 'lower' as const })),
+    ...higher.map((item) => ({ ...item, side: 'higher' as const })),
+  ];
+  if (tagged.length === 0) throw new LadderAdapterError('empty-ladder');
 
   const entries: TreeInput =
     parameters.quote.groupMode === 'per-book'
       ? [
-          ...(lower.length > 0 ? [Group.create(lower.map(item => item.offer))] : []),
-          ...(higher.length > 0 ? [Group.create(higher.map(item => item.offer))] : [])
+          ...(lower.length > 0 ? [Group.create(lower.map((item) => item.offer))] : []),
+          ...(higher.length > 0 ? [Group.create(higher.map((item) => item.offer))] : []),
         ]
-      : tagged.map(item => item.offer)
-  const tree = Tree.create(entries)
+      : tagged.map((item) => item.offer);
+  const tree = Tree.create(entries);
   const groupTicks = (groupId: Hex) =>
-    tree.offers.filter(offer => offer.group === groupId).map(offer => offer.tick)
+    tree.offers.filter((offer) => offer.group === groupId).map((offer) => offer.tick);
   const groupRungs =
     parameters.quote.groupMode === 'per-book'
       ? [
@@ -427,8 +427,8 @@ export const buildLadderTree = (parameters: BuildLadderTreeParameters): Prepared
                 {
                   groupId: tree.offers[0]!.group,
                   side: 'lower' as const,
-                  rungIndexes: lower.flatMap(item => item.entry.rungs.map(rung => rung.index))
-                }
+                  rungIndexes: lower.flatMap((item) => item.entry.rungs.map((rung) => rung.index)),
+                },
               ]
             : []),
           ...(higher.length > 0
@@ -436,26 +436,26 @@ export const buildLadderTree = (parameters: BuildLadderTreeParameters): Prepared
                 {
                   groupId: tree.offers[lower.length]!.group,
                   side: 'higher' as const,
-                  rungIndexes: higher.flatMap(item => item.entry.rungs.map(rung => rung.index))
-                }
+                  rungIndexes: higher.flatMap((item) => item.entry.rungs.map((rung) => rung.index)),
+                },
               ]
-            : [])
+            : []),
         ]
       : tree.offers.map((offer, index) => ({
           groupId: offer.group,
           side: tagged[index]!.side,
-          rungIndexes: tagged[index]!.entry.rungs.map(rung => rung.index)
-        }))
-  const groups = groupRungs.map(group => ({ ...group, ticks: groupTicks(group.groupId) }))
+          rungIndexes: tagged[index]!.entry.rungs.map((rung) => rung.index),
+        }));
+  const groups = groupRungs.map((group) => ({ ...group, ticks: groupTicks(group.groupId) }));
 
   return {
     tree,
     groups,
     bookClearedRungs: { lower: lowerTicks.clearedByBook, higher: higherTicks.clearedByBook },
-    bookOffers: tree.offers.map(offer => ({
+    bookOffers: tree.offers.map((offer) => ({
       marketId: parameters.quote.marketId,
       buy: offer.buy,
-      tick: offer.tick
-    }))
-  }
-}
+      tick: offer.tick,
+    })),
+  };
+};

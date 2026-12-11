@@ -30,7 +30,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `kernel.chain.events` | derived | stream | result of `kernel.chain` |  | `kernel.merge` (every) |
 | `kernel.commands` | derived | stream | emitted by `kernel.state` |  | `kernel.executor` (effect request) |
 | `kernel.effects.results` | derived | stream | result of `kernel.executor` |  | `kernel.merge` (every) |
-| `kernel.heads` | derived | stream | emitted by `kernel.merge` |  | `liquidations.backoff` (every)<br>`world` (effect request) |
+| `kernel.heads` | derived | stream | emitted by `kernel.merge` |  | `liquidations.backoff` (every) |
 | `kernel.health` | derived | state | map | coalesces | None declared |
 | `kernel.in` | derived | stream | emitted by `kernel.merge` |  | `kernel.state` (every) |
 | `kernel.merge` | derived | state | fold | coalesces | None declared |
@@ -40,6 +40,7 @@ By id. Direct consumers list each reader once per read mode or effect role; alia
 | `kernel.start` | occurrence | stream | source |  | `kernel.merge` (every)<br>`kernel.chain` (effect request) |
 | `kernel.state` | derived | state | fold | coalesces | `kernel.view` (latest)<br>`kernel.health` (latest)<br>`kernel.executor` (effect sample)<br>`kernel.chain` (effect sample)<br>`world` (effect sample) |
 | `kernel.tick` | clock | stream | clock, every 2000 ms |  | `kernel.merge` (every)<br>`kernel.chain` (effect request)<br>`live.log` (effect request) |
+| `kernel.tips` | derived | stream | emitted by `kernel.merge` |  | `world` (effect request) |
 | `kernel.view` | derived | state | map | coalesces | `routes.resolving` (watch)<br>`liquidations` (watch)<br>`curves.sweep` (effect sample)<br>`liquidations.log` (effect sample) |
 | `liquidations` | derived | state | fold | coalesces | `liquidations.projection` (sample) |
 | `liquidations.backoff` | derived | state | fold | coalesces | `routes.resolving` (watch)<br>`liquidations` (watch)<br>`curves.sweep` (effect sample)<br>`liquidations.log` (effect sample) |
@@ -174,6 +175,7 @@ In evaluation order. A fold's `afterInputs` runs once after that evaluation's in
   - reads `tick` from `kernel.tick`: every
   - emits `kernel.heads`
   - emits `kernel.in`
+  - emits `kernel.tips`
 - `kernel.state`: fold
   - reads `event` from `kernel.in`: every
   - emits `kernel.activity`
@@ -202,7 +204,7 @@ In dispatch order. Omitted results mean no declared graph-result stream, not no 
   - requests `at` from `prices.due`
   - results: `prices.reads`
 - `world`: lane `world`
-  - requests `head` from `kernel.heads`
+  - requests `head` from `kernel.tips`
   - samples `state` from `kernel.state`
   - samples `markets` from `markets`
   - results: `world.reads`

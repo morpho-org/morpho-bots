@@ -1,111 +1,124 @@
-import type { Client } from 'viem'
+import type { Client } from 'viem';
 
-import { getAddress } from 'viem'
-import { getBlockNumber } from 'viem/actions'
-import { base } from 'viem/chains'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getAddress } from 'viem';
+import { getBlockNumber } from 'viem/actions';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { assertContractDeployed, createDeploylessClient } from '../src/client'
+import { base } from '../src/chains';
+import { assertContractDeployed, createDeploylessClient } from '../src/client';
+import { rpcEndpoint, rpcEndpoints } from '../src/rpc-endpoint';
 
-const RPC = 'http://localhost:8545'
-const ADDRESS = getAddress('0xAdedD8ab6dE832766Fedf0FaC4992E5C4D3EA18A')
+const RPC = 'http://localhost:8545';
+const ADDRESS = getAddress('0xAdedD8ab6dE832766Fedf0FaC4992E5C4D3EA18A');
 
 // Minimal client whose eth_getCode returns `code` — enough to drive getCode without a network.
 function stubClient(code: string): Client {
-  return { request: async () => code } as unknown as Client
+  return { request: async () => code } as unknown as Client;
 }
 
 describe('createDeploylessClient', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => vi.restoreAllMocks());
 
   it('reads through the fallback RPC when the primary fails', async () => {
-    const hosts: string[] = []
+    const hosts: string[] = [];
+    const authorization: Array<string | null> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation((async (
       url: string | URL,
-      init?: { body?: string }
+      init?: RequestInit,
     ) => {
-      const { host } = new URL(String(url))
-      hosts.push(host)
-      const { id } = JSON.parse(init?.body ?? '{}') as { id: number }
+      const { host } = new URL(String(url));
+      hosts.push(host);
+      authorization.push(new Headers(init?.headers).get('authorization'));
+      if (typeof init?.body !== 'string') throw new Error('expected a JSON-RPC request body');
+      const { id } = JSON.parse(init.body) as { id: number };
       return host === 'localhost:8545'
         ? new Response('upstream down', { status: 400 })
-        : Response.json({ jsonrpc: '2.0', id, result: '0x2a' })
-    }) as unknown as typeof fetch)
+        : Response.json({ jsonrpc: '2.0', id, result: '0x2a' });
+    }) as unknown as typeof fetch);
     const client = createDeploylessClient({
       chain: base,
-      rpcUrl: RPC,
-      rpcUrlFallback: 'http://localhost:8546'
-    })
+      endpoints: [
+        rpcEndpoint(base, RPC, {
+          request: { headers: { authorization: 'primary-secret' } },
+        }),
+        rpcEndpoint(base, 'http://localhost:8546', { position: 'fallback' }),
+      ],
+    });
 
-    expect(client.transport.type).toBe('viem-dlc-deployless')
-    expect(client.chain?.id).toBe(base.id)
-    expect(await getBlockNumber(client, { cacheTime: 0 })).toBe(42n)
-    expect(hosts.at(0)).toBe('localhost:8545')
-    expect(hosts.at(-1)).toBe('localhost:8546')
-  })
-})
+    expect(client.transport.type).toBe('viem-dlc-deployless');
+    expect(client.chain?.id).toBe(base.id);
+    expect(await getBlockNumber(client, { cacheTime: 0 })).toBe(42n);
+    expect(hosts.at(0)).toBe('localhost:8545');
+    expect(hosts.at(-1)).toBe('localhost:8546');
+    expect(authorization.at(0)).toBe('primary-secret');
+    expect(authorization.at(-1)).toBeNull();
+  });
+});
 
 describe('createDeploylessClient timeoutMs', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => vi.restoreAllMocks());
 
   it('aborts each request after the given timeout instead of the default', async () => {
-    const waited: number[] = []
+    const waited: number[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(((
       _url: string | URL,
-      init?: { signal?: AbortSignal }
+      init?: { signal?: AbortSignal },
     ) => {
-      const began = Date.now()
+      const began = Date.now();
       return new Promise((_, reject) =>
         init?.signal?.addEventListener('abort', () => {
-          waited.push(Date.now() - began)
-          reject(init.signal!.reason)
-        })
-      )
-    }) as unknown as typeof fetch)
-    const client = createDeploylessClient({ chain: base, rpcUrl: RPC, timeoutMs: 50 })
+          waited.push(Date.now() - began);
+          reject(init.signal!.reason);
+        }),
+      );
+    }) as unknown as typeof fetch);
+    const client = createDeploylessClient({
+      chain: base,
+      endpoints: rpcEndpoints(base, RPC),
+      timeoutMs: 50,
+    });
 
-    await expect(getBlockNumber(client, { cacheTime: 0 })).rejects.toThrow()
-    expect(waited.length).toBeGreaterThan(0)
-    expect(Math.max(...waited)).toBeLessThan(1_000)
-  })
-})
+    await expect(getBlockNumber(client, { cacheTime: 0 })).rejects.toThrow();
+    expect(waited.length).toBeGreaterThan(0);
+    expect(Math.max(...waited)).toBeLessThan(1_000);
+  });
+});
 
 describe('MAX_DEPLOYLESS_BATCH_SIZE', () => {
   const build = (value: string) =>
     createDeploylessClient({
       chain: base,
-      rpcUrl: RPC,
-      rpcUrlFallback: undefined,
-      env: { MAX_DEPLOYLESS_BATCH_SIZE: value }
-    })
+      endpoints: rpcEndpoints(base, RPC),
+      env: { MAX_DEPLOYLESS_BATCH_SIZE: value },
+    });
 
   it.each(['100kb', '1e6', '-1', '0', '12.5', 'all'])(
     'rejects %s rather than chunking to a number it half-read',
-    value => {
+    (value) => {
       // `parseInt` takes '100kb' as 100, which would silently chunk every lens read to 100 bytes.
-      expect(() => build(value)).toThrow(/MAX_DEPLOYLESS_BATCH_SIZE/)
-    }
-  )
+      expect(() => build(value)).toThrow(/MAX_DEPLOYLESS_BATCH_SIZE/);
+    },
+  );
 
   it('rejects a value past 2^53, where Number would lose precision', () => {
-    expect(() => build('9007199254740993')).toThrow(/safe integer/)
-  })
+    expect(() => build('9007199254740993')).toThrow(/safe integer/);
+  });
 
   it('accepts a plain positive integer', () => {
-    expect(() => build('2000000')).not.toThrow()
-  })
-})
+    expect(() => build('2000000')).not.toThrow();
+  });
+});
 
 describe('assertContractDeployed', () => {
   it('throws when the address holds no code', async () => {
     await expect(
-      assertContractDeployed(stubClient('0x'), ADDRESS, { label: 'EXECUTOOOR_ADDRESS' })
-    ).rejects.toThrow(/EXECUTOOOR_ADDRESS/)
-  })
+      assertContractDeployed(stubClient('0x'), ADDRESS, { label: 'EXECUTOOOR_ADDRESS' }),
+    ).rejects.toThrow(/EXECUTOOOR_ADDRESS/);
+  });
 
   it('resolves when the address holds code', async () => {
     await expect(
-      assertContractDeployed(stubClient('0x6001600101'), ADDRESS, { label: 'EXECUTOOOR_ADDRESS' })
-    ).resolves.toBeUndefined()
-  })
-})
+      assertContractDeployed(stubClient('0x6001600101'), ADDRESS, { label: 'EXECUTOOOR_ADDRESS' }),
+    ).resolves.toBeUndefined();
+  });
+});

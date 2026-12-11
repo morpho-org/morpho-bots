@@ -1,6 +1,6 @@
-import type { Address } from 'viem'
+import type { Address } from 'viem';
 
-import { getAddress } from 'viem'
+import { getAddress } from 'viem';
 import {
   arbitrum,
   avalanche,
@@ -11,58 +11,58 @@ import {
   mainnet,
   optimism,
   polygon,
-  zksync
-} from 'viem/chains'
+  zksync,
+} from 'viem/chains';
 
-import type { Venue } from './types'
+import type { Venue } from './types';
 
 // Swap-venue constants consumed by the quoting layer and its venue adapters.
 
 /** Basis-point denominator (100% = 10_000 bps) for slippage / route-quality math. */
-export const BPS = 10_000n
+export const BPS = 10_000n;
 
 /** Default 0x Swap API host (a `baseUrl` override replaces it). */
-export const ZEROX_BASE_URL = 'https://api.0x.org'
+export const ZEROX_BASE_URL = 'https://api.0x.org';
 
 /** Default 1inch API host (a `baseUrl` override replaces it). */
-export const ONEINCH_BASE_URL = 'https://api.1inch.com'
+export const ONEINCH_BASE_URL = 'https://api.1inch.com';
 
 /** Default LiFi API host (a `baseUrl` override replaces it). */
-export const LIFI_BASE_URL = 'https://li.quest/v1'
+export const LIFI_BASE_URL = 'https://li.quest/v1';
 
 /** Default LiquidSwap (liqd.ag) API host — the HyperEVM DEX aggregator (a `baseUrl` override replaces it). */
-export const LIQUIDSWAP_BASE_URL = 'https://api.liqd.ag/v2'
+export const LIQUIDSWAP_BASE_URL = 'https://api.liqd.ag/v2';
 
 /** Default Rialto Swap API host (a `baseUrl` override replaces it). */
-export const RIALTO_BASE_URL = 'https://rialto-trade-api.rialto.xyz'
+export const RIALTO_BASE_URL = 'https://rialto-trade-api.rialto.xyz';
 
 /** The highest slippage each capped venue accepts, in bps; Rialto's `/quote` rejects anything above. */
-export const VENUE_MAX_SLIPPAGE_BPS: Partial<Record<Venue, number>> = { rialto: 1000 }
+export const VENUE_MAX_SLIPPAGE_BPS: Partial<Record<Venue, number>> = { rialto: 1000 };
 
 /**
  * A non-zero placeholder taker for indicative probes on venues whose only price route is the firm
  * quote route, which requires a sender. A zero address can be rejected, so this is a stable EOA.
  */
-export const PROBE_TAKER: Address = getAddress('0x000000000000000000000000000000000000dEaD')
+export const PROBE_TAKER: Address = getAddress('0x000000000000000000000000000000000000dEaD');
 
 /**
  * LiFi `integrator` query param — a stable id LiFi uses for analytics and API-key scoping. Not a
  * secret; sent on every LiFi request alongside the `x-lifi-api-key` header.
  */
-export const LIFI_INTEGRATOR = 'morpho-curator-bots'
+export const LIFI_INTEGRATOR = 'morpho-curator-bots';
 
 /** Pendle hosted-SDK API host (keyless). A factory `baseUrl` override exists for tests only. */
-export const PENDLE_BASE_URL = 'https://api-v2.pendle.finance/core'
+export const PENDLE_BASE_URL = 'https://api-v2.pendle.finance/core';
 
 /** How long a fetched Pendle markets list stays fresh — matches upstream's 6h refresh interval. */
-export const PENDLE_MARKETS_STALE_MS = 6 * 60 * 60 * 1000
+export const PENDLE_MARKETS_STALE_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Default slippage for the PT → underlying hop, deliberately small: it both floors the hop's
  * onchain min-out AND haircuts the amount the downstream venue sells, so it effectively tightens
  * the route-quality threshold by this much. Keep it well under `MAX_ROUTE_IMPACT_BPS` (default 500).
  */
-export const DEFAULT_PENDLE_SLIPPAGE_BPS = 50
+export const DEFAULT_PENDLE_SLIPPAGE_BPS = 50;
 
 /**
  * Chains with a live Pendle deployment (their `GET /v1/chains`, checked 2026-07-16). The PT
@@ -70,8 +70,8 @@ export const DEFAULT_PENDLE_SLIPPAGE_BPS = 50
  * markets fetch per TTL and, with a cold cache, fail plain-collateral quotes too.
  */
 export const PENDLE_CHAIN_IDS: ReadonlySet<number> = new Set([
-  1, 10, 56, 143, 146, 999, 5000, 8453, 9745, 42161, 80094
-])
+  1, 10, 56, 143, 146, 999, 5000, 8453, 9745, 42161, 80094,
+]);
 
 /**
  * 0x AllowanceHolder — the canonical plain-ERC20-`approve` spender for the 0x AllowanceHolder flow
@@ -79,8 +79,8 @@ export const PENDLE_CHAIN_IDS: ReadonlySet<number> = new Set([
  * returns it as `issues.allowance.spender`; we prefer that when present and fall back to this.
  */
 export const ZEROX_ALLOWANCE_HOLDER: Address = getAddress(
-  '0x0000000000001fF3684f28c67538d4D072C22734'
-)
+  '0x0000000000001fF3684f28c67538d4D072C22734',
+);
 
 /**
  * 1inch AggregationRouterV6 per chain — the plain-ERC20-`approve` spender (and the swap `tx.to`;
@@ -92,8 +92,8 @@ export const ZEROX_ALLOWANCE_HOLDER: Address = getAddress(
  *     must be pinned here.
  * A chain not listed here throws `api_error` in `quoteOneInch` (no behavior change for wired chains).
  */
-const ONEINCH_ROUTER_V6 = getAddress('0x111111125421cA6dc452d289314280a0f8842A65')
-const ROBINHOOD_CHAIN_ID = 4663 // Arbitrum Orbit L2; not in viem/chains (defined in blue's config).
+const ONEINCH_ROUTER_V6 = getAddress('0x111111125421cA6dc452d289314280a0f8842A65');
+const ROBINHOOD_CHAIN_ID = 4663; // Arbitrum Orbit L2; not in viem/chains (defined in blue's config).
 export const ONEINCH_ROUTER: Record<number, Address> = {
   [mainnet.id]: ONEINCH_ROUTER_V6,
   [optimism.id]: ONEINCH_ROUTER_V6,
@@ -105,8 +105,8 @@ export const ONEINCH_ROUTER: Record<number, Address> = {
   [avalanche.id]: ONEINCH_ROUTER_V6,
   [linea.id]: ONEINCH_ROUTER_V6,
   [zksync.id]: getAddress('0x6fd4383cB451173D5f9304F041C7BCBf27d561fF'),
-  [ROBINHOOD_CHAIN_ID]: getAddress('0x5A705DE8982235a7fa45bB83dCaCf03a211389C7')
-}
+  [ROBINHOOD_CHAIN_ID]: getAddress('0x5A705DE8982235a7fa45bB83dCaCf03a211389C7'),
+};
 
 /**
  * The RialtoRouter a Rialto quote must target on each chain it serves, and so the only spender the
@@ -116,5 +116,5 @@ export const ONEINCH_ROUTER: Record<number, Address> = {
  */
 export const RIALTO_ROUTER: Record<number, Address> = {
   [ROBINHOOD_CHAIN_ID]: getAddress('0x9b86F2a57c693D7c3013992CB4d858F4c3dd32f0'),
-  [arbitrum.id]: getAddress('0xf90EE4B4F069BC5CcD6B97fc7005EE735983a7db')
-}
+  [arbitrum.id]: getAddress('0xf90EE4B4F069BC5CcD6B97fc7005EE735983a7db'),
+};

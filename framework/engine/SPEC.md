@@ -144,8 +144,9 @@ order. The builder must be treated as consumed afterwards; nothing enforces it (
   coalesces, or on a level, whose failed writes carry no value, is refused ("refuses an every read
   of a map output, which coalesces equal writes", "refuses an every read of a fold output, which
   coalesces equal writes", "refuses an every read of a level, whose failed writes carry no value");
-  one on an occurrence source, a clock or an emitted node builds ("reads every write of an
-  occurrence source, a clock and an emitted node"). `g.coalesces(node)` says which a node is, for a
+  one on an occurrence source, a clock or an emitted node builds ("lists operators in evaluation
+  order, each read by alias with the edge it was declared with", "lists effects in dispatch order
+  with their lane and the policies they declare"). `g.coalesces(node)` says which a node is, for a
   handle this graph created ("says which nodes coalesce").
 - **Ids.** A node id is declared once. An effect id is distinct from every other effect's and from
   every operator declared before it; an operator declared after an effect may reuse its id (§16).
@@ -191,8 +192,17 @@ order. The builder must be treated as consumed afterwards; nothing enforces it (
 | `watch(n)`  | `n`'s current record, once per step in which `n` was written, and again at each expiry     | on every recorded write, and on each wake (§6)                                    |
 
 - An `every` input **buffers** each write until its reader takes it. A map whose other inputs leave
-  it blocked takes nothing, so the buffer keeps every delivery, without bound, until the map runs
-  (untested).
+  it blocked takes nothing, so its buffer grows until the map runs. One buffer holds at most the
+  runner's `bufferBound` deliveries, 10,000 unless `createRunner` sets it: the write past it fails
+  the step with `BufferBoundError`, naming the reader and its input, and the reader is the
+  failure's origin (§11) ("fails the graph, naming the reader, once a blocked map holds more every deliveries
+  than the bound", "holds 10,000 untaken every deliveries by default, and fails at the next"). A
+  bound that is not a positive safe integer is refused with `GraphDefinitionError` ("refuses a
+  buffer bound that is not a positive safe integer"). A reader that degrading left out buffers
+  nothing ("degrades to the recovery scope when a map outside it passes the bound, and buffers
+  nothing for it after", "degrades to the recovery scope when a burst from inside it passes the
+  bound of an effect outside it"). Replay does not check the bound, since every committed step
+  already passed it (review).
 - A `sample` of a node with no initial value schedules its reader at the node's first present
   write, so a reader never waits on a sample forever, and not at a later present write ("runs a
   reader once its sample is first present, and not again when the sample changes"); it schedules it
@@ -365,8 +375,8 @@ request came in on, in delivery order"). Each is **admitted** in that order:
    running under the same identity refuses it ("stops rather than run a request whose identity is
    still waiting or running"), and so does one still waiting. Completed identities are not
    retained.
-3. `recovery(request, samples)` marks it recovery work ("holds work past a lane bound and starts
-   recovery work first").
+3. `recovery(request, samples)` marks it recovery work ("admits recovery work into a lane whose
+   normal queue is full").
 4. For a `latestOnly` effect, its requests still waiting are dropped without a report, the one
    exception ADR-2026-10-07 allows to reporting dropped work, so a burst runs only its newest and one
    already running finishes ("runs only the newest of a burst for a latest-only effect,
@@ -384,10 +394,11 @@ Every effect runs in a `Lane`: the shared default, with unbounded concurrency an
 or one it is given. Effects share a lane only when given the same `Lane` object; two lanes with one
 name are two lanes. A lane has `concurrency`, a `queue` bound and an optional `budget` (untested).
 
-- **Concurrency.** At most `concurrency` requests of the lane run at once ("holds work past a lane
-  bound and starts recovery work first").
+- **Concurrency.** At most `concurrency` requests of the lane run at once ("takes a burst up to
+  its free slots plus its queue, and stops rather than skip work past it").
 - **Recovery first.** When a slot frees, ready recovery work starts before ready normal work
-  ("holds work past a lane bound and starts recovery work first").
+  ("admits recovery work into a lane whose normal queue is full", "starts recovery work whatever
+  the budget has left").
 - **Queue bound.** Admission counts the requests waiting of the request's kind, normal or recovery,
   beyond the lane's free slots at that moment (slots not taken by running work nor, for a normal
   request, by waiting recovery work), or every waiting request of that kind when concurrency is
@@ -638,6 +649,7 @@ finalization both fail").
 When graph work and journal finalization both fail, `RunnerFinalizationError` carries the graph
 failure as `runnerError` and the journal failure as `journalError` ("keeps the graph error when
 finalization also fails").
+`runner.ended` waits for neither effects nor finalization (§11).
 
 `@repo/kit` supplies one exclusive file per process run. Every directory it creates is mode `0700`,
 pre-existing directories are unchanged, its file is mode `0600`, and its header carries the
@@ -714,8 +726,8 @@ rebuilt from the code and configuration that ran (review).
 Where this section says the runner journals something, it does so only while a journal is configured
 and open (§9) (untested).
 
-A **failure** is a step that throws (any operator, a refused derived write, a cycle past its
-bound), an effect's handler that throws or rejects, a refused request (§7.1), a lane policy that
+A **failure** is a step that throws (any operator, a refused derived write, a cycle or an `every`
+buffer past its bound), an effect's handler that throws or rejects, a refused request (§7.1), a lane policy that
 re-enters the runner (§7.4), a clock whose `value` throws or is not data ("stops the graph with its
 failure"), or a closed journal (§9.2). Its **origin** is the operator, effect, clock or `journal` it
 happened at. A step observer's throw is not a failure (§5.1).
@@ -752,6 +764,27 @@ happened at. A step observer's throw is not a failure (§5.1).
   resolves once each running effect has settled and the journal has finalized; nothing propagates
   after it and `stopped` stays pending ("waits for a late append rejection after stop and surfaces
   it").
+- **`runner.ended`** resolves once, and never rejects, when the runner stops admitting work,
+  without waiting for other handlers or journal finalization. It resolves before `stopped` or a
+  pending `abandon()` settles. It carries what ended admission, not every failure before it. A
+  failure that stops the runner at once gives `{ failure: { error, origin } }`, with `origin` left
+  out when the failure has none, and `journal` when an append failed while the graph ran ("ends
+  with the failure that stops it at once, before a running effect settles and the stop rejects",
+  "ends with no origin when the failure that stops it at once has none", "ends with the journal
+  failure when an append fails while the graph runs"). A degraded graph whose recovery stops it, or
+  has nothing to wind down, gives the failure that degraded it, the origin and cause its
+  `GraphFailedError` carries ("ends with the degrading failure when its recovery stops it, as the
+  stop then rejects", "ends with the degrading failure when its recovery has nothing to wind
+  down"). A clean stop of a graph that is not degraded gives `{}` ("ends with no failure on a clean
+  stop, before a running effect settles and the stop resolves"). So does an abandon, even of a
+  degraded graph whose recovery still runs, so a host that abandons must not infer health from
+  `{}` ("ends with no failure when it is abandoned, and the stop stays pending", "ends with no
+  failure when it is abandoned while its degraded recovery still runs"). A finishing request the
+  clean stop started (§7.5) or the journal (§9.3) can fail after that stop. Either fails after
+  `ended` resolved, and only `stopped` reports it ("ends with no failure before work a clean stop
+  let finish fails, which only the stop reports", "ends with no failure before the journal fails
+  after a clean stop, which only the stop reports"). Neither reports a finishing request that was
+  already running when the stop began (§16).
 - **Clocks** start on `runner.start()`, which also arms the expiry timer; a clock's write is a step
   like a push, and a clock inside the recovery scope keeps ticking after a degrade ("writes its node
   on its period once started, and never after the runner stops", "keeps only its recovery running
@@ -770,10 +803,9 @@ initial value. An effect is reached through its `every` requests and, when it de
 through its samples too, since a waiting request's `ready` is re-checked against every sample.
 Clocks and expiries are not seeded. With `skipRecovery`, the recovery scope's operators and effects
 carry nothing further ("maps each node a write can lead to onto the node it was reached through",
-"stops at a sample of a node with an initial value, and passes one of a node without", "reaches a
-node read along two paths through the first of its reads already reached", "starts an effect from
-its every requests, and from its samples only when it waits on ready", "carries nothing through the
-recovery scope when asked to skip it").
+"stops at a sample of a node with an initial value, and passes one of a node without", "starts an
+effect from its every requests, and from its samples only when it waits on ready", "carries nothing
+through the recovery scope when asked to skip it").
 
 ## 13. Describing a graph
 
@@ -833,7 +865,6 @@ exports are the package root, `@repo/engine/replay` and `@repo/engine/testing`.
 
 ## 15. What is deliberately left out
 
-- **A bound on a blocked map's `every` buffers** (§3). They grow until the map runs.
 - **A second recovery scope.** One scope, one wind-down, one stop; a composite stop does not exist.
 - **Journal checkpointing.** A run replays from its first entry (§8). Rotation and retention work
   on whole runs, outside the engine: each process start creates a new run, a bot asks for its normal
@@ -852,7 +883,6 @@ exports are the package root, `@repo/engine/replay` and `@repo/engine/testing`.
 - **The re-run step is re-stamped.** A rolled-back step is re-run under a new `seq` and `at`, with
   its `wakes` recomputed at that time rather than copied, so its journaled re-run is not
   byte-identical to the failed step.
-- **Buffers are unbounded** (§3, §15), so a map blocked for long holds memory for every delivery.
 - **`ready` is re-evaluated for waiting requests whenever their lane has a free slot**, so a lane
   with many waiting requests and a costly `ready` can pay that on every step.
 - **A `write` from an effect with no `results` node** is a declaration error found only when the

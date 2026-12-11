@@ -1,10 +1,10 @@
-import type { Keyed, KeyedWrite } from '@repo/engine'
-import type { KernelActivity, KernelRequest, KernelState, Plan } from '@repo/kernel'
-import type { Hex } from 'viem'
+import type { Keyed, KeyedWrite } from '@repo/engine';
+import type { KernelActivity, KernelRequest, KernelState, Plan } from '@repo/kernel';
+import type { Hex } from 'viem';
 
-import { Offer, Tree } from '@morpho-org/midnight-sdk'
-import { getChainAddress } from '@morpho-org/morpho-ts'
-import { kernelDomain, parseIntentId } from '@repo/controller'
+import { Offer, Tree } from '@morpho-org/midnight-sdk';
+import { getChainAddress } from '@morpho-org/morpho-ts';
+import { kernelDomain, parseIntentId } from '@repo/controller';
 import {
   createGraph,
   createRunner,
@@ -12,32 +12,32 @@ import {
   every,
   keyedLevel,
   keyedMap,
-  keyRecord
-} from '@repo/engine'
-import { midnightCommitmentId, midnightWitness } from '@repo/validators'
-import { zeroAddress } from 'viem'
-import { afterEach, describe, expect, test } from 'vitest'
+  keyRecord,
+} from '@repo/engine';
+import { midnightCommitmentId, midnightWitness } from '@repo/validators';
+import { zeroAddress } from 'viem';
+import { afterEach, describe, expect, test } from 'vitest';
 
-import type { FailureBudget } from '../../../src/application/engine/cycles'
-import type { Act, Outcome } from '../../../src/application/engine/decision'
-import type { MarketReport } from '../../../src/application/engine/market-report'
-import type { ActEvent, Decided } from '../../../src/infrastructure/engine/quoter-acts'
-import type { Polls, QuoterReport } from '../../../src/infrastructure/engine/quoter-polls'
+import type { FailureBudget } from '../../../src/application/engine/cycles';
+import type { Act, Outcome } from '../../../src/application/engine/decision';
+import type { MarketReport } from '../../../src/application/engine/market-report';
+import type { ActEvent, Decided } from '../../../src/infrastructure/engine/quoter-acts';
+import type { Polls, QuoterReport } from '../../../src/infrastructure/engine/quoter-polls';
 
-import { EMPTY_BUDGET, foldBudget } from '../../../src/application/engine/cycles'
-import { MARKET_FAILURE_BUDGET_CYCLES } from '../../../src/domain/market-failure-budget'
-import { declareActs } from '../../../src/infrastructure/engine/quoter-acts'
-import { createPolls, NO_POLLS } from '../../../src/infrastructure/engine/quoter-polls'
-import { liveViewOf } from '../../../src/infrastructure/kernel/quoter-holdings'
-import { marketParams } from '../../application/engine/world.fixtures'
+import { EMPTY_BUDGET, foldBudget } from '../../../src/application/engine/cycles';
+import { MARKET_FAILURE_BUDGET_CYCLES } from '../../../src/domain/market-failure-budget';
+import { declareActs } from '../../../src/infrastructure/engine/quoter-acts';
+import { createPolls, NO_POLLS } from '../../../src/infrastructure/engine/quoter-polls';
+import { liveViewOf } from '../../../src/infrastructure/kernel/quoter-holdings';
+import { marketParams } from '../../application/engine/world.fixtures';
 
-const START = Date.UTC(2026, 10, 1)
-const READ_HOLDS_MS = 60_000
-const HELD_REPORT_MS = 20_000
-const marketA: Hex = `0x${'11'.repeat(32)}`
-const marketB: Hex = `0x${'22'.repeat(32)}`
-const A = `ladder:${marketA}`
-const B = `ladder:${marketB}`
+const START = Date.UTC(2026, 10, 1);
+const READ_HOLDS_MS = 60_000;
+const HELD_REPORT_MS = 20_000;
+const marketA: Hex = `0x${'11'.repeat(32)}`;
+const marketB: Hex = `0x${'22'.repeat(32)}`;
+const A = `ladder:${marketA}`;
+const B = `ladder:${marketB}`;
 
 const replace = (marketId: Hex): Act => ({
   kind: 'replace',
@@ -46,17 +46,17 @@ const replace = (marketId: Hex): Act => ({
     cancel: [],
     target: { ladder: [{ marketId }] },
     publication: { quote: { marketId }, groups: [] },
-    report: { status: 'applied', action: 'publish' }
+    report: { status: 'applied', action: 'publish' },
   },
-  condition: 'recenter'
-})
+  condition: 'recenter',
+});
 
 const withdraw: Act = {
   kind: 'cancel',
   identity: 'withdraw',
   payload: { cancel: [], report: { status: 'applied', action: 'withdraw' } },
-  condition: 'withdraw'
-}
+  condition: 'withdraw',
+};
 
 const decided = (marketId: Hex, act: Act | undefined, generation: number): Decided => ({
   decision: {
@@ -64,50 +64,50 @@ const decided = (marketId: Hex, act: Act | undefined, generation: number): Decid
     desire: `book:${marketId}`,
     ...(act && { act }),
     steady: act === undefined,
-    detail: { workflow: 'ladder', marketId, status: 'applied', action: 'publish' }
+    detail: { workflow: 'ladder', marketId, status: 'applied', action: 'publish' },
   },
   request: { digest: `${marketId}@${generation}`, params: {} },
-  completes: false
-})
+  completes: false,
+});
 
 /** A decision awaiting its preparation: no act yet, and not settled on none. */
 const preparing = (marketId: Hex, generation: number): Decided => {
-  const waiting = decided(marketId, undefined, generation)
-  return { ...waiting, decision: { ...waiting.decision, steady: false } }
-}
+  const waiting = decided(marketId, undefined, generation);
+  return { ...waiting, decision: { ...waiting.decision, steady: false } };
+};
 
-type SubmittedPlan = Extract<KernelRequest, { type: 'Submit' }>['plan']
+type SubmittedPlan = Extract<KernelRequest, { type: 'Submit' }>['plan'];
 
 const kernelState = (
   plans: readonly Plan[],
   bookMark?: number,
   {
     now = START,
-    lifecycle = 'running'
-  }: { now?: number; lifecycle?: KernelState['lifecycle']['kind'] } = {}
+    lifecycle = 'running',
+  }: { now?: number; lifecycle?: KernelState['lifecycle']['kind'] } = {},
 ) =>
   ({
     lifecycle: { kind: lifecycle },
     now,
     entries: {},
-    plans: Object.fromEntries(plans.map(plan => [plan.intentId, plan])),
-    conflictMarks: bookMark === undefined ? {} : { 'quoter:book': bookMark }
-  }) as unknown as KernelState
+    plans: Object.fromEntries(plans.map((plan) => [plan.intentId, plan])),
+    conflictMarks: bookMark === undefined ? {} : { 'quoter:book': bookMark },
+  }) as unknown as KernelState;
 
 const harness = (keys: readonly string[] = [A, B]) => {
-  const g = createGraph('quoter-acts')
-  const worldWrites = g.occurrences<KeyedWrite<Decided>>('world.writes')
-  const world = keyedLevel(g, 'world', worldWrites)
-  const domain = kernelDomain('quoter')
+  const g = createGraph('quoter-acts');
+  const worldWrites = g.occurrences<KeyedWrite<Decided>>('world.writes');
+  const world = keyedLevel(g, 'world', worldWrites);
+  const domain = kernelDomain('quoter');
   const desires = domain.fact(
-    keyedMap(g, 'desires', { over: world, project: ({ value }) => value.decision.desire })
-  )
-  const kernel = g.level<KernelState>('kernel')
-  const activity = g.occurrences<readonly KernelActivity[]>('activity')
-  const gate = g.occurrences<true>('gate')
-  const answers = g.occurrences<Readonly<{ key: string; seq: number }>>('answers')
-  const requests = g.node<KernelRequest>('requests')
-  const events = g.node<ActEvent>('events')
+    keyedMap(g, 'desires', { over: world, project: ({ value }) => value.decision.desire }),
+  );
+  const kernel = g.level<KernelState>('kernel');
+  const activity = g.occurrences<readonly KernelActivity[]>('activity');
+  const gate = g.occurrences<true>('gate');
+  const answers = g.occurrences<Readonly<{ key: string; seq: number }>>('answers');
+  const requests = g.node<KernelRequest>('requests');
+  const events = g.node<ActEvent>('events');
   const { state, prepare, phase } = declareActs(g, {
     runId: 'run',
     keys,
@@ -115,7 +115,7 @@ const harness = (keys: readonly string[] = [A, B]) => {
       chainId: 8453,
       maker: `0x${'aa'.repeat(20)}`,
       signer: `0x${'aa'.repeat(20)}`,
-      ratifier: () => 'setter'
+      ratifier: () => 'setter',
     },
     decisions: world,
     domain,
@@ -129,68 +129,68 @@ const harness = (keys: readonly string[] = [A, B]) => {
     events,
     receiptTimeoutMs: READ_HOLDS_MS,
     readValidityMs: READ_HOLDS_MS,
-    heldReportMs: HELD_REPORT_MS
-  })
+    heldReportMs: HELD_REPORT_MS,
+  });
   const submitted = g.fold('seen.submits', {
     reads: { request: every(requests) },
     initial: [] as SubmittedPlan[],
     applyInput: (seen, { value }) => ({
-      state: value.type === 'Submit' ? [...seen, value.plan] : seen
-    })
-  })
+      state: value.type === 'Submit' ? [...seen, value.plan] : seen,
+    }),
+  });
   const acted = g.fold('seen.events', {
     reads: { event: every(events) },
     initial: [] as ActEvent[],
-    applyInput: (seen, { value }) => ({ state: [...seen, value] })
-  })
+    applyInput: (seen, { value }) => ({ state: [...seen, value] }),
+  });
   const outcomes = g.fold('seen.outcomes', {
     reads: { event: every(events) },
     initial: [] as Outcome[],
     applyInput: (seen, { value }) => ({
-      state: value.type === 'ended' ? [...seen, value.outcome] : seen
-    })
-  })
+      state: value.type === 'ended' ? [...seen, value.outcome] : seen,
+    }),
+  });
   const prepared = g.fold('seen.prepares', {
     reads: { request: every(prepare) },
     initial: [] as Readonly<{ key: string; seq: number }>[],
-    applyInput: (seen, { value }) => ({ state: [...seen, { key: value.key, seq: value.seq }] })
-  })
-  domain.facts()
+    applyInput: (seen, { value }) => ({ state: [...seen, { key: value.key, seq: value.seq }] }),
+  });
+  domain.facts();
 
-  let block = 100
-  let clock = START
-  const runner = createRunner(g.build(), { now: () => clock })
+  let block = 100;
+  let clock = START;
+  const runner = createRunner(g.build(), { now: () => clock });
   const read = (entries: Readonly<Record<string, Decided>>, at = block) => {
-    block = at
+    block = at;
     runner.push(worldWrites, {
       coverage: 'complete',
       entries,
       basis: { block: at, blockHash: `0x${at.toString(16).padStart(64, '0')}` },
-      expiry: START + READ_HOLDS_MS
-    })
-  }
+      expiry: START + READ_HOLDS_MS,
+    });
+  };
   const kernelReports = (state: KernelState, notices: readonly KernelActivity[] = []) =>
     runner.pushAll([
       { node: kernel, value: { value: state, basis: { block } } },
-      ...(notices.length > 0 ? [{ node: activity, value: notices }] : [])
-    ])
+      ...(notices.length > 0 ? [{ node: activity, value: notices }] : []),
+    ]);
   const answer = (key: string) => {
-    for (const request of runner.read(prepared)!.filter(request => request.key === key))
-      runner.push(answers, request)
-  }
+    for (const request of runner.read(prepared)!.filter((request) => request.key === key))
+      runner.push(answers, request);
+  };
 
-  runner.push(kernel, { value: kernelState([]), basis: { block } })
-  runner.push(gate, true)
+  runner.push(kernel, { value: kernelState([]), basis: { block } });
+  runner.push(gate, true);
   const phases = () => {
-    const keyed = runner.read(phase)!
+    const keyed = runner.read(phase)!;
     return Object.fromEntries(
-      keys.map(key => {
-        const fact = keyRecord(keyed, key)
-        return [key, fact.status === 'present' ? fact.value : fact.status]
-      })
-    )
-  }
-  const unreadable = () => runner.push(worldWrites, { coverage: 'failed', reason: 'read failed' })
+      keys.map((key) => {
+        const fact = keyRecord(keyed, key);
+        return [key, fact.status === 'present' ? fact.value : fact.status];
+      }),
+    );
+  };
+  const unreadable = () => runner.push(worldWrites, { coverage: 'failed', reason: 'read failed' });
   return {
     runner,
     read,
@@ -202,39 +202,39 @@ const harness = (keys: readonly string[] = [A, B]) => {
     advance: (ms: number) => void (clock += ms),
     acting: () => runner.read(state)!,
     phases,
-    unreadable
-  }
-}
+    unreadable,
+  };
+};
 
-type Harness = ReturnType<typeof harness>
-let running: Harness | undefined
+type Harness = ReturnType<typeof harness>;
+let running: Harness | undefined;
 afterEach(async () => {
-  await running?.runner.abandon()
-  running = undefined
-})
+  await running?.runner.abandon();
+  running = undefined;
+});
 
-const keyOf = (intentId: string) => parseIntentId(intentId)?.key
+const keyOf = (intentId: string) => parseIntentId(intentId)?.key;
 
 const executing = (plan: SubmittedPlan) =>
-  ({ ...plan, status: 'executing', phase: 'include' }) as unknown as Plan
+  ({ ...plan, status: 'executing', phase: 'include' }) as unknown as Plan;
 
 describe('two markets replacing on one read', () => {
   test('let a withdrawal through while another market replaces', () => {
-    running = harness()
-    const { read, submits } = running
+    running = harness();
+    const { read, submits } = running;
 
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, withdraw, 1) })
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, withdraw, 1) });
 
-    expect(submits().map(plan => [keyOf(plan.intentId), plan.conflicts])).toEqual([
+    expect(submits().map((plan) => [keyOf(plan.intentId), plan.conflicts])).toEqual([
       [A, { writes: ['quoter:book'] }],
-      [B, undefined]
-    ])
-  })
-})
+      [B, undefined],
+    ]);
+  });
+});
 
 /** A live entry of one offer that `intentId` created, as the kernel lists it. */
 const liveEntry = (intentId: string, start = 1n) => {
-  const maturity = BigInt(Date.UTC(2027, 0, 1, 15) / 1000)
+  const maturity = BigInt(Date.UTC(2027, 0, 1, 15) / 1000);
   const params: Parameters<typeof Offer.create>[0] = {
     market: {
       chainId: 8453n,
@@ -245,13 +245,13 @@ const liveEntry = (intentId: string, start = 1n) => {
           token: `0x${'44'.repeat(20)}`,
           lltv: 770_000_000_000_000_000n,
           liquidationCursor: 250_000_000_000_000_000n,
-          oracle: `0x${'55'.repeat(20)}`
-        }
+          oracle: `0x${'55'.repeat(20)}`,
+        },
       ],
       maturity,
       rcfThreshold: 0n,
       enterGate: zeroAddress,
-      liquidatorGate: zeroAddress
+      liquidatorGate: zeroAddress,
     },
     buy: true,
     maker: `0x${'aa'.repeat(20)}`,
@@ -260,399 +260,402 @@ const liveEntry = (intentId: string, start = 1n) => {
     ratifier: getChainAddress(8453, 'ecrecoverRatifier'),
     tick: 6_000n,
     maxUnits: 1_000n,
-    continuousFeeCap: 0n
-  }
-  const offer = Offer.create(params)
-  const id = midnightCommitmentId(offer.group)
+    continuousFeeCap: 0n,
+  };
+  const offer = Offer.create(params);
+  const id = midnightCommitmentId(offer.group);
   const live = {
     spec: { id },
     state: 'live',
     intentId,
-    origin: { witness: midnightWitness([{ offers: Tree.create([offer]).offers }]) }
-  }
-  return { id, live }
-}
+    origin: { witness: midnightWitness([{ offers: Tree.create([offer]).offers }]) },
+  };
+  return { id, live };
+};
 
 describe("each market's phase", () => {
   const admitted = (plan: SubmittedPlan) =>
-    ({ type: 'notice', intentId: plan.intentId, notice: 'admitted' }) as KernelActivity
+    ({ type: 'notice', intentId: plan.intentId, notice: 'admitted' }) as KernelActivity;
   const settled = (plan: SubmittedPlan, block: number) =>
     ({
       type: 'notice',
       intentId: plan.intentId,
       notice: 'settled',
-      included: [{ step: 0, hash: `0x${'ab'.repeat(32)}`, block, success: true }]
-    }) as KernelActivity
+      included: [{ step: 0, hash: `0x${'ab'.repeat(32)}`, block, success: true }],
+    }) as KernelActivity;
 
   test.each(['with the first', 'once the first settles'] as const)(
     'reads what the fold does at each step, by the rules it acts on, as it submits one replacement at a time, the second prepared %s',
-    answered => {
-      const early = answered === 'with the first'
+    (answered) => {
+      const early = answered === 'with the first';
       const second = early
         ? { phase: 'waiting', detail: 'book_held', since: START }
-        : { phase: 'preparing' }
-      running = harness()
-      const { read, kernelReports, answer, submits, phases } = running
-      expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } })
+        : { phase: 'preparing' };
+      running = harness();
+      const { read, kernelReports, answer, submits, phases } = running;
+      expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } });
 
       read({
         [A]: decided(marketA, replace(marketA), 1),
-        [B]: decided(marketB, replace(marketB), 1)
-      })
-      expect(submits().map(plan => keyOf(plan.intentId))).toEqual([A])
-      expect(phases()).toEqual({ [A]: { phase: 'submitted' }, [B]: { phase: 'preparing' } })
+        [B]: decided(marketB, replace(marketB), 1),
+      });
+      expect(submits().map((plan) => keyOf(plan.intentId))).toEqual([A]);
+      expect(phases()).toEqual({ [A]: { phase: 'submitted' }, [B]: { phase: 'preparing' } });
 
-      answer(A)
-      if (early) answer(B)
-      expect(submits()).toHaveLength(1)
-      expect(phases()[B]).toEqual(second)
+      answer(A);
+      if (early) answer(B);
+      expect(submits()).toHaveLength(1);
+      expect(phases()[B]).toEqual(second);
 
-      const [first] = submits()
-      kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-      expect(phases()).toEqual({ [A]: { phase: 'in_flight' }, [B]: second })
+      const [first] = submits();
+      kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+      expect(phases()).toEqual({ [A]: { phase: 'in_flight' }, [B]: second });
 
-      kernelReports(kernelState([], 105), [settled(first!, 105)])
-      if (!early) answer(B)
-      expect(submits()).toHaveLength(1)
+      kernelReports(kernelState([], 105), [settled(first!, 105)]);
+      if (!early) answer(B);
+      expect(submits()).toHaveLength(1);
       expect(phases()).toEqual({
         [A]: { phase: 'rested' },
-        [B]: { phase: 'waiting', detail: 'predates_own_effect' }
-      })
+        [B]: { phase: 'waiting', detail: 'predates_own_effect' },
+      });
 
-      read({ [A]: decided(marketA, undefined, 2), [B]: decided(marketB, replace(marketB), 2) }, 106)
-      expect(submits().map(plan => [keyOf(plan.intentId), plan.basisBlock])).toEqual([
+      read(
+        { [A]: decided(marketA, undefined, 2), [B]: decided(marketB, replace(marketB), 2) },
+        106,
+      );
+      expect(submits().map((plan) => [keyOf(plan.intentId), plan.basisBlock])).toEqual([
         [A, 100],
-        [B, 106]
-      ])
-      expect(phases()).toEqual({ [A]: { phase: 'preparing' }, [B]: { phase: 'submitted' } })
-      answer(A)
-      expect(phases()[A]).toEqual({ phase: 'idle' })
-    }
-  )
+        [B, 106],
+      ]);
+      expect(phases()).toEqual({ [A]: { phase: 'preparing' }, [B]: { phase: 'submitted' } });
+      answer(A);
+      expect(phases()[A]).toEqual({ phase: 'idle' });
+    },
+  );
 
   test('waits unprepared while its replacement rests on no preparation of the desire it holds', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, phases } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    kernelReports(kernelState([], 105), [settled(first!, 105)])
-    const moved = decided(marketA, replace(marketA), 1)
+    running = harness();
+    const { read, kernelReports, answer, submits, phases } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    kernelReports(kernelState([], 105), [settled(first!, 105)]);
+    const moved = decided(marketA, replace(marketA), 1);
     read(
       {
         [A]: { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } },
-        [B]: decided(marketB, undefined, 2)
+        [B]: decided(marketB, undefined, 2),
       },
-      106
-    )
-    expect(submits()).toHaveLength(1)
-    expect(phases()[A]).toEqual({ phase: 'waiting', detail: 'unprepared' })
+      106,
+    );
+    expect(submits()).toHaveLength(1);
+    expect(phases()[A]).toEqual({ phase: 'waiting', detail: 'unprepared' });
     read(
       {
         [A]: { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } },
-        [B]: decided(marketB, undefined, 3)
+        [B]: decided(marketB, undefined, 3),
       },
-      107
-    )
-    expect(submits()).toHaveLength(2)
-    expect(phases()[A]).toEqual({ phase: 'submitted' })
-  })
+      107,
+    );
+    expect(submits()).toHaveLength(2);
+    expect(phases()[A]).toEqual({ phase: 'submitted' });
+  });
 
   test('is gated while its decision halts the bot', () => {
-    running = harness()
-    const { read, phases } = running
-    const halting = decided(marketA, replace(marketA), 1)
+    running = harness();
+    const { read, phases } = running;
+    const halting = decided(marketA, replace(marketA), 1);
     read({
       [A]: { ...halting, decision: { ...halting.decision, halt: 'monitor' } },
-      [B]: decided(marketB, undefined, 1)
-    })
-    expect(phases()).toEqual({ [A]: { phase: 'gated' }, [B]: { phase: 'preparing' } })
-  })
+      [B]: decided(marketB, undefined, 1),
+    });
+    expect(phases()).toEqual({ [A]: { phase: 'gated' }, [B]: { phase: 'preparing' } });
+  });
 
   test('stays unread since its parked workflow first lost a usable read', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, phases, unreadable } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    const { id, live } = liveEntry(first!.intentId)
-    const parkedPlan: Plan = { ...executing(first!), phase: 'awaiting-advance' }
+    running = harness();
+    const { read, kernelReports, answer, submits, phases, unreadable } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    const { id, live } = liveEntry(first!.intentId);
+    const parkedPlan: Plan = { ...executing(first!), phase: 'awaiting-advance' };
     const parked = (now: number) =>
       ({
         ...kernelState([parkedPlan], undefined, { now }),
-        entries: { [id]: live }
-      }) as unknown as KernelState
-    kernelReports(parked(START), [admitted(first!)])
-    unreadable()
-    expect(phases()[A]).toEqual({ phase: 'unread', since: START })
-    kernelReports(parked(START + READ_HOLDS_MS / 2))
-    expect(phases()[A]).toEqual({ phase: 'unread', since: START })
-  })
+        entries: { [id]: live },
+      }) as unknown as KernelState;
+    kernelReports(parked(START), [admitted(first!)]);
+    unreadable();
+    expect(phases()[A]).toEqual({ phase: 'unread', since: START });
+    kernelReports(parked(START + READ_HOLDS_MS / 2));
+    expect(phases()[A]).toEqual({ phase: 'unread', since: START });
+  });
 
   test('turns unread when its read expires on the kernel clock alone, and gated once the kernel stops', () => {
-    running = harness()
-    const { read, kernelReports, phases, unreadable } = running
-    read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) })
-    expect(phases()[A]).toEqual({ phase: 'preparing' })
+    running = harness();
+    const { read, kernelReports, phases, unreadable } = running;
+    read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) });
+    expect(phases()[A]).toEqual({ phase: 'preparing' });
 
-    kernelReports(kernelState([], undefined, { now: START + READ_HOLDS_MS }))
-    expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } })
+    kernelReports(kernelState([], undefined, { now: START + READ_HOLDS_MS }));
+    expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } });
 
-    kernelReports(kernelState([]))
-    expect(phases()[A]).toEqual({ phase: 'preparing' })
-    unreadable()
-    expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } })
+    kernelReports(kernelState([]));
+    expect(phases()[A]).toEqual({ phase: 'preparing' });
+    unreadable();
+    expect(phases()).toEqual({ [A]: { phase: 'unread' }, [B]: { phase: 'unread' } });
 
-    kernelReports(kernelState([], undefined, { now: START, lifecycle: 'stopped' }))
-    expect(phases()).toEqual({ [A]: { phase: 'gated' }, [B]: { phase: 'gated' } })
-  })
+    kernelReports(kernelState([], undefined, { now: START, lifecycle: 'stopped' }));
+    expect(phases()).toEqual({ [A]: { phase: 'gated' }, [B]: { phase: 'gated' } });
+  });
 
   test('stays submitted through a failed read, as the fold waits on the kernel before reading', () => {
-    running = harness()
-    const { read, submits, phases, unreadable } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    expect(phases()[A]).toEqual({ phase: 'submitted' })
-    unreadable()
-    expect(submits()).toHaveLength(1)
-    expect(phases()).toEqual({ [A]: { phase: 'submitted' }, [B]: { phase: 'unread' } })
-  })
+    running = harness();
+    const { read, submits, phases, unreadable } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    expect(phases()[A]).toEqual({ phase: 'submitted' });
+    unreadable();
+    expect(submits()).toHaveLength(1);
+    expect(phases()).toEqual({ [A]: { phase: 'submitted' }, [B]: { phase: 'unread' } });
+  });
 
   test('rests once its fail-closed withdrawal ends on the same unusable read', () => {
-    running = harness()
-    const { read, kernelReports, submits, phases, unreadable } = running
-    read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) })
-    const { id, live } = liveEntry(`${A}#earlier.0`)
-    kernelReports({ ...kernelState([]), entries: { [id]: live } } as unknown as KernelState)
-    unreadable()
-    const [withdrawal] = submits()
-    expect(keyOf(withdrawal!.intentId)).toBe(A)
-    kernelReports(kernelState([]), [admitted(withdrawal!), settled(withdrawal!, 101)])
-    expect(submits()).toHaveLength(1)
-    expect(phases()[A]).toEqual({ phase: 'rested' })
-  })
+    running = harness();
+    const { read, kernelReports, submits, phases, unreadable } = running;
+    read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) });
+    const { id, live } = liveEntry(`${A}#earlier.0`);
+    kernelReports({ ...kernelState([]), entries: { [id]: live } } as unknown as KernelState);
+    unreadable();
+    const [withdrawal] = submits();
+    expect(keyOf(withdrawal!.intentId)).toBe(A);
+    kernelReports(kernelState([]), [admitted(withdrawal!), settled(withdrawal!, 101)]);
+    expect(submits()).toHaveLength(1);
+    expect(phases()[A]).toEqual({ phase: 'rested' });
+  });
 
   test('rests once its act ends, though it was preparing for a newer desire', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, phases } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    const moved = decided(marketA, replace(marketA), 2)
+    running = harness();
+    const { read, kernelReports, answer, submits, phases } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    const moved = decided(marketA, replace(marketA), 2);
     read(
       {
         [A]: { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } },
-        [B]: decided(marketB, undefined, 2)
+        [B]: decided(marketB, undefined, 2),
       },
-      101
-    )
-    expect(phases()[A]).toEqual({ phase: 'in_flight' })
-    kernelReports(kernelState([], 102), [settled(first!, 102)])
-    expect(submits()).toHaveLength(1)
-    expect(phases()[A]).toEqual({ phase: 'rested' })
-  })
+      101,
+    );
+    expect(phases()[A]).toEqual({ phase: 'in_flight' });
+    kernelReports(kernelState([], 102), [settled(first!, 102)]);
+    expect(submits()).toHaveLength(1);
+    expect(phases()[A]).toEqual({ phase: 'rested' });
+  });
 
   test('stays in flight while its superseding replacement runs, though the plan it superseded ended', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, phases } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    const parked = { ...executing(first!), phase: 'awaiting-advance' } as Plan
-    kernelReports(kernelState([parked]), [admitted(first!)])
-    const moved = decided(marketA, replace(marketA), 2)
+    running = harness();
+    const { read, kernelReports, answer, submits, phases } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    const parked = { ...executing(first!), phase: 'awaiting-advance' } as Plan;
+    kernelReports(kernelState([parked]), [admitted(first!)]);
+    const moved = decided(marketA, replace(marketA), 2);
     read(
       {
         [A]: { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } },
-        [B]: decided(marketB, undefined, 2)
+        [B]: decided(marketB, undefined, 2),
       },
-      101
-    )
-    const [, replacement] = submits()
-    expect(replacement).toMatchObject({ supersedes: first!.intentId })
+      101,
+    );
+    const [, replacement] = submits();
+    expect(replacement).toMatchObject({ supersedes: first!.intentId });
     kernelReports(kernelState([executing(replacement!)]), [
       admitted(replacement!),
-      { type: 'notice', intentId: first!.intentId, notice: 'failed' }
-    ])
-    expect(submits()).toHaveLength(2)
-    expect(phases()[A]).toEqual({ phase: 'in_flight' })
-  })
+      { type: 'notice', intentId: first!.intentId, notice: 'failed' },
+    ]);
+    expect(submits()).toHaveLength(2);
+    expect(phases()[A]).toEqual({ phase: 'in_flight' });
+  });
 
   test('never lets a redemption supersede its parked workflow, though its desire moved', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, phases } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    const parked = { ...executing(first!), phase: 'awaiting-advance' } as Plan
-    kernelReports(kernelState([parked]), [admitted(first!)])
+    running = harness();
+    const { read, kernelReports, answer, submits, phases } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    const parked = { ...executing(first!), phase: 'awaiting-advance' } as Plan;
+    kernelReports(kernelState([parked]), [admitted(first!)]);
     const redemption: Act = {
       kind: 'redeem',
       identity: `redeem:${marketA}:40`,
       payload: { params: marketParams, units: 40n } as never,
-      condition: 'redeem: 40 units'
-    }
-    const moved = decided(marketA, redemption, 2)
+      condition: 'redeem: 40 units',
+    };
+    const moved = decided(marketA, redemption, 2);
     read(
       {
         [A]: { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } },
-        [B]: decided(marketB, undefined, 2)
+        [B]: decided(marketB, undefined, 2),
       },
-      101
-    )
-    expect(submits()).toHaveLength(1)
-    expect(phases()[A]).toEqual({ phase: 'in_flight' })
-  })
+      101,
+    );
+    expect(submits()).toHaveLength(1);
+    expect(phases()[A]).toEqual({ phase: 'in_flight' });
+  });
 
   test('waits while a plan it did not send rests on the desire it still has', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, phases } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    kernelReports(kernelState([]), [admitted(first!), settled(first!, 100)])
+    running = harness();
+    const { read, kernelReports, answer, submits, phases } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    kernelReports(kernelState([]), [admitted(first!), settled(first!, 100)]);
     const earlier = {
       ...first!,
       intentId: `${A}#earlier.0`,
       status: 'executing',
-      phase: 'awaiting-advance'
-    } as unknown as Plan
-    kernelReports(kernelState([earlier]))
-    read({ [A]: decided(marketA, replace(marketA), 2), [B]: decided(marketB, undefined, 2) }, 101)
-    answer(A)
-    expect(submits()).toHaveLength(1)
-    expect(phases()[A]).toEqual({ phase: 'waiting', detail: 'resting' })
-  })
-})
+      phase: 'awaiting-advance',
+    } as unknown as Plan;
+    kernelReports(kernelState([earlier]));
+    read({ [A]: decided(marketA, replace(marketA), 2), [B]: decided(marketB, undefined, 2) }, 101);
+    answer(A);
+    expect(submits()).toHaveLength(1);
+    expect(phases()[A]).toEqual({ phase: 'waiting', detail: 'resting' });
+  });
+});
 
 describe('a replacement that supersedes its market’s parked plan', () => {
   const notice = (plan: SubmittedPlan, kind: string) =>
-    ({ type: 'notice', intentId: plan.intentId, notice: kind }) as KernelActivity
+    ({ type: 'notice', intentId: plan.intentId, notice: kind }) as KernelActivity;
 
   /** Market A's first replacement, parked between its stages, and the one superseding it. */
   const superseding = () => {
-    running = harness()
-    const { read, kernelReports, answer, submits } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    const parked = { ...executing(first!), phase: 'awaiting-advance' } as Plan
-    kernelReports(kernelState([parked]), [notice(first!, 'admitted')])
-    const moved = decided(marketA, replace(marketA), 2)
+    running = harness();
+    const { read, kernelReports, answer, submits } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    const parked = { ...executing(first!), phase: 'awaiting-advance' } as Plan;
+    kernelReports(kernelState([parked]), [notice(first!, 'admitted')]);
+    const moved = decided(marketA, replace(marketA), 2);
     read(
       {
         [A]: { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } },
-        [B]: decided(marketB, undefined, 2)
+        [B]: decided(marketB, undefined, 2),
       },
-      101
-    )
-    const [, replacement] = submits()
-    expect(replacement).toMatchObject({ supersedes: first!.intentId })
-    return { first: first!, replacement: replacement! }
-  }
+      101,
+    );
+    const [, replacement] = submits();
+    expect(replacement).toMatchObject({ supersedes: first!.intentId });
+    return { first: first!, replacement: replacement! };
+  };
 
   test('ends superseded when the kernel abandons it in the batch that admits its successor', () => {
-    const { first, replacement } = superseding()
+    const { first, replacement } = superseding();
     running!.kernelReports(kernelState([executing(replacement)]), [
       notice(first, 'abandoned'),
-      notice(replacement, 'admitted')
-    ])
+      notice(replacement, 'admitted'),
+    ]);
     expect(running!.outcomes()).toEqual([
-      expect.objectContaining({ intentId: first.intentId, supersededBy: replacement.intentId })
-    ])
-  })
+      expect.objectContaining({ intentId: first.intentId, supersededBy: replacement.intentId }),
+    ]);
+  });
 
   test('ends superseded when it is compensated after its successor settled', () => {
-    const { first, replacement } = superseding()
-    const { kernelReports, outcomes } = running!
-    kernelReports(kernelState([executing(replacement)]), [notice(replacement, 'admitted')])
-    kernelReports(kernelState([], 102), [notice(replacement, 'settled')])
-    kernelReports(kernelState([], 102), [notice(first, 'compensated')])
+    const { first, replacement } = superseding();
+    const { kernelReports, outcomes } = running!;
+    kernelReports(kernelState([executing(replacement)]), [notice(replacement, 'admitted')]);
+    kernelReports(kernelState([], 102), [notice(replacement, 'settled')]);
+    kernelReports(kernelState([], 102), [notice(first, 'compensated')]);
     expect(outcomes()).toEqual([
       expect.not.objectContaining({ supersededBy: expect.anything() }),
-      expect.objectContaining({ intentId: first.intentId, supersededBy: replacement.intentId })
-    ])
-  })
+      expect.objectContaining({ intentId: first.intentId, supersededBy: replacement.intentId }),
+    ]);
+  });
 
   test('ends as itself when its compensation fails after its successor was admitted', () => {
-    const { first, replacement } = superseding()
-    const { kernelReports, outcomes } = running!
-    kernelReports(kernelState([executing(replacement)]), [notice(replacement, 'admitted')])
-    kernelReports(kernelState([executing(replacement)]), [notice(first, 'failed')])
-    expect(outcomes()).toEqual([expect.objectContaining({ intentId: first.intentId })])
-    expect(outcomes()[0]).not.toHaveProperty('supersededBy')
-  })
+    const { first, replacement } = superseding();
+    const { kernelReports, outcomes } = running!;
+    kernelReports(kernelState([executing(replacement)]), [notice(replacement, 'admitted')]);
+    kernelReports(kernelState([executing(replacement)]), [notice(first, 'failed')]);
+    expect(outcomes()).toEqual([expect.objectContaining({ intentId: first.intentId })]);
+    expect(outcomes()[0]).not.toHaveProperty('supersededBy');
+  });
 
   test('ends superseded by the withdrawal of its market once its read stays unusable', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, outcomes, unreadable, advance } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    const { id, live } = liveEntry(first!.intentId)
-    const parkedPlan: Plan = { ...executing(first!), phase: 'awaiting-advance' }
+    running = harness();
+    const { read, kernelReports, answer, submits, outcomes, unreadable, advance } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    const { id, live } = liveEntry(first!.intentId);
+    const parkedPlan: Plan = { ...executing(first!), phase: 'awaiting-advance' };
     const parked = (now: number) =>
       ({
         ...kernelState([parkedPlan], undefined, { now }),
-        entries: { [id]: live }
-      }) as unknown as KernelState
-    kernelReports(parked(START), [notice(first!, 'admitted')])
-    unreadable()
-    advance(READ_HOLDS_MS)
-    kernelReports(parked(START + READ_HOLDS_MS))
-    const [, withdrawal] = submits()
-    expect(withdrawal).toMatchObject({ supersedes: first!.intentId })
+        entries: { [id]: live },
+      }) as unknown as KernelState;
+    kernelReports(parked(START), [notice(first!, 'admitted')]);
+    unreadable();
+    advance(READ_HOLDS_MS);
+    kernelReports(parked(START + READ_HOLDS_MS));
+    const [, withdrawal] = submits();
+    expect(withdrawal).toMatchObject({ supersedes: first!.intentId });
     kernelReports(
       kernelState([executing(withdrawal!)], undefined, { now: START + READ_HOLDS_MS }),
-      [notice(first!, 'abandoned'), notice(withdrawal!, 'admitted')]
-    )
+      [notice(first!, 'abandoned'), notice(withdrawal!, 'admitted')],
+    );
     kernelReports(kernelState([], undefined, { now: START + READ_HOLDS_MS }), [
-      notice(withdrawal!, 'settled')
-    ])
+      notice(withdrawal!, 'settled'),
+    ]);
     expect(outcomes()).toEqual([
       expect.objectContaining({ intentId: first!.intentId, supersededBy: withdrawal!.intentId }),
-      expect.objectContaining({ intentId: withdrawal!.intentId })
-    ])
-    expect(outcomes()[1]).not.toHaveProperty('supersededBy')
-  })
+      expect.objectContaining({ intentId: withdrawal!.intentId }),
+    ]);
+    expect(outcomes()[1]).not.toHaveProperty('supersededBy');
+  });
 
   test('ends as itself when the kernel refused its successor', () => {
-    const { first, replacement } = superseding()
-    const { kernelReports, outcomes } = running!
-    const parkedPlan: Plan = { ...executing(first), phase: 'awaiting-advance' }
-    kernelReports(kernelState([parkedPlan]), [notice(replacement, 'refused')])
-    kernelReports(kernelState([]), [notice(first, 'failed')])
-    for (const outcome of outcomes()) expect(outcome).not.toHaveProperty('supersededBy')
-    expect(outcomes().map(outcome => outcome.intentId)).toEqual([
+    const { first, replacement } = superseding();
+    const { kernelReports, outcomes } = running!;
+    const parkedPlan: Plan = { ...executing(first), phase: 'awaiting-advance' };
+    kernelReports(kernelState([parkedPlan]), [notice(replacement, 'refused')]);
+    kernelReports(kernelState([]), [notice(first, 'failed')]);
+    for (const outcome of outcomes()) expect(outcome).not.toHaveProperty('supersededBy');
+    expect(outcomes().map((outcome) => outcome.intentId)).toEqual([
       replacement.intentId,
-      first.intentId
-    ])
-  })
-})
+      first.intentId,
+    ]);
+  });
+});
 
 describe('a plan its market resent around while the plan was compensating', () => {
   const notice = (plan: SubmittedPlan, kind: string) =>
-    ({ type: 'notice', intentId: plan.intentId, notice: kind }) as KernelActivity
+    ({ type: 'notice', intentId: plan.intentId, notice: kind }) as KernelActivity;
   const redemption: Act = {
     kind: 'redeem',
     identity: `redeem:${marketA}:40`,
     payload: {
       params: marketParams,
       units: 40n,
-      report: { status: 'applied', action: 'redeem' }
+      report: { status: 'applied', action: 'redeem' },
     } as never,
-    condition: 'redeem: 40 units'
-  }
+    condition: 'redeem: 40 units',
+  };
 
   const bookBusy: Act = {
     kind: 'cancel',
     identity: 'withdraw:book-busy',
     payload: {
       cancel: [],
-      report: { status: 'applied', action: 'publication-withdrawn', reason: 'book-busy' }
+      report: { status: 'applied', action: 'publication-withdrawn', reason: 'book-busy' },
     },
-    condition: 'book-busy'
-  }
+    condition: 'book-busy',
+  };
 
   /**
    * Market A's first replacement, compensating after it failed, and `later`, the act market `next`
@@ -660,42 +663,42 @@ describe('a plan its market resent around while the plan was compensating', () =
    */
   const resent = (
     later: Act,
-    { idleReads = 0, next = A }: Readonly<{ idleReads?: number; next?: string }> = {}
+    { idleReads = 0, next = A }: Readonly<{ idleReads?: number; next?: string }> = {},
   ) => {
-    const other = next === A ? B : next
-    running = harness([A, other])
-    const { read, kernelReports, answer, submits } = running
-    const idle = { [other]: decided(other === B ? marketB : marketA, undefined, 0) }
+    const other = next === A ? B : next;
+    running = harness([A, other]);
+    const { read, kernelReports, answer, submits } = running;
+    const idle = { [other]: decided(other === B ? marketB : marketA, undefined, 0) };
     for (let generation = 1; generation <= idleReads; generation++) {
-      read({ [A]: decided(marketA, undefined, generation), ...idle })
-      answer(A)
+      read({ [A]: decided(marketA, undefined, generation), ...idle });
+      answer(A);
     }
-    read({ [A]: decided(marketA, replace(marketA), idleReads + 1), ...idle })
-    const [first] = submits()
-    answer(A)
-    kernelReports(kernelState([executing(first!)]), [notice(first!, 'admitted')])
-    const generation = idleReads + (later.kind === 'cancel' ? 1 : 2)
-    const moved = decided(marketA, later, generation)
-    const sent = { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } }
+    read({ [A]: decided(marketA, replace(marketA), idleReads + 1), ...idle });
+    const [first] = submits();
+    answer(A);
+    kernelReports(kernelState([executing(first!)]), [notice(first!, 'admitted')]);
+    const generation = idleReads + (later.kind === 'cancel' ? 1 : 2);
+    const moved = decided(marketA, later, generation);
+    const sent = { ...moved, decision: { ...moved.decision, desire: `book:${marketA}:moved` } };
     read(
       next === A ? { [A]: sent, ...idle } : { [A]: decided(marketA, undefined, 1), [next]: sent },
-      101
-    )
-    answer(next)
-    expect(submits()).toHaveLength(1)
-    const compensating = { ...executing(first!), status: 'compensating' } as Plan
-    kernelReports(kernelState([compensating]))
-    const [, second] = submits()
-    expect(second?.decision).toMatchObject({ key: next, kind: later.kind })
-    expect(second).not.toHaveProperty('supersedes')
-    kernelReports(kernelState([compensating, executing(second!)]), [notice(second!, 'admitted')])
-    return { first: first!, second: second!, compensating }
-  }
+      101,
+    );
+    answer(next);
+    expect(submits()).toHaveLength(1);
+    const compensating = { ...executing(first!), status: 'compensating' } as Plan;
+    kernelReports(kernelState([compensating]));
+    const [, second] = submits();
+    expect(second?.decision).toMatchObject({ key: next, kind: later.kind });
+    expect(second).not.toHaveProperty('supersedes');
+    kernelReports(kernelState([compensating, executing(second!)]), [notice(second!, 'admitted')]);
+    return { first: first!, second: second!, compensating };
+  };
 
   const supersededOf = (intentId: string) =>
-    running!.outcomes().find(outcome => outcome.intentId === intentId)?.supersededBy
+    running!.outcomes().find((outcome) => outcome.intentId === intentId)?.supersededBy;
 
-  type Batch = readonly (readonly ['first' | 'second', string])[]
+  type Batch = readonly (readonly ['first' | 'second', string])[];
 
   test.each<[string, readonly Batch[]]>([
     [
@@ -703,194 +706,194 @@ describe('a plan its market resent around while the plan was compensating', () =
       [
         [
           ['second', 'settled'],
-          ['first', 'compensated']
-        ]
-      ]
+          ['first', 'compensated'],
+        ],
+      ],
     ],
     [
       'compensated first, in one batch',
       [
         [
           ['first', 'compensated'],
-          ['second', 'settled']
-        ]
-      ]
+          ['second', 'settled'],
+        ],
+      ],
     ],
-    ['across batches', [[['second', 'settled']], [['first', 'compensated']]]]
+    ['across batches', [[['second', 'settled']], [['first', 'compensated']]]],
   ])(
     'ends superseded when compensated after a later replacement of its market settled, %s',
     (_, batches) => {
-      const plans = resent(replace(marketA))
+      const plans = resent(replace(marketA));
       for (const batch of batches)
         running!.kernelReports(
           kernelState([]),
-          batch.map(([plan, kind]) => notice(plans[plan], kind))
-        )
-      expect(supersededOf(plans.first.intentId)).toBe(plans.second.intentId)
-      expect(supersededOf(plans.second.intentId)).toBeUndefined()
-    }
-  )
+          batch.map(([plan, kind]) => notice(plans[plan], kind)),
+        );
+      expect(supersededOf(plans.first.intentId)).toBe(plans.second.intentId);
+      expect(supersededOf(plans.second.intentId)).toBeUndefined();
+    },
+  );
 
   test('ends as itself when compensated while the later replacement is still open', () => {
-    const { first, second } = resent(replace(marketA))
-    running!.kernelReports(kernelState([executing(second)]), [notice(first, 'compensated')])
-    running!.kernelReports(kernelState([]), [notice(second, 'settled')])
-    expect(running!.outcomes().map(outcome => outcome.intentId)).toEqual([
+    const { first, second } = resent(replace(marketA));
+    running!.kernelReports(kernelState([executing(second)]), [notice(first, 'compensated')]);
+    running!.kernelReports(kernelState([]), [notice(second, 'settled')]);
+    expect(running!.outcomes().map((outcome) => outcome.intentId)).toEqual([
       first.intentId,
-      second.intentId
-    ])
-    expect(supersededOf(first.intentId)).toBeUndefined()
-  })
+      second.intentId,
+    ]);
+    expect(supersededOf(first.intentId)).toBeUndefined();
+  });
 
   test('ends superseded when a later withdrawal of its market settled', () => {
-    const { first, second } = resent(withdraw)
+    const { first, second } = resent(withdraw);
     running!.kernelReports(kernelState([]), [
       notice(second, 'settled'),
-      notice(first, 'compensated')
-    ])
-    expect(supersededOf(first.intentId)).toBe(second.intentId)
-  })
+      notice(first, 'compensated'),
+    ]);
+    expect(supersededOf(first.intentId)).toBe(second.intentId);
+  });
 
   test('ends as itself when a later redemption of its market settled', () => {
-    const { first, second } = resent(redemption)
+    const { first, second } = resent(redemption);
     running!.kernelReports(kernelState([]), [
       notice(second, 'settled'),
-      notice(first, 'compensated')
-    ])
-    expect(running!.outcomes()).toHaveLength(2)
-    expect(supersededOf(first.intentId)).toBeUndefined()
-  })
+      notice(first, 'compensated'),
+    ]);
+    expect(running!.outcomes()).toHaveLength(2);
+    expect(supersededOf(first.intentId)).toBeUndefined();
+  });
 
   test('ends as itself when a later book-busy withdrawal of its market settled', () => {
-    const { first, second } = resent(bookBusy)
+    const { first, second } = resent(bookBusy);
     running!.kernelReports(kernelState([]), [
       notice(second, 'settled'),
-      notice(first, 'compensated')
-    ])
-    expect(running!.outcomes()).toHaveLength(2)
-    expect(supersededOf(first.intentId)).toBeUndefined()
-  })
+      notice(first, 'compensated'),
+    ]);
+    expect(running!.outcomes()).toHaveLength(2);
+    expect(supersededOf(first.intentId)).toBeUndefined();
+  });
 
   test('ends as itself when its compensation fails after a later replacement settled', () => {
-    const { first, second } = resent(replace(marketA))
-    running!.kernelReports(kernelState([]), [notice(second, 'settled'), notice(first, 'failed')])
-    expect(running!.outcomes()).toHaveLength(2)
-    expect(supersededOf(first.intentId)).toBeUndefined()
-  })
+    const { first, second } = resent(replace(marketA));
+    running!.kernelReports(kernelState([]), [notice(second, 'settled'), notice(first, 'failed')]);
+    expect(running!.outcomes()).toHaveLength(2);
+    expect(supersededOf(first.intentId)).toBeUndefined();
+  });
 
   test('ends as itself when the other workflow on its market id settled', () => {
-    const { first, second } = resent(replace(marketA), { next: `bootstrap:${marketA}` })
+    const { first, second } = resent(replace(marketA), { next: `bootstrap:${marketA}` });
     running!.kernelReports(kernelState([]), [
       notice(second, 'settled'),
-      notice(first, 'compensated')
-    ])
-    expect(running!.outcomes()).toHaveLength(2)
-    expect(supersededOf(first.intentId)).toBeUndefined()
-  })
+      notice(first, 'compensated'),
+    ]);
+    expect(running!.outcomes()).toHaveLength(2);
+    expect(supersededOf(first.intentId)).toBeUndefined();
+  });
 
   test('ends as itself when its market’s later fail-closed withdrawal settled', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, unreadable } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    answer(A)
-    const { id, live } = liveEntry(first!.intentId)
-    const compensating = { ...executing(first!), status: 'compensating' } as Plan
-    kernelReports(kernelState([executing(first!)]), [notice(first!, 'admitted')])
-    unreadable()
-    expect(submits()).toHaveLength(1)
-    kernelReports({ ...kernelState([compensating]), entries: { [id]: live } } as KernelState)
-    const [, withdrawal] = submits()
-    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' })
-    expect(withdrawal).not.toHaveProperty('supersedes')
+    running = harness();
+    const { read, kernelReports, answer, submits, unreadable } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    answer(A);
+    const { id, live } = liveEntry(first!.intentId);
+    const compensating = { ...executing(first!), status: 'compensating' } as Plan;
+    kernelReports(kernelState([executing(first!)]), [notice(first!, 'admitted')]);
+    unreadable();
+    expect(submits()).toHaveLength(1);
+    kernelReports({ ...kernelState([compensating]), entries: { [id]: live } } as KernelState);
+    const [, withdrawal] = submits();
+    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' });
+    expect(withdrawal).not.toHaveProperty('supersedes');
     kernelReports(kernelState([]), [
       notice(withdrawal!, 'admitted'),
       notice(withdrawal!, 'settled'),
-      notice(first!, 'compensated')
-    ])
-    expect(running.outcomes()).toHaveLength(2)
-    expect(supersededOf(first!.intentId)).toBeUndefined()
-  })
+      notice(first!, 'compensated'),
+    ]);
+    expect(running.outcomes()).toHaveLength(2);
+    expect(supersededOf(first!.intentId)).toBeUndefined();
+  });
 
   test('never exhausts the failure budget at rest once a later replacement settled before it was compensated', () => {
-    const { first, second } = resent(replace(marketA))
-    running!.kernelReports(kernelState([]), [notice(second, 'settled')])
-    running!.kernelReports(kernelState([]), [notice(first, 'compensated')])
-    const polls = createPolls([A, B], false)
+    const { first, second } = resent(replace(marketA));
+    running!.kernelReports(kernelState([]), [notice(second, 'settled')]);
+    running!.kernelReports(kernelState([]), [notice(first, 'compensated')]);
+    const polls = createPolls([A, B], false);
     const atRest = (marketId: Hex) =>
-      ({ workflow: 'ladder', marketId, status: 'observed', action: 'rest' }) as MarketReport
+      ({ workflow: 'ladder', marketId, status: 'observed', action: 'rest' }) as MarketReport;
     const decisions = {
       coverage: { status: 'complete' },
       keys: Object.fromEntries(
-        [marketA, marketB].map(marketId => [
+        [marketA, marketB].map((marketId) => [
           `ladder:${marketId}`,
           {
             status: 'present',
             value: { decision: { keep: [], steady: true, detail: atRest(marketId) } },
             digest: marketId,
-            basis: { block: 1 }
-          }
-        ])
-      )
-    } as unknown as Keyed<Decided>
-    let state: Polls = NO_POLLS
-    let budget: FailureBudget = EMPTY_BUDGET
+            basis: { block: 1 },
+          },
+        ]),
+      ),
+    } as unknown as Keyed<Decided>;
+    let state: Polls = NO_POLLS;
+    let budget: FailureBudget = EMPTY_BUDGET;
     const take = (next: Readonly<{ state: Polls; report?: QuoterReport }>) => {
-      state = next.state
-      if (next.report?.type === 'poll') budget = foldBudget(budget, next.report)
-    }
-    take(polls.decided(state, decisions))
-    for (const event of running!.acted()) take(polls.event(state, event))
+      state = next.state;
+      if (next.report?.type === 'poll') budget = foldBudget(budget, next.report);
+    };
+    take(polls.decided(state, decisions));
+    for (const event of running!.acted()) take(polls.event(state, event));
     for (let tick = 1; tick <= MARKET_FAILURE_BUDGET_CYCLES + 1; tick++) {
-      take(polls.ticked(state))
-      take(polls.read(state, `read ${tick}`))
-      take(polls.settle(state))
+      take(polls.ticked(state));
+      take(polls.read(state, `read ${tick}`));
+      take(polls.settle(state));
     }
-    expect(budget.exhausted).toEqual([])
-  })
+    expect(budget.exhausted).toEqual([]);
+  });
 
   describe('across the ninth and tenth submissions', () => {
     test('ends superseded when the later one settled', () => {
-      const { first, second } = resent(withdraw, { idleReads: 7 })
-      expect([first.intentId, second.intentId]).toEqual([`${A}#run.9`, `${A}#run.10`])
+      const { first, second } = resent(withdraw, { idleReads: 7 });
+      expect([first.intentId, second.intentId]).toEqual([`${A}#run.9`, `${A}#run.10`]);
       running!.kernelReports(kernelState([]), [
         notice(second, 'settled'),
-        notice(first, 'compensated')
-      ])
-      expect(supersededOf(first.intentId)).toBe(second.intentId)
-    })
+        notice(first, 'compensated'),
+      ]);
+      expect(supersededOf(first.intentId)).toBe(second.intentId);
+    });
 
     test('never marks the later one when the earlier one settled', () => {
-      const { first, second } = resent(withdraw, { idleReads: 7 })
-      expect([first.intentId, second.intentId]).toEqual([`${A}#run.9`, `${A}#run.10`])
+      const { first, second } = resent(withdraw, { idleReads: 7 });
+      expect([first.intentId, second.intentId]).toEqual([`${A}#run.9`, `${A}#run.10`]);
       running!.kernelReports(kernelState([]), [
         notice(first, 'settled'),
-        notice(second, 'compensated')
-      ])
-      expect(supersededOf(second.intentId)).toBeUndefined()
-    })
-  })
-})
+        notice(second, 'compensated'),
+      ]);
+      expect(supersededOf(second.intentId)).toBeUndefined();
+    });
+  });
+});
 
 describe('the acting state', () => {
   test('holds what it reads of the kernel, never its headers, durable text, witnesses or nonces', () => {
-    running = harness()
-    const { read, kernelReports, submits, acting } = running
-    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) })
-    const [first] = submits()
-    const { id, live } = liveEntry(first!.intentId)
-    const header = `0x${'ab'.repeat(32)}`
-    const durable = 'durable-ledger-text'
-    const raw = `0x${'cd'.repeat(64)}`
+    running = harness();
+    const { read, kernelReports, submits, acting } = running;
+    read({ [A]: decided(marketA, replace(marketA), 1), [B]: decided(marketB, undefined, 1) });
+    const [first] = submits();
+    const { id, live } = liveEntry(first!.intentId);
+    const header = `0x${'ab'.repeat(32)}`;
+    const durable = 'durable-ledger-text';
+    const raw = `0x${'cd'.repeat(64)}`;
     kernelReports({
       ...kernelState([executing(first!)], 99),
       headers: Object.fromEntries(Array.from({ length: 1_200 }, (_, n) => [n, header])),
       lastDurable: durable,
       nonces: { 7: { nonce: 7, candidates: [{ intentId: first!.intentId, raw }] } },
-      entries: { [id]: live }
-    } as unknown as KernelState)
+      entries: { [id]: live },
+    } as unknown as KernelState);
 
-    const { kernel } = acting()
+    const { kernel } = acting();
     expect(kernel).toStrictEqual({
       lifecycle: 'running',
       now: START,
@@ -903,26 +906,26 @@ describe('the acting state', () => {
           recovery: false,
           key: A,
           desire: first!.evidence![0]!.version,
-          writesBook: true
-        }
+          writesBook: true,
+        },
       },
-      held: { [id]: { liveFor: A } }
-    })
-    const held = encode(acting())
+      held: { [id]: { liveFor: A } },
+    });
+    const held = encode(acting());
     for (const heavy of [header.slice(2), durable, raw.slice(2), encode(live.origin)])
-      expect(held).not.toContain(heavy)
-  })
+      expect(held).not.toContain(heavy);
+  });
 
   test("marks live for each market exactly the entries the world read counts in that market's live book", () => {
-    running = harness()
-    const BOOTSTRAP_A = `bootstrap:${marketA}`
-    let start = 0n
+    running = harness();
+    const BOOTSTRAP_A = `bootstrap:${marketA}`;
+    let start = 0n;
     const entry = (intentId: string, fields: Record<string, unknown> = {}) => {
-      const { id, live } = liveEntry(intentId, ++start)
-      return { ...live, ...fields, spec: { id, ...(fields.spec as object) } }
-    }
-    const { origin: _, ...unpublished } = entry(`${A}#run.8`)
-    const upper = entry(`${A}#run.9`)
+      const { id, live } = liveEntry(intentId, ++start);
+      return { ...live, ...fields, spec: { id, ...(fields.spec as object) } };
+    };
+    const { origin: _, ...unpublished } = entry(`${A}#run.8`);
+    const upper = entry(`${A}#run.9`);
     const entries = [
       entry(`${A}#run.0`),
       entry(`${A}#run.1`, { state: 'exposed' }),
@@ -936,65 +939,65 @@ describe('the acting state', () => {
       entry('not-an-intent-id'),
       entry(`${A}#run.10`, { spec: { id: 'midnight:' } }),
       unpublished,
-      { ...upper, spec: { id: upper.spec.id.toUpperCase() } }
-    ]
+      { ...upper, spec: { id: upper.spec.id.toUpperCase() } },
+    ];
     const state = {
       ...kernelState([]),
-      entries: Object.fromEntries(entries.map(value => [value.spec.id, value]))
-    } as unknown as KernelState
-    running.kernelReports(state)
+      entries: Object.fromEntries(entries.map((value) => [value.spec.id, value])),
+    } as unknown as KernelState;
+    running.kernelReports(state);
 
-    const held = Object.entries(running.acting().kernel!.held)
+    const held = Object.entries(running.acting().kernel!.held);
     for (const key of [A, B, BOOTSTRAP_A]) {
-      const marked = held.flatMap(([id, { liveFor }]) => (liveFor === key ? [id] : []))
-      const counted = liveViewOf(state, key).live.map(({ id }) => id)
-      expect(counted.toSorted(), key).toEqual(marked.toSorted())
+      const marked = held.flatMap(([id, { liveFor }]) => (liveFor === key ? [id] : []));
+      const counted = liveViewOf(state, key).live.map(({ id }) => id);
+      expect(counted.toSorted(), key).toEqual(marked.toSorted());
     }
-    expect(liveViewOf(state, A).live).toHaveLength(3)
-    expect(liveViewOf(state, B).live).toHaveLength(1)
-    expect(liveViewOf(state, BOOTSTRAP_A).live).toHaveLength(1)
-  })
-})
+    expect(liveViewOf(state, A).live).toHaveLength(3);
+    expect(liveViewOf(state, B).live).toHaveLength(1);
+    expect(liveViewOf(state, BOOTSTRAP_A).live).toHaveLength(1);
+  });
+});
 
 describe('a market that wants to replace while another market writes the book', () => {
   const admitted = (plan: SubmittedPlan) =>
-    ({ type: 'notice', intentId: plan.intentId, notice: 'admitted' }) as KernelActivity
+    ({ type: 'notice', intentId: plan.intentId, notice: 'admitted' }) as KernelActivity;
   const settled = (plan: SubmittedPlan, block: number) =>
     ({
       type: 'notice',
       intentId: plan.intentId,
       notice: 'settled',
-      included: [{ step: 0, hash: `0x${'ab'.repeat(32)}`, block, success: true }]
-    }) as KernelActivity
+      included: [{ step: 0, hash: `0x${'ab'.repeat(32)}`, block, success: true }],
+    }) as KernelActivity;
   const redemption: Act = {
     kind: 'redeem',
     identity: `redeem:${marketA}:40`,
     payload: {
       params: marketParams,
       units: 40n,
-      report: { status: 'applied', action: 'redeem' }
+      report: { status: 'applied', action: 'redeem' },
     } as never,
-    condition: 'redeem: 40 units'
-  }
+    condition: 'redeem: 40 units',
+  };
 
   /** B's replacement executing, while A holds one live entry of its own and decides `act`. */
   /** B's replacement executing, while `key` holds one live entry of its own and decides `act`. */
   const heldBehindB = (act: Act, key = A) => {
-    running = harness([key, B])
-    const { read, kernelReports, answer, submits } = running
-    read({ [key]: decided(marketA, undefined, 1), [B]: decided(marketB, replace(marketB), 1) })
-    const [theirs] = submits()
-    answer(B)
-    const { id, live } = liveEntry(`${key}#earlier.0`)
+    running = harness([key, B]);
+    const { read, kernelReports, answer, submits } = running;
+    read({ [key]: decided(marketA, undefined, 1), [B]: decided(marketB, replace(marketB), 1) });
+    const [theirs] = submits();
+    answer(B);
+    const { id, live } = liveEntry(`${key}#earlier.0`);
     const kernelWith = (plans: readonly Plan[], bookMark?: number) =>
-      ({ ...kernelState(plans, bookMark), entries: { [id]: live } }) as KernelState
-    kernelReports(kernelWith([executing(theirs!)]), [admitted(theirs!)])
-    read({ [key]: decided(marketA, act, 2), [B]: decided(marketB, undefined, 2) }, 101)
-    return { theirs: theirs!, id, kernelWith }
-  }
+      ({ ...kernelState(plans, bookMark), entries: { [id]: live } }) as KernelState;
+    kernelReports(kernelWith([executing(theirs!)]), [admitted(theirs!)]);
+    read({ [key]: decided(marketA, act, 2), [B]: decided(marketB, undefined, 2) }, 101);
+    return { theirs: theirs!, id, kernelWith };
+  };
 
   test('withdraws a bootstrap market’s live offer while held, then republishes once the book is free', () => {
-    const BOOTSTRAP_A = `bootstrap:${marketA}`
+    const BOOTSTRAP_A = `bootstrap:${marketA}`;
     const publish: Act = {
       kind: 'replace',
       identity: `seed:${marketA}`,
@@ -1002,339 +1005,339 @@ describe('a market that wants to replace while another market writes the book', 
         cancel: [],
         offer: { marketId: marketA },
         publication: { groupId: `0x${'0b'.repeat(32)}` },
-        report: { status: 'applied', action: 'publish' }
+        report: { status: 'applied', action: 'publish' },
       },
-      condition: 'reseed'
-    }
-    const { theirs, id, kernelWith } = heldBehindB(publish, BOOTSTRAP_A)
-    const { read, kernelReports, answer, submits, phases } = running!
-    const [, withdrawal] = submits()
-    expect(withdrawal?.decision).toMatchObject({ key: BOOTSTRAP_A, kind: 'cancel' })
-    expect(withdrawal?.conflicts?.writes ?? []).toEqual([])
-    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
-    expect(phases()[BOOTSTRAP_A]).toEqual({ phase: 'in_flight', detail: 'book_busy' })
-    answer(BOOTSTRAP_A)
-    answer(BOOTSTRAP_A)
-    expect(submits()).toHaveLength(2)
+      condition: 'reseed',
+    };
+    const { theirs, id, kernelWith } = heldBehindB(publish, BOOTSTRAP_A);
+    const { read, kernelReports, answer, submits, phases } = running!;
+    const [, withdrawal] = submits();
+    expect(withdrawal?.decision).toMatchObject({ key: BOOTSTRAP_A, kind: 'cancel' });
+    expect(withdrawal?.conflicts?.writes ?? []).toEqual([]);
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)]);
+    expect(phases()[BOOTSTRAP_A]).toEqual({ phase: 'in_flight', detail: 'book_busy' });
+    answer(BOOTSTRAP_A);
+    answer(BOOTSTRAP_A);
+    expect(submits()).toHaveLength(2);
     expect(
-      running!.acted().find(event => event.type === 'submitted' && event.key === BOOTSTRAP_A)
-    ).toMatchObject({ act: { condition: 'book-busy', payload: { cancel: [id] } } })
+      running!.acted().find((event) => event.type === 'submitted' && event.key === BOOTSTRAP_A),
+    ).toMatchObject({ act: { condition: 'book-busy', payload: { cancel: [id] } } });
 
-    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
-    read({ [BOOTSTRAP_A]: decided(marketA, publish, 3), [B]: decided(marketB, undefined, 3) }, 106)
-    answer(BOOTSTRAP_A)
-    const [, , republished] = submits()
-    expect(republished?.decision).toMatchObject({ key: BOOTSTRAP_A, kind: 'replace' })
-    expect(republished?.conflicts).toEqual({ writes: ['quoter:book'] })
-  })
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)]);
+    read({ [BOOTSTRAP_A]: decided(marketA, publish, 3), [B]: decided(marketB, undefined, 3) }, 106);
+    answer(BOOTSTRAP_A);
+    const [, , republished] = submits();
+    expect(republished?.decision).toMatchObject({ key: BOOTSTRAP_A, kind: 'replace' });
+    expect(republished?.conflicts).toEqual({ writes: ['quoter:book'] });
+  });
 
   test('withdraws its live offers once, writing no book, then replaces afresh once the book is free', () => {
-    const { theirs, id, kernelWith } = heldBehindB(replace(marketA))
-    const { read, kernelReports, answer, submits, acted, phases } = running!
-    const [, withdrawal] = submits()
-    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' })
-    expect(withdrawal?.conflicts?.writes ?? []).toEqual([])
-    expect(withdrawal).not.toHaveProperty('supersedes')
-    expect(acted().find(event => event.type === 'submitted' && event.key === A)).toMatchObject({
+    const { theirs, id, kernelWith } = heldBehindB(replace(marketA));
+    const { read, kernelReports, answer, submits, acted, phases } = running!;
+    const [, withdrawal] = submits();
+    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' });
+    expect(withdrawal?.conflicts?.writes ?? []).toEqual([]);
+    expect(withdrawal).not.toHaveProperty('supersedes');
+    expect(acted().find((event) => event.type === 'submitted' && event.key === A)).toMatchObject({
       act: {
         kind: 'cancel',
         condition: 'book-busy',
         payload: {
           cancel: [id],
-          report: { status: 'applied', action: 'publication-withdrawn', reason: 'book-busy' }
-        }
-      }
-    })
-    expect(phases()[A]).toEqual({ phase: 'submitted' })
+          report: { status: 'applied', action: 'publication-withdrawn', reason: 'book-busy' },
+        },
+      },
+    });
+    expect(phases()[A]).toEqual({ phase: 'submitted' });
 
-    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
-    expect(phases()[A]).toEqual({ phase: 'in_flight', detail: 'book_busy' })
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)]);
+    expect(phases()[A]).toEqual({ phase: 'in_flight', detail: 'book_busy' });
     for (let generation = 3; generation < 6; generation++)
       read({
         [A]: decided(marketA, replace(marketA), generation),
-        [B]: decided(marketB, undefined, generation)
-      })
-    answer(A)
-    answer(A)
-    expect(submits()).toHaveLength(2)
+        [B]: decided(marketB, undefined, generation),
+      });
+    answer(A);
+    answer(A);
+    expect(submits()).toHaveLength(2);
 
-    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
-    read({ [A]: decided(marketA, replace(marketA), 6), [B]: decided(marketB, undefined, 6) }, 106)
-    answer(A)
-    const [, , fresh] = submits()
-    expect(fresh?.decision).toMatchObject({ key: A, kind: 'replace' })
-    expect(fresh?.conflicts).toEqual({ writes: ['quoter:book'] })
-    expect(fresh?.basisBlock).toBe(106)
-  })
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)]);
+    read({ [A]: decided(marketA, replace(marketA), 6), [B]: decided(marketB, undefined, 6) }, 106);
+    answer(A);
+    const [, , fresh] = submits();
+    expect(fresh?.decision).toMatchObject({ key: A, kind: 'replace' });
+    expect(fresh?.conflicts).toEqual({ writes: ['quoter:book'] });
+    expect(fresh?.basisBlock).toBe(106);
+  });
 
   const both = (generation: number) => ({
     [A]: decided(marketA, replace(marketA), generation),
-    [B]: decided(marketB, replace(marketB), generation)
-  })
-  const heldReports = () => running!.acted().filter(event => event.type === 'held')
+    [B]: decided(marketB, replace(marketB), generation),
+  });
+  const heldReports = () => running!.acted().filter((event) => event.type === 'held');
   const heldFor = (by: SubmittedPlan, key = B, marketId = marketB) => ({
     type: 'held',
     key,
     identity: { workflow: 'ladder', marketId },
     by: by.intentId,
-    heldMs: HELD_REPORT_MS
-  })
+    heldMs: HELD_REPORT_MS,
+  });
 
   test('is reported once, when the other replacement outlasts the threshold', () => {
-    running = harness()
-    const { read, kernelReports, submits, advance } = running
-    read(both(1))
-    const [first] = submits()
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    advance(HELD_REPORT_MS - 1)
-    kernelReports(kernelState([executing(first!)]))
-    expect(heldReports()).toEqual([])
+    running = harness();
+    const { read, kernelReports, submits, advance } = running;
+    read(both(1));
+    const [first] = submits();
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    advance(HELD_REPORT_MS - 1);
+    kernelReports(kernelState([executing(first!)]));
+    expect(heldReports()).toEqual([]);
 
-    advance(1)
-    kernelReports(kernelState([executing(first!)]))
-    advance(HELD_REPORT_MS)
-    kernelReports(kernelState([executing(first!)]))
-    expect(heldReports()).toEqual([heldFor(first!)])
-  })
+    advance(1);
+    kernelReports(kernelState([executing(first!)]));
+    advance(HELD_REPORT_MS);
+    kernelReports(kernelState([executing(first!)]));
+    expect(heldReports()).toEqual([heldFor(first!)]);
+  });
 
   test('is timed from its first hold through its own book-busy withdrawal', () => {
-    const { theirs } = heldBehindB(replace(marketA))
-    const { read, kernelReports, submits, advance } = running!
-    const [, withdrawal] = submits()
+    const { theirs } = heldBehindB(replace(marketA));
+    const { read, kernelReports, submits, advance } = running!;
+    const [, withdrawal] = submits();
     kernelReports(kernelState([executing(theirs)]), [
       admitted(withdrawal!),
-      settled(withdrawal!, 102)
-    ])
+      settled(withdrawal!, 102),
+    ]);
 
-    advance(HELD_REPORT_MS)
-    read({ [A]: decided(marketA, replace(marketA), 3), [B]: decided(marketB, undefined, 3) }, 103)
-    expect(submits()).toHaveLength(2)
-    expect(heldReports()).toEqual([heldFor(theirs, A, marketA)])
-  })
+    advance(HELD_REPORT_MS);
+    read({ [A]: decided(marketA, replace(marketA), 3), [B]: decided(marketB, undefined, 3) }, 103);
+    expect(submits()).toHaveLength(2);
+    expect(heldReports()).toEqual([heldFor(theirs, A, marketA)]);
+  });
 
   test('is reported while its own book-busy withdrawal awaits admission', () => {
-    const { theirs, kernelWith } = heldBehindB(replace(marketA))
-    const { kernelReports, advance } = running!
+    const { theirs, kernelWith } = heldBehindB(replace(marketA));
+    const { kernelReports, advance } = running!;
 
-    advance(HELD_REPORT_MS)
-    kernelReports(kernelWith([executing(theirs)]))
-    expect(heldReports()).toEqual([heldFor(theirs, A, marketA)])
-  })
+    advance(HELD_REPORT_MS);
+    kernelReports(kernelWith([executing(theirs)]));
+    expect(heldReports()).toEqual([heldFor(theirs, A, marketA)]);
+  });
 
   test('is timed afresh once it settled on no act', () => {
-    running = harness()
-    const { read, kernelReports, submits, advance } = running
-    read(both(1))
-    const [first] = submits()
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    read({ [A]: decided(marketA, replace(marketA), 2), [B]: decided(marketB, undefined, 2) }, 101)
+    running = harness();
+    const { read, kernelReports, submits, advance } = running;
+    read(both(1));
+    const [first] = submits();
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    read({ [A]: decided(marketA, replace(marketA), 2), [B]: decided(marketB, undefined, 2) }, 101);
 
-    advance(HELD_REPORT_MS)
-    read(both(3), 102)
-    expect(heldReports()).toEqual([])
+    advance(HELD_REPORT_MS);
+    read(both(3), 102);
+    expect(heldReports()).toEqual([]);
 
-    advance(HELD_REPORT_MS)
-    kernelReports(kernelState([executing(first!)]))
-    expect(heldReports()).toEqual([heldFor(first!)])
-  })
+    advance(HELD_REPORT_MS);
+    kernelReports(kernelState([executing(first!)]));
+    expect(heldReports()).toEqual([heldFor(first!)]);
+  });
 
   test('is timed from its first hold when held again on the next read, through its preparation', () => {
-    running = harness()
-    const { read, kernelReports, submits, advance } = running
-    read(both(1))
-    const [first] = submits()
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    advance(HELD_REPORT_MS - 1)
-    kernelReports(kernelState([], 105), [settled(first!, 105)])
-    read({ [A]: preparing(marketA, 2), [B]: preparing(marketB, 2) }, 106)
-    read(both(2), 106)
-    const second = submits()[1]!
-    expect(keyOf(second.intentId)).toBe(A)
-    expect(heldReports()).toEqual([])
+    running = harness();
+    const { read, kernelReports, submits, advance } = running;
+    read(both(1));
+    const [first] = submits();
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    advance(HELD_REPORT_MS - 1);
+    kernelReports(kernelState([], 105), [settled(first!, 105)]);
+    read({ [A]: preparing(marketA, 2), [B]: preparing(marketB, 2) }, 106);
+    read(both(2), 106);
+    const second = submits()[1]!;
+    expect(keyOf(second.intentId)).toBe(A);
+    expect(heldReports()).toEqual([]);
 
-    advance(1)
-    kernelReports(kernelState([executing(second)]), [admitted(second)])
-    expect(heldReports()).toEqual([heldFor(second)])
-  })
+    advance(1);
+    kernelReports(kernelState([executing(second)]), [admitted(second)]);
+    expect(heldReports()).toEqual([heldFor(second)]);
+  });
 
   test('names the plan that executed, not a successor the kernel then refuses', () => {
-    running = harness()
-    const { read, kernelReports, submits, advance } = running
-    read(both(1))
-    const [first] = submits()
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    kernelReports(kernelState([], 105), [settled(first!, 105)])
-    read({ [A]: preparing(marketA, 2), [B]: preparing(marketB, 2) }, 106)
+    running = harness();
+    const { read, kernelReports, submits, advance } = running;
+    read(both(1));
+    const [first] = submits();
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    kernelReports(kernelState([], 105), [settled(first!, 105)]);
+    read({ [A]: preparing(marketA, 2), [B]: preparing(marketB, 2) }, 106);
 
-    advance(HELD_REPORT_MS)
-    read(both(2), 106)
-    const second = submits()[1]!
-    expect(keyOf(second.intentId)).toBe(A)
+    advance(HELD_REPORT_MS);
+    read(both(2), 106);
+    const second = submits()[1]!;
+    expect(keyOf(second.intentId)).toBe(A);
     kernelReports(kernelState([], 105), [
-      { type: 'notice', intentId: second.intentId, notice: 'refused' } as KernelActivity
-    ])
-    expect(heldReports()).toEqual([heldFor(first!)])
-  })
+      { type: 'notice', intentId: second.intentId, notice: 'refused' } as KernelActivity,
+    ]);
+    expect(heldReports()).toEqual([heldFor(first!)]);
+  });
 
   test('is reported while it rests on a refused book-busy withdrawal, once its holder executes', () => {
-    running = harness()
-    const { read, kernelReports, submits, advance } = running
-    const { id, live } = liveEntry(`${B}#earlier.0`)
+    running = harness();
+    const { read, kernelReports, submits, advance } = running;
+    const { id, live } = liveEntry(`${B}#earlier.0`);
     const kernelWith = (plans: readonly Plan[]) =>
-      ({ ...kernelState(plans), entries: { [id]: live } }) as KernelState
-    read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) })
-    kernelReports(kernelWith([]))
-    read(both(2), 101)
-    const first = submits().find(plan => keyOf(plan.intentId) === A)
-    const withdrawal = submits().find(plan => keyOf(plan.intentId) === B)
-    expect(withdrawal?.decision).toMatchObject({ key: B, kind: 'cancel' })
+      ({ ...kernelState(plans), entries: { [id]: live } }) as KernelState;
+    read({ [A]: decided(marketA, undefined, 1), [B]: decided(marketB, undefined, 1) });
+    kernelReports(kernelWith([]));
+    read(both(2), 101);
+    const first = submits().find((plan) => keyOf(plan.intentId) === A);
+    const withdrawal = submits().find((plan) => keyOf(plan.intentId) === B);
+    expect(withdrawal?.decision).toMatchObject({ key: B, kind: 'cancel' });
     kernelReports(kernelWith([executing(first!)]), [
       admitted(first!),
-      { type: 'notice', intentId: withdrawal!.intentId, notice: 'refused' } as KernelActivity
-    ])
+      { type: 'notice', intentId: withdrawal!.intentId, notice: 'refused' } as KernelActivity,
+    ]);
 
-    expect(running.phases()[B]).toEqual({ phase: 'rested' })
+    expect(running.phases()[B]).toEqual({ phase: 'rested' });
 
-    advance(HELD_REPORT_MS)
-    kernelReports(kernelWith([executing(first!)]))
-    expect(submits()).toHaveLength(2)
-    expect(heldReports()).toEqual([heldFor(first!)])
-  })
+    advance(HELD_REPORT_MS);
+    kernelReports(kernelWith([executing(first!)]));
+    expect(submits()).toHaveLength(2);
+    expect(heldReports()).toEqual([heldFor(first!)]);
+  });
 
   test('is timed afresh once it sent the act it waited to send', () => {
-    running = harness()
-    const { read, kernelReports, answer, submits, advance } = running
-    read(both(1))
-    answer(A)
-    answer(B)
-    const [first] = submits()
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    kernelReports(kernelState([], 105), [settled(first!, 105)])
-    read({ [A]: decided(marketA, undefined, 2), [B]: decided(marketB, replace(marketB), 2) }, 106)
-    answer(A)
-    answer(B)
-    const second = submits()[1]!
-    expect(keyOf(second.intentId)).toBe(B)
-    kernelReports(kernelState([executing(second)]), [admitted(second)])
-    kernelReports(kernelState([], 110), [settled(second, 110)])
+    running = harness();
+    const { read, kernelReports, answer, submits, advance } = running;
+    read(both(1));
+    answer(A);
+    answer(B);
+    const [first] = submits();
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    kernelReports(kernelState([], 105), [settled(first!, 105)]);
+    read({ [A]: decided(marketA, undefined, 2), [B]: decided(marketB, replace(marketB), 2) }, 106);
+    answer(A);
+    answer(B);
+    const second = submits()[1]!;
+    expect(keyOf(second.intentId)).toBe(B);
+    kernelReports(kernelState([executing(second)]), [admitted(second)]);
+    kernelReports(kernelState([], 110), [settled(second, 110)]);
 
-    advance(HELD_REPORT_MS)
-    read(both(3), 111)
-    const third = submits()[2]!
-    expect(keyOf(third.intentId)).toBe(A)
-    kernelReports(kernelState([executing(third)]), [admitted(third)])
-    expect(heldReports()).toEqual([])
+    advance(HELD_REPORT_MS);
+    read(both(3), 111);
+    const third = submits()[2]!;
+    expect(keyOf(third.intentId)).toBe(A);
+    kernelReports(kernelState([executing(third)]), [admitted(third)]);
+    expect(heldReports()).toEqual([]);
 
-    advance(HELD_REPORT_MS)
-    kernelReports(kernelState([executing(third)]))
-    expect(heldReports()).toEqual([heldFor(third)])
-  })
+    advance(HELD_REPORT_MS);
+    kernelReports(kernelState([executing(third)]));
+    expect(heldReports()).toEqual([heldFor(third)]);
+  });
 
   test('is timed afresh once its read went unusable', () => {
-    running = harness()
-    const { read, kernelReports, submits, advance, unreadable } = running
-    read(both(1))
-    const [first] = submits()
-    kernelReports(kernelState([executing(first!)]), [admitted(first!)])
-    unreadable()
-    expect(submits()).toHaveLength(1)
+    running = harness();
+    const { read, kernelReports, submits, advance, unreadable } = running;
+    read(both(1));
+    const [first] = submits();
+    kernelReports(kernelState([executing(first!)]), [admitted(first!)]);
+    unreadable();
+    expect(submits()).toHaveLength(1);
 
-    advance(HELD_REPORT_MS)
-    read(both(2), 106)
-    kernelReports(kernelState([executing(first!)]))
-    expect(heldReports()).toEqual([])
-  })
+    advance(HELD_REPORT_MS);
+    read(both(2), 106);
+    kernelReports(kernelState([executing(first!)]));
+    expect(heldReports()).toEqual([]);
+  });
 
   test('never counts toward its failure budget, however often the other market replaces', () => {
-    const { theirs, kernelWith } = heldBehindB(replace(marketA))
-    const { read, kernelReports, answer, submits, acted } = running!
-    const [, withdrawal] = submits()
-    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
-    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
-    let block = 106
+    const { theirs, kernelWith } = heldBehindB(replace(marketA));
+    const { read, kernelReports, answer, submits, acted } = running!;
+    const [, withdrawal] = submits();
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)]);
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)]);
+    let block = 106;
     for (let write = 1; write <= 3 * MARKET_FAILURE_BUDGET_CYCLES; write++) {
       read(
         {
           [A]: decided(marketA, undefined, 2 * write + 1),
-          [B]: decided(marketB, replace(marketB), 2 * write + 1)
+          [B]: decided(marketB, replace(marketB), 2 * write + 1),
         },
-        block++
-      )
-      answer(B)
-      const plan = submits().at(-1)!
-      kernelReports(kernelState([executing(plan)]), [admitted(plan)])
+        block++,
+      );
+      answer(B);
+      const plan = submits().at(-1)!;
+      kernelReports(kernelState([executing(plan)]), [admitted(plan)]);
       read(
         {
           [A]: decided(marketA, replace(marketA), 2 * write + 2),
-          [B]: decided(marketB, undefined, 2 * write + 2)
+          [B]: decided(marketB, undefined, 2 * write + 2),
         },
-        block++
-      )
-      answer(A)
-      kernelReports(kernelState([], block), [settled(plan, block)])
+        block++,
+      );
+      answer(A);
+      kernelReports(kernelState([], block), [settled(plan, block)]);
     }
-    expect(submits().filter(plan => keyOf(plan.intentId) === A)).toHaveLength(1)
+    expect(submits().filter((plan) => keyOf(plan.intentId) === A)).toHaveLength(1);
 
-    const polls = createPolls([A, B], false)
+    const polls = createPolls([A, B], false);
     const atRest = (marketId: Hex) =>
-      ({ workflow: 'ladder', marketId, status: 'observed', action: 'rest' }) as MarketReport
+      ({ workflow: 'ladder', marketId, status: 'observed', action: 'rest' }) as MarketReport;
     const decisions = {
       coverage: { status: 'complete' },
       keys: Object.fromEntries(
-        [marketA, marketB].map(marketId => [
+        [marketA, marketB].map((marketId) => [
           `ladder:${marketId}`,
           {
             status: 'present',
             value: { decision: { keep: [], steady: true, detail: atRest(marketId) } },
             digest: marketId,
-            basis: { block: 1 }
-          }
-        ])
-      )
-    } as unknown as Keyed<Decided>
-    let state: Polls = NO_POLLS
+            basis: { block: 1 },
+          },
+        ]),
+      ),
+    } as unknown as Keyed<Decided>;
+    let state: Polls = NO_POLLS;
     let budget: FailureBudget = foldBudget(EMPTY_BUDGET, {
       counted: [{ workflow: 'ladder', marketId: marketA, status: 'failed', stage: 'decision' }],
       completed: [],
-      tick: 0
-    })
-    const counted: MarketReport[] = []
+      tick: 0,
+    });
+    const counted: MarketReport[] = [];
     const take = (next: Readonly<{ state: Polls; report?: QuoterReport }>) => {
-      state = next.state
-      if (next.report?.type !== 'poll') return
-      counted.push(...next.report.counted)
-      budget = foldBudget(budget, next.report)
-    }
-    take(polls.decided(state, decisions))
-    take(polls.read(state, 'read 0'))
-    for (const event of acted()) take(polls.event(state, event))
-    take(polls.ticked(state))
-    take(polls.settle(state))
-    expect(counted.filter(report => report.reason === 'book-busy')).toHaveLength(1)
-    expect(budget.ladder.counts[marketA]).toEqual({ failures: 1, charged: 0 })
-    expect(budget.exhausted).toEqual([])
-  })
+      state = next.state;
+      if (next.report?.type !== 'poll') return;
+      counted.push(...next.report.counted);
+      budget = foldBudget(budget, next.report);
+    };
+    take(polls.decided(state, decisions));
+    take(polls.read(state, 'read 0'));
+    for (const event of acted()) take(polls.event(state, event));
+    take(polls.ticked(state));
+    take(polls.settle(state));
+    expect(counted.filter((report) => report.reason === 'book-busy')).toHaveLength(1);
+    expect(budget.ladder.counts[marketA]).toEqual({ failures: 1, charged: 0 });
+    expect(budget.exhausted).toEqual([]);
+  });
 
   test('withdraws its live offers before it redeems, then redeems once the book is free', () => {
-    const { theirs, id, kernelWith } = heldBehindB(redemption)
-    const { read, kernelReports, answer, submits, acted, phases } = running!
-    const [, withdrawal] = submits()
-    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' })
-    expect(withdrawal?.conflicts?.writes ?? []).toEqual([])
-    expect(acted().find(event => event.type === 'submitted' && event.key === A)).toMatchObject({
-      act: { kind: 'cancel', condition: 'book-busy', payload: { cancel: [id] } }
-    })
+    const { theirs, id, kernelWith } = heldBehindB(redemption);
+    const { read, kernelReports, answer, submits, acted, phases } = running!;
+    const [, withdrawal] = submits();
+    expect(withdrawal?.decision).toMatchObject({ key: A, kind: 'cancel' });
+    expect(withdrawal?.conflicts?.writes ?? []).toEqual([]);
+    expect(acted().find((event) => event.type === 'submitted' && event.key === A)).toMatchObject({
+      act: { kind: 'cancel', condition: 'book-busy', payload: { cancel: [id] } },
+    });
 
-    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)])
-    expect(phases()[A]).toEqual({ phase: 'in_flight', detail: 'book_busy' })
-    answer(A)
-    answer(A)
-    expect(submits()).toHaveLength(2)
+    kernelReports(kernelWith([executing(theirs), executing(withdrawal!)]), [admitted(withdrawal!)]);
+    expect(phases()[A]).toEqual({ phase: 'in_flight', detail: 'book_busy' });
+    answer(A);
+    answer(A);
+    expect(submits()).toHaveLength(2);
 
-    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)])
-    read({ [A]: decided(marketA, redemption, 3), [B]: decided(marketB, undefined, 3) }, 106)
-    const [, , redeemed] = submits()
-    expect(redeemed?.decision).toMatchObject({ key: A, kind: 'redeem' })
-    expect(redeemed?.conflicts).toEqual({ writes: ['quoter:book'] })
-  })
-})
+    kernelReports(kernelState([], 105), [settled(theirs, 105), settled(withdrawal!, 105)]);
+    read({ [A]: decided(marketA, redemption, 3), [B]: decided(marketB, undefined, 3) }, 106);
+    const [, , redeemed] = submits();
+    expect(redeemed?.decision).toMatchObject({ key: A, kind: 'redeem' });
+    expect(redeemed?.conflicts).toEqual({ writes: ['quoter:book'] });
+  });
+});

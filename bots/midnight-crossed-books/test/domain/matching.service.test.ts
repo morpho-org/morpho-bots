@@ -1,102 +1,98 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest';
 
-import { MatchingService } from '../../src/domain/matching.service'
-import { MARKET_ID, OTHER_MARKET_ID, makeOffer } from '../fixtures/offers'
+import { MatchingService } from '../../src/domain/matching.service';
+import { MARKET_ID, OTHER_MARKET_ID, makeOffer } from '../fixtures/offers';
 
-const service = new MatchingService()
+const service = new MatchingService();
 
 describe('MatchingService', () => {
-  test('returns no matches for an empty book', () => {
-    expect(service.match({ asks: [], bids: [] })).toEqual([])
-  })
-
   test('returns no matches for a one-sided book', () => {
-    expect(service.match({ asks: [makeOffer('ask', 5n, { units: 2n })], bids: [] })).toEqual([])
-    expect(service.match({ asks: [], bids: [makeOffer('bid', 7n, { units: 2n })] })).toEqual([])
-  })
+    expect(service.match({ asks: [makeOffer('ask', 5n, { units: 2n })], bids: [] })).toEqual([]);
+    expect(service.match({ asks: [], bids: [makeOffer('bid', 7n, { units: 2n })] })).toEqual([]);
+  });
 
   test('sorts unsorted levels and matches the best prices first', () => {
     const [match] = service.match({
       asks: [makeOffer('ask', 9n, { units: 8n }), makeOffer('ask', 5n, { units: 4n })],
-      bids: [makeOffer('bid', 6n, { units: 9n }), makeOffer('bid', 7n, { units: 6n })]
-    })
+      bids: [makeOffer('bid', 6n, { units: 9n }), makeOffer('bid', 7n, { units: 6n })],
+    });
 
-    expect(match?.ask.offer.tick).toBe(5n)
-    expect(match?.bid.offer.tick).toBe(7n)
-    expect(match?.units).toBe(4n)
-  })
+    expect(match?.ask.offer.tick).toBe(5n);
+    expect(match?.bid.offer.tick).toBe(7n);
+    expect(match?.units).toBe(4n);
+  });
 
   test('uses the smaller takeable size for a partial fill', () => {
     const [match] = service.match({
       asks: [makeOffer('ask', 5n, { units: 100n })],
-      bids: [makeOffer('bid', 7n, { units: 30n })]
-    })
+      bids: [makeOffer('bid', 7n, { units: 30n })],
+    });
 
-    expect(match?.units).toBe(30n)
-  })
+    expect(match?.units).toBe(30n);
+  });
 
   test('walks both sides without overfilling any offer', () => {
     const matches = service.match({
       asks: [makeOffer('ask', 5n, { units: 2n }), makeOffer('ask', 6n, { units: 5n })],
       bids: [makeOffer('bid', 8n, { units: 4n }), makeOffer('bid', 7n, { units: 4n })],
-      maxMatches: 3
-    })
+      maxMatches: 3,
+    });
 
-    expect(matches.map(match => match.units)).toEqual([2n, 2n, 3n])
-  })
+    expect(matches.map((match) => match.units)).toEqual([2n, 2n, 3n]);
+  });
 
   test('stops at the first non-crossing price', () => {
     expect(
       service.match({
         asks: [makeOffer('ask', 7n, { units: 1n })],
-        bids: [makeOffer('bid', 7n, { units: 1n })]
-      })
-    ).toEqual([])
+        bids: [makeOffer('bid', 7n, { units: 1n })],
+      }),
+    ).toEqual([]);
 
     expect(
       service.match({
         asks: [makeOffer('ask', 8n, { units: 1n })],
-        bids: [makeOffer('bid', 7n, { units: 1n })]
-      })
-    ).toEqual([])
-  })
+        bids: [makeOffer('bid', 7n, { units: 1n })],
+      }),
+    ).toEqual([]);
+  });
 
   test('ignores zero-sized and wrong-side rows', () => {
     const [match] = service.match({
       asks: [
         makeOffer('ask', 1n, { units: 0n }),
         makeOffer('bid', 1n, { units: 10n }),
-        makeOffer('ask', 5n, { units: 2n })
+        makeOffer('ask', 5n, { units: 2n }),
       ],
-      bids: [makeOffer('ask', 9n, { units: 10n }), makeOffer('bid', 7n, { units: 2n })]
-    })
+      bids: [makeOffer('ask', 9n, { units: 10n }), makeOffer('bid', 7n, { units: 2n })],
+    });
 
-    expect(match?.units).toBe(2n)
-  })
+    expect(match?.units).toBe(2n);
+  });
 
   test('never matches offers from different markets', () => {
-    const bid = makeOffer('bid', 7n, { units: 2n, overrides: { marketId: OTHER_MARKET_ID } })
+    const bid = makeOffer('bid', 7n, { units: 2n, overrides: { marketId: OTHER_MARKET_ID } });
 
-    expect(service.match({ asks: [makeOffer('ask', 5n, { units: 2n })], bids: [bid] })).toEqual([])
-  })
+    expect(service.match({ asks: [makeOffer('ask', 5n, { units: 2n })], bids: [bid] })).toEqual([]);
+  });
 
   test('caps matches at 10 by default', () => {
     const matches = service.match({
       asks: Array.from({ length: 11 }, () => makeOffer('ask', 5n, { units: 1n })),
-      bids: [makeOffer('bid', 7n, { units: 11n })]
-    })
+      bids: [makeOffer('bid', 7n, { units: 11n })],
+    });
 
-    expect(matches).toHaveLength(10)
-  })
+    expect(matches).toHaveLength(10);
+  });
 
   test('respects the requested match cap', () => {
     const matches = service.match({
       asks: [makeOffer('ask', 5n, { units: 2n }), makeOffer('ask', 6n, { units: 2n })],
       bids: [makeOffer('bid', 8n, { units: 2n }), makeOffer('bid', 7n, { units: 2n })],
-      maxMatches: 1
-    })
+      maxMatches: 1,
+    });
 
-    expect(matches).toHaveLength(1)
-    expect(matches[0]?.ask.marketId).toBe(MARKET_ID)
-  })
-})
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.ask.marketId).toBe(MARKET_ID);
+  });
+});

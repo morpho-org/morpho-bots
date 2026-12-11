@@ -1,5 +1,5 @@
 // Basis points times 100, so a cost carries two decimal places without a float divide.
-const CENTI_BPS = 1_000_000n
+const CENTI_BPS = 1_000_000n;
 
 /**
  * A route's cost against an oracle reference, in bps to two decimals: positive when the route pays
@@ -11,10 +11,10 @@ const CENTI_BPS = 1_000_000n
  * bonus; callers that only report it keep the sign.
  */
 export const routeCostBps = (args: {
-  reference: bigint | undefined
-  amountOut: bigint
+  reference: bigint | undefined;
+  amountOut: bigint;
 }): number | null => {
-  const { reference, amountOut } = args
-  if (reference === undefined || reference <= 0n) return null
-  return Number(((reference - amountOut) * CENTI_BPS) / reference) / 100
-}
+  const { reference, amountOut } = args;
+  if (reference === undefined || reference <= 0n) return null;
+  return Number(((reference - amountOut) * CENTI_BPS) / reference) / 100;
+};

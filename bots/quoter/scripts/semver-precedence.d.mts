@@ -7,5 +7,5 @@
  */
 export declare const comparePrecedence: (
   left: string,
-  right: string
-) => 'ascending' | 'equal' | 'descending'
+  right: string,
+) => 'ascending' | 'equal' | 'descending';

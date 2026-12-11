@@ -1,17 +1,17 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
-import { fetchMarket } from '@morpho-org/morpho-sdk/fetch'
-import { MathLib } from '@morpho-org/morpho-ts'
-import { blockTimeMs } from '@repo/kit'
+import { fetchMarket } from '@morpho-org/morpho-sdk/fetch';
+import { MathLib } from '@morpho-org/morpho-ts';
+import { blockTimeMs } from '@repo/kit';
 
-import type { SupportedChainId } from '../../config/supported-chains.utils'
-import type { BlockHeader } from '../provider/historical-block.utils'
-import type { BlueReferenceReader, BlueSupplyCheckpoint } from './reference-rates'
+import type { SupportedChainId } from '../../config/supported-chains.utils';
+import type { BlockHeader } from '../provider/historical-block.utils';
+import type { BlueReferenceReader, BlueSupplyCheckpoint } from './reference-rates';
 
-import { ReferenceAdapterError } from '../../errors'
-import { findBlockAtOrBefore } from '../provider/historical-block.utils'
+import { ReferenceAdapterError } from '../../errors';
+import { findBlockAtOrBefore } from '../provider/historical-block.utils';
 
-const WAD = MathLib.WAD
+const WAD = MathLib.WAD;
 
 /** Minimal historical block boundary needed by the Blue reference reader. */
 export type HistoricalBlockReader = {
@@ -22,10 +22,10 @@ export type HistoricalBlockReader = {
    * @throws When the configured provider cannot return the selected block.
    */
   getBlock(parameters: { blockTag: 'latest' } | { blockNumber: bigint }): Promise<{
-    number: bigint | null
-    timestamp: bigint
-  }>
-}
+    number: bigint | null;
+    timestamp: bigint;
+  }>;
+};
 
 /**
  * Creates the shared archive-backed Morpho Blue supply checkpoint reader.
@@ -41,43 +41,43 @@ export type HistoricalBlockReader = {
 export const createBlueReferenceReader = (
   referenceMarketId: Hex,
   client: HistoricalBlockReader,
-  chainId: SupportedChainId
+  chainId: SupportedChainId,
 ): BlueReferenceReader => {
   const latestHeader = async (): Promise<BlockHeader> => {
-    const block = await client.getBlock({ blockTag: 'latest' })
-    if (block.number === null) throw new ReferenceAdapterError('latest-block')
-    return { number: block.number, timestamp: block.timestamp }
-  }
+    const block = await client.getBlock({ blockTag: 'latest' });
+    if (block.number === null) throw new ReferenceAdapterError('latest-block');
+    return { number: block.number, timestamp: block.timestamp };
+  };
   const checkpoint = async (block: BlockHeader): Promise<BlueSupplyCheckpoint> => {
     const market = await fetchMarket(
       referenceMarketId as Parameters<typeof fetchMarket>[0],
       client as never,
-      { blockNumber: block.number, deployless: false }
-    )
+      { blockNumber: block.number, deployless: false },
+    );
     // Before creation, Blue's zeroed state and virtual shares can price like an unaccrued Market.
     // Reject that state as the readiness probe does, or the reference can annualize the whole
     // Market lifetime over the configured window and understate the rate.
     if (market.lastUpdate === 0n || market.totalSupplyShares === 0n) {
-      throw new ReferenceAdapterError('reference-uninitialized')
+      throw new ReferenceAdapterError('reference-uninitialized');
     }
-    const accrued = market.accrueInterest(block.timestamp)
+    const accrued = market.accrueInterest(block.timestamp);
     return {
       blockNumber: block.number,
       timestamp: block.timestamp,
-      supplyAssetsPerWadShares: accrued.toSupplyAssets(WAD)
-    }
-  }
+      supplyAssetsPerWadShares: accrued.toSupplyAssets(WAD),
+    };
+  };
   return {
     readLatest: async () => checkpoint(await latestHeader()),
     readAtOrBefore: async (target, head) => {
       const block = await findBlockAtOrBefore({
         latest: { number: head.blockNumber, timestamp: head.timestamp },
         target,
-        getBlock: blockNumber => client.getBlock({ blockNumber }),
-        blockTimeMs: blockTimeMs(chainId)
-      })
-      if (block === undefined) throw new ReferenceAdapterError('reference-history')
-      return checkpoint(block)
-    }
-  }
-}
+        getBlock: (blockNumber) => client.getBlock({ blockNumber }),
+        blockTimeMs: blockTimeMs(chainId),
+      });
+      if (block === undefined) throw new ReferenceAdapterError('reference-history');
+      return checkpoint(block);
+    },
+  };
+};

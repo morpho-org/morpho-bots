@@ -1,8 +1,8 @@
-import type { JournalBuildIdentity, Logger } from '@repo/kit'
+import type { JournalBuildIdentity, Logger } from '@repo/kit';
 
-import { classifyShippingConfig, createLogger } from '@repo/kit'
+import { classifyShippingConfig, createLogger } from '@repo/kit';
 
-import { MONITORING_SCHEMA_VERSION } from '../../application/monitoring/monitoring-event'
+import { MONITORING_SCHEMA_VERSION } from '../../application/monitoring/monitoring-event';
 
 /**
  * Builds the shipping logger with the event-contract version bound into its context.
@@ -15,22 +15,22 @@ import { MONITORING_SCHEMA_VERSION } from '../../application/monitoring/monitori
  * as context costs nothing per record and lets a consumer pin the contract.
  */
 export const createMonitoringLogger = (options: {
-  bot: string
-  chainId: number
-  build?: JournalBuildIdentity
-  env?: Record<string, string | undefined>
+  bot: string;
+  chainId: number;
+  build?: JournalBuildIdentity;
+  env?: Record<string, string | undefined>;
 }): Logger | undefined => {
-  const env = options.env ?? process.env
-  const shipping = classifyShippingConfig(env).state
-  if (shipping === 'disabled') return undefined
+  const env = options.env ?? process.env;
+  const shipping = classifyShippingConfig(env).state;
+  if (shipping === 'disabled') return undefined;
   const logger = createLogger('info', {
     env,
     context: {
       bot: options.bot,
       chainId: options.chainId,
       schemaVersion: MONITORING_SCHEMA_VERSION,
-      ...options.build
-    }
-  })
-  return shipping === 'enabled' ? logger : undefined
-}
+      ...options.build,
+    },
+  });
+  return shipping === 'enabled' ? logger : undefined;
+};

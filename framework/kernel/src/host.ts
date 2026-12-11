@@ -7,8 +7,8 @@ import type {
   Runner,
   Source,
   State,
-  Stream
-} from '@repo/engine'
+  Stream,
+} from '@repo/engine';
 
 import {
   required,
@@ -20,12 +20,12 @@ import {
   JournalOverflowError,
   lane,
   sourceWrite,
-  watch
-} from '@repo/engine'
+  watch,
+} from '@repo/engine';
 
-import type { KernelChain } from './chain-adapter'
-import type { KernelEffects, ExecutorPort } from './executor'
-import type { LedgerStore } from './store'
+import type { ChainEvent, KernelChain } from './chain-adapter';
+import type { KernelEffects, ExecutorPort } from './executor';
+import type { LedgerStore } from './store';
 import type {
   Authored,
   Command,
@@ -33,26 +33,26 @@ import type {
   KernelActivity,
   KernelConfig,
   KernelEvent,
-  KernelState
-} from './types'
+  KernelState,
+} from './types';
 
-import { createChainAdapter } from './chain-adapter'
-import { KernelConfigError, KernelJournalRequiredError } from './errors'
-import { createExecutor } from './executor'
-import { createKernel } from './kernel'
-import { OBSERVING, observeActivity, observeNode, observeRequest } from './observe'
-import { hostOptionsDefect } from './validation'
+import { createChainAdapter } from './chain-adapter';
+import { KernelConfigError, KernelJournalRequiredError } from './errors';
+import { createExecutor } from './executor';
+import { createKernel } from './kernel';
+import { OBSERVING, observeActivity, observeNode, observeRequest } from './observe';
+import { hostOptionsDefect } from './validation';
 
-type StartEvent = Extract<KernelEvent, { type: 'Start' }>
-type TickEvent = Extract<KernelEvent, { type: 'Tick' }>
+type StartEvent = Extract<KernelEvent, { type: 'Start' }>;
+type TickEvent = Extract<KernelEvent, { type: 'Tick' }>;
 
 /**
  * Every kernel effect runs its work at once; its queue holds what one step admits and simulations
  * waiting for a head, sized for a maturity burst, with as much again kept for recovery.
  */
-const KERNEL_LANE = { concurrency: Number.POSITIVE_INFINITY, queue: 4_096 }
+const KERNEL_LANE = { concurrency: Number.POSITIVE_INFINITY, queue: 4_096 };
 
-type Submit = Extract<KernelEvent, { type: 'Submit' }>
+type Submit = Extract<KernelEvent, { type: 'Submit' }>;
 
 /**
  * What the bot sends the kernel; `Stop` and `Halt` ride with its acts. A plan and an advance are
@@ -61,94 +61,101 @@ type Submit = Extract<KernelEvent, { type: 'Submit' }>
 export type KernelRequest =
   | (Submit & Readonly<{ plan: Submit['plan'] & Authored<'plan'> }>)
   | (Extract<KernelEvent, { type: 'Advance' }> & Authored<'advance'>)
-  | Extract<KernelEvent, { type: 'Affirm' | 'Stop' | 'Halt' }>
+  | Extract<KernelEvent, { type: 'Affirm' | 'Stop' | 'Halt' }>;
 
 /** A head the kernel's chain adapter delivered, in order, after any rollback it follows; once each. */
-export type KernelHead = Readonly<{ number: number; hash: Hash }>
+export type KernelHead = Readonly<{ number: number; hash: Hash }>;
 
 export type KernelNodes = Readonly<{
-  requests: Source<KernelRequest, 'occurrence'>
+  requests: Source<KernelRequest, 'occurrence'>;
   /** The kernel's poll clock, a member of its recovery scope, so it stops once the graph degrades. */
-  tick: Stream<TickEvent>
-  state: State<KernelState>
+  tick: Stream<TickEvent>;
+  state: State<KernelState>;
   /** Every event the reducer folds, in order. */
-  input: Stream<KernelEvent>
-  commands: Stream<Command>
-  activity: Stream<readonly KernelActivity[]>
-  heads: Stream<KernelHead>
-}>
+  input: Stream<KernelEvent>;
+  commands: Stream<Command>;
+  activity: Stream<readonly KernelActivity[]>;
+  heads: Stream<KernelHead>;
+  /**
+   * The head each poll's walk ended on, once per new hash, after every `heads` write that walk
+   * made: never a block a catch-up walked through, an unchanged or finality-only poll, or a walk
+   * that failed.
+   */
+  tips: Stream<KernelHead>;
+}>;
 
 export type KernelHostOptions = {
   /** Where the bot's library folds emit requests, besides the `nodes.requests` source. */
-  requests?: readonly Stream<KernelRequest>[]
+  requests?: readonly Stream<KernelRequest>[];
   /**
    * The keyed fact nodes a plan's evidence may name, as `factId(node, key)`. The kernel sees the
    * current observation of each fact a plan names with the plan, and every change to it after.
    * A fact node's id may not hold `/`; its keys may.
    */
-  facts?: readonly Node<Keyed<unknown>>[]
-  config: KernelConfig
-  store: LedgerStore
-  chain: KernelChain
-  effects: KernelEffects
-  enrollment: 'enrolled' | 'enrolling'
-  pollMs: number
-  effectTimeoutMs: number
+  facts?: readonly Node<Keyed<unknown>>[];
+  config: KernelConfig;
+  store: LedgerStore;
+  chain: KernelChain;
+  effects: KernelEffects;
+  enrollment: 'enrolled' | 'enrolling';
+  pollMs: number;
+  effectTimeoutMs: number;
   /**
    * How many blocks below the tip are kept to find a fork and the finalized anchor, and how far a head
    * may jump before the run ends for a restart. Finality must lag less, or the kernel refuses to start.
    */
-  reorgDepth: number
-  now?: () => number
+  reorgDepth: number;
+  now?: () => number;
   /** Each transition's {@link KernelActivity}, in order, before its commands run. */
-  onActivity?: (activity: readonly KernelActivity[]) => void
+  onActivity?: (activity: readonly KernelActivity[]) => void;
   /** A failed read or effect; the error is the caller's to log without its URL or body. */
-  onError: (source: string, error: unknown) => void
-}
+  onError: (source: string, error: unknown) => void;
+};
 
 type Parts = Readonly<{
-  kernel: ReturnType<typeof createKernel>
-  executor: ReturnType<typeof createExecutor>
-  adapter: ReturnType<typeof createChainAdapter>
-  fail: (source: string, error: unknown) => void
-}>
+  kernel: ReturnType<typeof createKernel>;
+  executor: ReturnType<typeof createExecutor>;
+  adapter: ReturnType<typeof createChainAdapter>;
+  fail: (source: string, error: unknown) => void;
+}>;
 
-type Hosting = Omit<KernelHostOptions, 'requests' | 'facts'>
+type Hosting = Omit<KernelHostOptions, 'requests' | 'facts'>;
 
 const partsOf = (options: Hosting): Parts => {
   const fail = (source: string, error: unknown) => {
     try {
-      options.onError(source, error)
+      options.onError(source, error);
     } catch {
       // A throwing error hook must not wedge the event loop.
     }
-  }
-  const defect = hostOptionsDefect(options)
-  if (defect) throw new KernelConfigError(defect)
-  const kernel = createKernel(options.config)
+  };
+  const defect = hostOptionsDefect(options);
+  if (defect) throw new KernelConfigError(defect);
+  const kernel = createKernel(options.config);
   return {
     kernel,
     executor: createExecutor({ ...options, kernel, onError: fail }),
     adapter: createChainAdapter({ ...options, onError: fail }),
-    fail
-  }
-}
+    fail,
+  };
+};
 
 /** The kernel's sources, clock and the streams its folds and effects write. */
 const declareNodes = (g: GraphBuilder, options: Hosting) => {
-  const start = g.occurrences<StartEvent>('kernel.start')
-  const requests = g.occurrences<KernelRequest>('kernel.requests')
+  const start = g.occurrences<StartEvent>('kernel.start');
+  const requests = g.occurrences<KernelRequest>('kernel.requests');
   const tick = g.clock<TickEvent>('kernel.tick', {
     everyMs: options.pollMs,
-    value: now => ({ type: 'Tick', now })
-  })
-  const chainEvents = g.node<KernelEvent>('kernel.chain.events')
-  const results = g.node<KernelEvent>('kernel.effects.results')
-  const observed = g.node<KernelEvent>('kernel.observed')
-  const input = g.node<KernelEvent>('kernel.in')
-  const commands = g.node<Command>('kernel.commands')
-  const activity = g.node<readonly KernelActivity[]>('kernel.activity')
-  const heads = g.node<KernelHead>('kernel.heads')
+    value: (now) => ({ type: 'Tick', now }),
+  });
+  const chainEvents = g.node<ChainEvent>('kernel.chain.events');
+  const results = g.node<KernelEvent>('kernel.effects.results');
+  const observed = g.node<KernelEvent>('kernel.observed');
+  const input = g.node<KernelEvent>('kernel.in');
+  const commands = g.node<Command>('kernel.commands');
+  const activity = g.node<readonly KernelActivity[]>('kernel.activity');
+  const heads = g.node<KernelHead>('kernel.heads');
+  const tips = g.node<KernelHead>('kernel.tips');
 
   return {
     start,
@@ -160,18 +167,19 @@ const declareNodes = (g: GraphBuilder, options: Hosting) => {
     input,
     commands,
     activity,
-    heads
-  }
-}
+    heads,
+    tips,
+  };
+};
 
-type HostNodes = ReturnType<typeof declareNodes>
+type HostNodes = ReturnType<typeof declareNodes>;
 
 /** The outputs of `observe`, the merge and the reducer, reserved so readers can name them first. */
 const reserveFolds = (g: GraphBuilder) => ({
   observe: g.reserve<typeof OBSERVING>('kernel.observe'),
   merge: g.reserve<KernelHead | null>('kernel.merge'),
-  state: g.reserve<KernelState>('kernel.state')
-})
+  state: g.reserve<KernelState>('kernel.state'),
+});
 
 /** `observe`, the merge and the reducer, which produces `kernel.state`, into `reserved`. */
 const declareFolds = (
@@ -180,50 +188,50 @@ const declareFolds = (
   {
     kernel,
     inputs,
-    reserved
+    reserved,
   }: {
-    kernel: Parts['kernel']
-    inputs: Pick<KernelHostOptions, 'requests' | 'facts'>
-    reserved: ReturnType<typeof reserveFolds>
-  }
+    kernel: Parts['kernel'];
+    inputs: Pick<KernelHostOptions, 'requests' | 'facts'>;
+    reserved: ReturnType<typeof reserveFolds>;
+  },
 ) => {
-  const { start, requests, tick, chainEvents, results, observed, input, commands } = nodes
-  const { activity, heads } = nodes
-  const facts = inputs.facts ?? []
+  const { start, requests, tick, chainEvents, results, observed, input, commands } = nodes;
+  const { activity, heads, tips } = nodes;
+  const facts = inputs.facts ?? [];
   for (const node of facts) {
     if (node.id.includes('/'))
-      throw new GraphDefinitionError(`fact node ${node.id} may not contain '/'`)
+      throw new GraphDefinitionError(`fact node ${node.id} may not contain '/'`);
   }
   g.fold(reserved.observe, {
     reads: {
       requests: every(requests),
       activity: every(activity),
       ...Object.fromEntries((inputs.requests ?? []).map((node, i) => [`acts${i}`, every(node)])),
-      ...Object.fromEntries(facts.map((node, i) => [`fact${i}`, watch(node)]))
+      ...Object.fromEntries(facts.map((node, i) => [`fact${i}`, watch(node)])),
     },
     emits: [observed],
     initial: OBSERVING,
     applyInput: (observing, input) => {
-      if (input.from === 'activity') return { state: observeActivity(observing, input.value) }
+      if (input.from === 'activity') return { state: observeActivity(observing, input.value) };
       if (!input.from.startsWith('fact')) {
-        const next = observeRequest(observing, input.value)
-        return { state: next.state, emit: [emitTo(observed, next.request)] }
+        const next = observeRequest(observing, input.value);
+        return { state: next.state, emit: [emitTo(observed, next.request)] };
       }
       const node = required(
         facts[Number(input.from.slice(4))],
-        'facts[Number(input.from.slice(4))]'
-      ).id
-      const record = input.value as unknown as NodeRecord<Keyed<unknown>>
-      const next = observeNode(observing, node, record)
+        'facts[Number(input.from.slice(4))]',
+      ).id;
+      const record = input.value as unknown as NodeRecord<Keyed<unknown>>;
+      const next = observeNode(observing, node, record);
       return {
         state: next.state,
         emit:
           next.changes.length === 0
             ? []
-            : [emitTo(observed, { type: 'Observed', observations: next.changes })]
-      }
-    }
-  })
+            : [emitTo(observed, { type: 'Observed', observations: next.changes })],
+      };
+    },
+  });
 
   g.fold(reserved.merge, {
     reads: {
@@ -231,58 +239,60 @@ const declareFolds = (
       chain: every(chainEvents),
       results: every(results),
       observed: every(observed),
-      tick: every(tick)
+      tick: every(tick),
     },
-    emits: [input, heads],
+    emits: [input, heads, tips],
     initial: null as KernelHead | null,
     applyInput: (last, { from, value, stamp }) => {
       if (from === 'results')
         return {
           state: last,
-          emit: [emitTo(input, { type: 'Tick', now: stamp.at }), emitTo(input, value)]
-        }
-      const head = value.type === 'Head' ? { number: value.number, hash: value.hash } : undefined
+          emit: [emitTo(input, { type: 'Tick', now: stamp.at }), emitTo(input, value)],
+        };
+      if (value.type === 'Tip')
+        return { state: last, emit: [emitTo(tips, { number: value.number, hash: value.hash })] };
+      const head = value.type === 'Head' ? { number: value.number, hash: value.hash } : undefined;
       if (!head || (head.number === last?.number && head.hash === last.hash))
-        return { state: last, emit: [emitTo(input, value)] }
-      return { state: head, emit: [emitTo(input, value), emitTo(heads, head)] }
-    }
-  })
+        return { state: last, emit: [emitTo(input, value)] };
+      return { state: head, emit: [emitTo(input, value), emitTo(heads, head)] };
+    },
+  });
 
   g.fold(reserved.state, {
     reads: { event: every(input) },
     emits: [commands, activity],
     initial: kernel.initialState(),
     applyInput: (previous, { value }) => {
-      const next = kernel.reduce(previous, value)
+      const next = kernel.reduce(previous, value);
       return {
         state: next.state,
         emit: [
           ...(next.activity.length > 0 ? [emitTo(activity, next.activity)] : []),
-          ...next.commands.map(command => emitTo(commands, command))
-        ]
-      }
-    }
-  })
-}
+          ...next.commands.map((command) => emitTo(commands, command)),
+        ],
+      };
+    },
+  });
+};
 
 const declareEffects = (
   g: GraphBuilder,
   nodes: HostNodes,
-  { state, parts, options }: { state: State<KernelState>; parts: Parts; options: Hosting }
+  { state, parts, options }: { state: State<KernelState>; parts: Parts; options: Hosting },
 ) => {
-  const { start, tick, chainEvents, results, commands, activity } = nodes
-  const { executor, adapter, fail } = parts
+  const { start, tick, chainEvents, results, commands, activity } = nodes;
+  const { executor, adapter, fail } = parts;
   g.effect('kernel.listener', {
     requests: { activity: every(activity) },
     lane: lane('kernel.listener', KERNEL_LANE),
     handle: ({ value: transition }) => {
       try {
-        options.onActivity?.(transition)
+        options.onActivity?.(transition);
       } catch (error) {
-        fail('activity', error)
+        fail('activity', error);
       }
-    }
-  })
+    },
+  });
 
   const portOf = (context: EffectContext<KernelEvent, { state: typeof state }>): ExecutorPort => ({
     signal: context.signal,
@@ -291,8 +301,8 @@ const declareEffects = (
     write: context.write,
     note: context.note,
     state: context.samples.state,
-    stop: context.stop
-  })
+    stop: context.stop,
+  });
   g.effect('kernel.executor', {
     requests: { command: every(commands) },
     samples: { state },
@@ -301,8 +311,8 @@ const declareEffects = (
     sequence: ({ value: command }) => ('request' in command ? command.request : undefined),
     recovery: ({ value: command }, samples) => executor.recovery(command, samples.state()),
     ready: ({ value: command }, samples) => executor.ready(command, samples.state()),
-    handle: ({ value: command }, context) => executor.execute(command, portOf(context))
-  })
+    handle: ({ value: command }, context) => executor.execute(command, portOf(context)),
+  });
 
   g.effect('kernel.chain', {
     requests: { start: every(start), tick: every(tick) },
@@ -315,12 +325,12 @@ const declareEffects = (
         write: context.write,
         state: context.samples.state,
         note: context.note,
-        stop: context.stop
-      })
-  })
-}
+        stop: context.stop,
+      }),
+  });
+};
 
-const CAUSE_DEPTH = 4
+const CAUSE_DEPTH = 4;
 const ERRNO_CODES: ReadonlySet<string> = new Set([
   'EACCES',
   'EAGAIN',
@@ -333,8 +343,8 @@ const ERRNO_CODES: ReadonlySet<string> = new Set([
   'ENOSPC',
   'EPERM',
   'EROFS',
-  'ETIMEDOUT'
-])
+  'ETIMEDOUT',
+]);
 
 /**
  * Why the journal failed, as one of a fixed set of codes: an overflow, a timed-out write, the errno
@@ -342,18 +352,18 @@ const ERRNO_CODES: ReadonlySet<string> = new Set([
  */
 const journalCode = (error: JournalFailedError) => {
   try {
-    let link: unknown = error.cause
+    let link: unknown = error.cause;
     for (let depth = 1; depth < CAUSE_DEPTH && link instanceof Error; depth++) {
-      if (link instanceof JournalIoTimeoutError) return 'io_timeout'
-      const code: unknown = (link as { code?: unknown }).code
-      if (typeof code === 'string' && ERRNO_CODES.has(code)) return code
-      link = link.cause
+      if (link instanceof JournalIoTimeoutError) return 'io_timeout';
+      const code: unknown = (link as { code?: unknown }).code;
+      if (typeof code === 'string' && ERRNO_CODES.has(code)) return code;
+      link = link.cause;
     }
-    return 'io'
+    return 'io';
   } catch {
-    return 'io'
+    return 'io';
   }
-}
+};
 
 /**
  * The reason a kernel halts on a failure outside it: where it failed, plus a code for the cases the
@@ -361,38 +371,39 @@ const journalCode = (error: JournalFailedError) => {
  */
 const haltReason = (error: unknown, origin: string) => {
   try {
-    if (error instanceof JournalOverflowError) return `${origin} failed: overflow`
-    if (error instanceof JournalFailedError) return `${origin} failed: ${journalCode(error)}`
-    return `${origin} failed`
+    if (error instanceof JournalOverflowError) return `${origin} failed: overflow`;
+    if (error instanceof JournalFailedError) return `${origin} failed: ${journalCode(error)}`;
+    return `${origin} failed`;
   } catch {
-    return `${origin} failed`
+    return `${origin} failed`;
   }
-}
+};
 
 /** Halts a kernel that is acting when anything outside it fails, withdrawing what it holds. */
 const haltOn =
   (state: State<KernelState>, requests: Source<KernelRequest, 'occurrence'>) =>
   (error: unknown, origin: string, read: <T>(node: Node<T>) => T | undefined) => {
-    const lifecycle = read(state)?.lifecycle.kind
-    if (lifecycle === undefined || lifecycle === 'idle' || lifecycle === 'stopped') return undefined
-    return [sourceWrite(requests, { type: 'Halt', reason: haltReason(error, origin) })]
-  }
+    const lifecycle = read(state)?.lifecycle.kind;
+    if (lifecycle === undefined || lifecycle === 'idle' || lifecycle === 'stopped')
+      return undefined;
+    return [sourceWrite(requests, { type: 'Halt', reason: haltReason(error, origin) })];
+  };
 
 /** Pushes `Start` with the stored ledger, then starts the poll clock unless the kernel stopped. */
 const starter =
   (options: Hosting, start: Source<StartEvent, 'occurrence'>, adapter: Parts['adapter']) =>
   async (runner: Runner) => {
-    if (!runner.hasJournal) throw new KernelJournalRequiredError()
-    const now = options.now ?? Date.now
+    if (!runner.hasJournal) throw new KernelJournalRequiredError();
+    const now = options.now ?? Date.now;
     runner.push(start, {
       type: 'Start',
       ledger: await options.store.read(),
       enrollment: options.enrollment,
       now: now(),
-      accountCode: await adapter.accountCode()
-    })
-    runner.start()
-  }
+      accountCode: await adapter.accountCode(),
+    });
+    runner.start();
+  };
 
 /**
  * Declares the kernel in a bot's graph: `observe`, which carries the bot's requests to the kernel
@@ -410,10 +421,10 @@ const starter =
  * A graph holds one recovery scope, so `build` refuses a second kernel in it.
  */
 export const declareKernel = (g: GraphBuilder, options: KernelHostOptions) => {
-  const { attach, ...kernel } = declareKernelHost(g, options)
-  attach(options)
-  return kernel
-}
+  const { attach, ...kernel } = declareKernelHost(g, options);
+  attach(options);
+  return kernel;
+};
 
 /**
  * {@link declareKernel} in two steps, for a bot that reads the kernel before it has declared every
@@ -423,27 +434,27 @@ export const declareKernel = (g: GraphBuilder, options: KernelHostOptions) => {
  * @throws GraphDefinitionError - from `attach`, when it is called twice or a fact node's id holds `/`.
  */
 export const declareKernelHost = (g: GraphBuilder, options: Hosting) => {
-  const parts = partsOf(options)
+  const parts = partsOf(options);
   const { scope, nodes, reserved } = g.scope(
     '',
-    inner => {
-      const declared = declareNodes(inner, options)
-      const reserved = reserveFolds(inner)
-      declareEffects(inner, declared, { state: reserved.state, parts, options })
-      return { scope: inner, nodes: declared, reserved }
+    (inner) => {
+      const declared = declareNodes(inner, options);
+      const reserved = reserveFolds(inner);
+      declareEffects(inner, declared, { state: reserved.state, parts, options });
+      return { scope: inner, nodes: declared, reserved };
     },
-    { recovery: ({ nodes, reserved }) => haltOn(reserved.state, nodes.requests) }
-  )
-  const state = reserved.state
-  const { start, requests, tick, input, commands, activity, heads } = nodes
-  let attached = false
+    { recovery: ({ nodes, reserved }) => haltOn(reserved.state, nodes.requests) },
+  );
+  const state = reserved.state;
+  const { start, requests, tick, input, commands, activity, heads, tips } = nodes;
+  let attached = false;
   return {
-    nodes: { requests, tick, state, input, commands, activity, heads } satisfies KernelNodes,
+    nodes: { requests, tick, state, input, commands, activity, heads, tips } satisfies KernelNodes,
     start: starter(options, start, parts.adapter),
     attach: (inputs: Pick<KernelHostOptions, 'requests' | 'facts'>) => {
-      if (attached) throw new GraphDefinitionError('the kernel is attached twice')
-      attached = true
-      declareFolds(scope, nodes, { kernel: parts.kernel, inputs, reserved })
-    }
-  }
-}
+      if (attached) throw new GraphDefinitionError('the kernel is attached twice');
+      attached = true;
+      declareFolds(scope, nodes, { kernel: parts.kernel, inputs, reserved });
+    },
+  };
+};

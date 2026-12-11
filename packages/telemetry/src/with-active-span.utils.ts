@@ -1,8 +1,8 @@
-import type { Attributes } from '@opentelemetry/api'
+import type { Attributes } from '@opentelemetry/api';
 
-import { SpanStatusCode, trace } from '@opentelemetry/api'
+import { SpanStatusCode, trace } from '@opentelemetry/api';
 
-const TRACER_NAME = '@repo/telemetry'
+const TRACER_NAME = '@repo/telemetry';
 
 /**
  * Runs one operation inside an active named span so nested outbound requests join its trace.
@@ -20,33 +20,33 @@ const TRACER_NAME = '@repo/telemetry'
  */
 export const withActiveSpan = <Result>(
   options: {
-    name: string
-    attributes?: Attributes
-    errorName?: (error: unknown) => string
-    failed?: (result: Result) => boolean
+    name: string;
+    attributes?: Attributes;
+    errorName?: (error: unknown) => string;
+    failed?: (result: Result) => boolean;
   },
-  operation: () => Promise<Result>
+  operation: () => Promise<Result>,
 ): Promise<Result> =>
   trace
     .getTracer(TRACER_NAME)
-    .startActiveSpan(options.name, { attributes: options.attributes }, async span => {
+    .startActiveSpan(options.name, { attributes: options.attributes }, async (span) => {
       try {
-        const result = await operation()
+        const result = await operation();
         try {
-          if (options.failed?.(result) === true) span.setStatus({ code: SpanStatusCode.ERROR })
+          if (options.failed?.(result) === true) span.setStatus({ code: SpanStatusCode.ERROR });
         } catch {
           // A status predicate must never add or replace failures.
         }
-        return result
+        return result;
       } catch (error) {
-        span.setStatus({ code: SpanStatusCode.ERROR })
+        span.setStatus({ code: SpanStatusCode.ERROR });
         try {
-          if (options.errorName) span.setAttribute('errorName', options.errorName(error))
+          if (options.errorName) span.setAttribute('errorName', options.errorName(error));
         } catch {
           // Classification must never replace the operation failure.
         }
-        throw error
+        throw error;
       } finally {
-        span.end()
+        span.end();
       }
-    })
+    });

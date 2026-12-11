@@ -36,11 +36,19 @@ Ids index the ledger, so neither an intent id nor a submission id may name a pro
 inherits (`__proto__`, `constructor`, …). A submission naming one is refused, and so is a stored
 ledger with such a key (§11.4). Ids must be strings and a fee ceiling a bigint, checked before any
 arithmetic or indexing, so no id or fee ceiling can make admission throw. A refusal names a
-malformed value by its type or a clipped string; a well-typed one it may quote whole. The event
-envelope itself is not checked (§15). Blocks and times from outside (`basisBlock`, `notAfter`, `Tick.now`)
-must be non-negative safe integers, since `NaN` passes every comparison. A malformed plan is
-refused, a malformed `Advance` is answered `stalled` and leaves its plan parked unless its intent id
-is itself malformed, which is ignored with an alarm, and a malformed clock reading is ignored with
+malformed value by its type or a clipped string; a well-typed one it may quote whole. An omitted id
+is `undefined`, never `null`. Before dispatch, the reducer checks each event's envelope, the fields
+it reads before any check of its own, so no bot request can make it throw (§15): a malformed request
+is answered like any malformed input below, and an event of no type the kernel handles, or a
+malformed `Submit` or `Advance` with no text intent id, is ignored, with an alarm while it runs
+("refuses a Submit superseding a null id, leaving the plan of that name alone", "ignores an event
+%s, with an alarm while running and never a throw while idle", "refuses a Submit whose observations
+are %s", "ignores an Observed whose observations are %s, with an alarm", "stalls a stage named by a
+record, never formatting it", "halts a parked plan on a Halt whose reason is not text, never
+formatting it"). Blocks and times from outside (`basisBlock`, `notAfter`, `Tick.now`) must be
+non-negative safe integers, since `NaN` passes every comparison. A malformed plan is refused, a
+malformed `Advance` is answered `stalled` and leaves its plan parked unless its intent id is itself
+malformed, which is ignored with an alarm, and a malformed clock reading is ignored with
 an alarm ("refuses %s with a reason, never a throw", "refuses %s as an id, since ids index the ledger and must never name an inherited property", "refuses to start on a stored ledger whose record names an inherited property", "a block or time that is not a non-negative safe integer never passes a comparison", "refuses to start on a malformed clock reading (%s)").
 
 A late _read_ result (simulation, materialization) is correlated by request and discarded when stale.
@@ -214,7 +222,7 @@ executing, the current step `cursor` is in one `phase`:
 
 | Phase              | Entered when                                                                     | Leaves on                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ready`            | a step starts                                                                    | at a stage boundary, `awaiting-advance` before any check; else authorization re-check (§4.4), then `materialize`, `simulate`, `sign` (typed data), or `await-slot` (release)                                                                                                                                                                                                                                                                                                   |
+| `ready`            | a step starts                                                                    | at a stage boundary, fail during recovery or park at `awaiting-advance` before checking evidence; else authorization re-check (§4.4), then `materialize`, `simulate`, `sign` (typed data), or `await-slot` (release)                                                                                                                                                                                                                                                           |
 | `materialize`      | step payload missing                                                             | `Materialized` → authorize + envelope fit → `ready`; refusal or timeout → fail                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `awaiting-advance` | a step follows an included transaction or a release (a stage boundary)           | `Advance{stage = cursor}` admitted on the next stage's own evidence, read at or after `lastInclusion` → `ready`; a refused one (`stalled`) leaves it parked; expiry, a halt or supersession → fail                                                                                                                                                                                                                                                                             |
 | `simulate`         | transaction step                                                                 | `Simulated{ok}` → `await-slot`, recording `(block, blockHash)`; not ok or timeout → fail                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -445,12 +453,12 @@ does a batch that reads one of its facts twice, so the plan ends at its deadline
 unless the bot supersedes it first, and no plan already past its deadline is ever revived
 ("an observation once the deadline has passed never extends it", "reads a fact as failed, and keeps its deadline, when its expiry is %s", "falls to an expiry that appears on an unchanged fact, and the act is refused at it", "never rises within a stage, whether the expiry is extended or removed", "falls for every executing plan a later submission seeds the same fact for", "follows its facts read again unchanged, and rebroadcasts while they hold", "is never extended by an equal read %s one that no longer holds", "stays past its deadline once there, whatever a later read says").
 
-**Stages.** A step after an included transaction or a release begins a new stage. The plan parks
-there before anything judges it, so a stage is never refused on an earlier stage's evidence, which
-its own effect may have changed, and it ends at its finished stage's `notAfter` unless an `Advance`
-moves it first: it brings the stage's evidence, `notAfter` and basis, and passes the lifecycle,
-`decisionRefusal`, own-effect and
-evidence checks; every evidence fact's block, and the basis itself, must be at or after
+**Stages.** A step after an included transaction or a release begins a new stage. During recovery
+the kernel ends the plan at this boundary. Otherwise the plan parks without rechecking the
+finished stage's evidence, which its own effect may have changed. It ends at the finished stage's
+`notAfter` unless an `Advance` moves it first. The advance brings the next stage's evidence,
+`notAfter` and basis, and passes the lifecycle, `decisionRefusal`, own-effect and evidence checks.
+Every evidence fact's block, and the basis itself, must be at or after
 `lastInclusion` (after a release, the head at the release plus one). The reservation the plan was
 admitted with carries across: an advance never re-checks free capacity, and nothing of it is freed
 between stages. A restart restores entries and candidates but no plan, so no stage resumes and
@@ -1075,6 +1083,10 @@ and reserves a buy's `loan:<token>` at that cap either way: every tick prices a 
 asset, so a unit cap bounds the assets any fill can pay (review). Since Midnight tracks consumption
 per maker and group, not per market, a buy group may span allowlisted markets with one loan token,
 cap and side, and reserves `loan:<token>` once; a sell group stays in one market (review).
+Since version 6, it refuses a buy capped in assets at `MAX_OFFER_CAP`, the amount `setConsumed`
+writes to cancel a group: a buy pays `floor(units × price)` assets per take, so a take whose assets
+round to zero still passes `take`'s consumption check after the cancellation, so `setConsumed`
+cannot neutralize the group (review).
 
 The reading refuses any callback it cannot bound. Without a configured callback, it refuses every
 offer that names a callback or carries callback data. With one, `callback: { address, market }`
@@ -1142,11 +1154,13 @@ refuses to start rather than assuming no history").
   "alarms on a flush failure that ends a requested stop").
   Plans still bidding uncommitted that the lifecycle no longer allows end at
   once, cancelled if they occupy a nonce (§4.3) and failed otherwise; plans in `include`, `commit`
-  or `expose` are left to settle. Recovering is terminal-bound: it only ends in `stopped`. A second
-  halt is ignored, because recovery runs once ("a halt from anywhere in the bot is a stop: one
-  recovery, the same terminal predicate", "stop abandons unexposed work at once and never reports
-  clean while an entry is open", "is cancelled by a stop while it bids, but left to settle while it
-  waits in include").
+  or `expose` are left to settle. If finishing a step during recovery would start another stage,
+  the kernel fails the plan rather than waiting for an advance that cannot succeed ("stops cleanly
+  when an included cancellation would otherwise park a replacement"). Recovering only ends in
+  `stopped`. A second halt is ignored, because recovery runs once ("a halt from anywhere in the
+  bot is a stop: one recovery, the same terminal predicate", "stop abandons unexposed work at once
+  and never reports clean while an entry is open", "is cancelled by a stop while it bids, but left
+  to settle while it waits in include").
 
 **Adoption at start.** `Start` observes every loaded entry before `running` and keeps only what the
 current configuration would still create. It skips an entry already flagged `compensate`, and
@@ -1403,8 +1417,11 @@ the executor's guard questions. Bots never call it: `declareKernel` in
 with `startKernel` from `@repo/kernel/testing`. The bot pushes `Submit`, `Advance`, `Affirm`, `Stop`
 and `Halt` to `nodes.requests`, or emits them from its library folds into the nodes it passes as
 `requests`, and
-reads `nodes.state`, `nodes.activity`, `nodes.heads` and `nodes.commands`, the commands each
-transition issues, which the controller reads to check that an act's facts reach the kernel.
+reads `nodes.state`, `nodes.activity`, `nodes.heads`, `nodes.tips` and `nodes.commands`, the
+commands each transition issues, which the controller reads to check that an act's facts reach the
+kernel. `nodes.heads` carries every head the chain adapter delivers, in order; `nodes.tips` carries
+only the head each poll's walk ended on, so a reader that wants just the newest head is requested
+once per catch-up rather than at a block the walk passed through.
 `nodes.tick` is the kernel's poll clock, a member of its recovery scope, so what reads it outside
 that scope is no longer routed once the graph degrades (untested).
 `kernel.start(runner)` requires `runner.hasJournal`; otherwise it rejects with
@@ -1427,10 +1444,16 @@ activity. The host declares:
   expiry, for a key the node never enumerated too ("seeds a submission with the expiry of an absence
   only a complete read implies", "tells a subscribed key it never carried when its implied absence
   moves, gains or loses an expiry", "carries each plan its facts, and signs nothing once one changes
-  before the signer signs");
+  before the signer signs"). It forwards only the five request types a bot may send, and turns
+  anything else into an `Alarm`. A request the kernel would refuse for its envelope, its intent id
+  or its live evidence goes on unseeded, so the kernel answers it and nothing in it is read first.
+  Observe judges the clone the reducer will read, so the two never disagree over a field the clone
+  drops ("refuses or alarms on malformed requests at ingress and keeps running", "seeds a submission
+  whose malformed field the clone drops, so no fact reading of its own is admitted");
 - `kernel.merge`, a fold over the start, chain, effect-result, observation and tick nodes in delivery
   order, which writes a `Tick` stamped at the result's push before each effect result, so a late
-  result is judged when it arrives; and `kernel.state`, the reducer as one fold ("judges a late effect
+  result is judged when it arrives, and routes each `Tip` the chain adapter writes to `nodes.tips`,
+  never to the reducer; and `kernel.state`, the reducer as one fold ("judges a late effect
   result at the time its push arrives", "judges a late flush acknowledgement against the time it
   arrives");
 - the executor ([`executor.ts`](./src/executor.ts)), an effect over the kernel's commands: it
@@ -1468,6 +1491,19 @@ activity. The host declares:
     and are delivered in poll order ("sends a tip's reads in bounded waves instead of one after
     another"); a poll that stops early lets its started reads settle before the next poll begins
     ("lets a stopped poll's started reads settle before the next poll begins");
+  - once a poll's head walk has linked a head whose hash differs from the last tip it reported, one
+    `Tip` for it, after every `Head` and `Reorg` that walk delivered and before the tip's nonce,
+    receipt and other reads, so none of them delays it. A `Tip` marks the walk's end, not the whole
+    poll: a later read in the same poll may still find the finalized chain replaced and drop all
+    evidence after it. A poll that leaves the head where it was or moves only finality, a walk that
+    failed, and a walk that dropped all evidence report none; a block that replaced the tip at its
+    height, and a head the chain fell back to behind it, are new tips. A replay of the journal reads
+    back each tip it recorded ("reports one tip at the last block of a walk, after every head it
+    delivered, and none while the head holds", "reports a block that replaced the tip at its height
+    as a new tip", "reports a head the chain fell back to, behind the tip, as a new tip", "reports
+    no tip from a walk that failed, and the tip of the next walk that links", "reports no tip from a
+    poll that found the finalized chain replaced, only from the next walk", "reports a tip before
+    the poll's nonce read, so a slow one never holds it");
   - every block up to `reorgDepth` past the last one delivered as a `Head`, each fetched parent
     checked against the link it continues, so a source that changes forks mid-walk delivers
     nothing, with a walk's parents read a bounded batch at a time, so a poll gap of many fast blocks
@@ -1666,9 +1702,10 @@ work: refused while the kernel is latched or recovering").
   is the signer's native balance. Each bot logs that balance as `signer.balance`, so a deployment
   detects a recovery loop outside the kernel by alerting when it falls faster than normal spend.
 
-- **The event envelope is not validated.** The reducer checks that an event can be cloned, not its
-  shape, so a cloneable but malformed event, such as a `Submit` whose `plan` is `null`, throws inside
-  the kernel, which stops the runner at once rather than refusing the event.
+- **Events from the kernel's own effects and chain sources are trusted past their envelope.** The
+  reducer checks every event's envelope (§1) and each bot-facing field before reading it, but a
+  malformed field in an event its own executor or chain adapter produced can throw inside the
+  kernel, which stops the runner at once.
 - **Single ownership is operational.** The ledger store takes no lock and no epoch (§11.5), so two
   processes on one ledger volume, as an overlapping rolling deploy can produce, overwrite each other's
   records, and one's startup read deletes the other's temporaries. Run one replica per volume until

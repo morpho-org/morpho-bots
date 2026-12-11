@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest';
 
-import { createGraph, describeGraph, every, GRAPH_DESCRIPTION_FORMAT, lane, watch } from '../src'
-import { shopGraph } from './fixtures'
+import { createGraph, describeGraph, every, GRAPH_DESCRIPTION_FORMAT, lane, watch } from '../src';
+import { shopGraph } from './fixtures';
 
 describe('describeGraph', () => {
   it('names each node by id with its kind, shape and producer', () => {
@@ -12,7 +12,7 @@ describe('describeGraph', () => {
         shape: 'state',
         coalesces: true,
         producer: { by: 'map' },
-        expires: false
+        expires: false,
       },
       {
         id: 'ledger.total',
@@ -20,7 +20,7 @@ describe('describeGraph', () => {
         shape: 'state',
         coalesces: true,
         producer: { by: 'fold' },
-        expires: false
+        expires: false,
       },
       {
         id: 'orders',
@@ -28,7 +28,7 @@ describe('describeGraph', () => {
         shape: 'stream',
         coalesces: false,
         producer: { by: 'source' },
-        expires: false
+        expires: false,
       },
       {
         id: 'price',
@@ -36,7 +36,7 @@ describe('describeGraph', () => {
         shape: 'value',
         coalesces: false,
         producer: { by: 'source' },
-        expires: false
+        expires: false,
       },
       {
         id: 'priced',
@@ -44,7 +44,7 @@ describe('describeGraph', () => {
         shape: 'value',
         coalesces: true,
         producer: { by: 'map' },
-        expires: true
+        expires: true,
       },
       {
         id: 'receipts',
@@ -52,7 +52,7 @@ describe('describeGraph', () => {
         shape: 'stream',
         coalesces: false,
         producer: { by: 'emit', fold: 'ledger.total' },
-        expires: false
+        expires: false,
       },
       {
         id: 'shipped',
@@ -60,7 +60,7 @@ describe('describeGraph', () => {
         shape: 'stream',
         coalesces: false,
         producer: { by: 'result', effect: 'chain.ship' },
-        expires: false
+        expires: false,
       },
       {
         id: 'tick',
@@ -68,7 +68,7 @@ describe('describeGraph', () => {
         shape: 'stream',
         coalesces: false,
         producer: { by: 'clock', everyMs: 1_000 },
-        expires: false
+        expires: false,
       },
       {
         id: 'watcher',
@@ -76,10 +76,10 @@ describe('describeGraph', () => {
         shape: 'state',
         coalesces: true,
         producer: { by: 'fold' },
-        expires: false
-      }
-    ])
-  })
+        expires: false,
+      },
+    ]);
+  });
 
   it('lists operators in evaluation order, each read by alias with the edge it was declared with', () => {
     expect(describeGraph(shopGraph()).operators).toStrictEqual([
@@ -89,36 +89,36 @@ describe('describeGraph', () => {
         reads: [
           { alias: 'order', node: 'orders', mode: 'every' },
           { alias: 'shipped', node: 'shipped', mode: 'every' },
-          { alias: 'tick', node: 'tick', mode: 'every' }
+          { alias: 'tick', node: 'tick', mode: 'every' },
         ],
         emits: ['receipts'],
-        afterInputs: true
+        afterInputs: true,
       },
       {
         id: 'priced',
         kind: 'map',
         reads: [
           { alias: 'total', node: 'ledger.total', mode: 'latest' },
-          { alias: 'price', node: 'price', mode: 'sample' }
-        ]
+          { alias: 'price', node: 'price', mode: 'sample' },
+        ],
       },
       {
         id: 'doubled',
         kind: 'map',
-        reads: [{ alias: 'total', node: 'ledger.total', mode: 'latest' }]
+        reads: [{ alias: 'total', node: 'ledger.total', mode: 'latest' }],
       },
       {
         id: 'watcher',
         kind: 'fold',
         reads: [{ alias: 'priced', node: 'priced', mode: 'watch' }],
         emits: [],
-        afterInputs: false
-      }
-    ])
-  })
+        afterInputs: false,
+      },
+    ]);
+  });
 
   it('lists effects in dispatch order with their lane and the policies they declare', () => {
-    const { effects, lanes } = describeGraph(shopGraph())
+    const { effects, lanes } = describeGraph(shopGraph());
     expect(effects).toStrictEqual([
       {
         id: 'chain.ship',
@@ -126,110 +126,110 @@ describe('describeGraph', () => {
         samples: [{ alias: 'total', node: 'ledger.total' }],
         results: 'shipped',
         lane: 'venue',
-        policies: ['sequence', 'ready']
+        policies: ['sequence', 'ready'],
       },
       {
         id: 'chain.audit',
         requests: [{ alias: 'receipt', node: 'receipts' }],
         samples: [],
         lane: 'venue',
-        policies: []
+        policies: [],
       },
       {
         id: 'report',
         requests: [{ alias: 'receipt', node: 'receipts' }],
         samples: [],
         lane: 'venue#2',
-        policies: ['latestOnly']
+        policies: ['latestOnly'],
       },
       {
         id: 'log',
         requests: [{ alias: 'order', node: 'orders' }],
         samples: [],
         lane: 'default',
-        policies: ['finishOnStop']
-      }
-    ])
+        policies: ['finishOnStop'],
+      },
+    ]);
     expect(lanes).toStrictEqual([
       { name: 'venue', concurrency: 2, queue: 8, budget: { calls: 5, perMs: 1_000 } },
       { name: 'venue#2', concurrency: 1, queue: 1 },
-      { name: 'default', concurrency: 'unbounded', queue: 1_024 }
-    ])
-  })
+      { name: 'default', concurrency: 'unbounded', queue: 1_024 },
+    ]);
+  });
 
   it('names the recovery scope by member id, and is versioned', () => {
-    const description = describeGraph(shopGraph())
-    expect(description.recovery).toStrictEqual(['chain.audit', 'chain.ship'])
-    expect(description.format).toBe(GRAPH_DESCRIPTION_FORMAT)
-    expect(description.id).toBe('shop')
+    const description = describeGraph(shopGraph());
+    expect(description.recovery).toStrictEqual(['chain.audit', 'chain.ship']);
+    expect(description.format).toBe(GRAPH_DESCRIPTION_FORMAT);
+    expect(description.id).toBe('shop');
     expect(describeGraph(createGraph('bare').build())).toStrictEqual({
       format: GRAPH_DESCRIPTION_FORMAT,
       id: 'bare',
       nodes: [],
       operators: [],
       effects: [],
-      lanes: []
-    })
-  })
+      lanes: [],
+    });
+  });
 
   it('is the same data whatever order a spec declared its reads in', () => {
-    const description = describeGraph(shopGraph())
-    expect(describeGraph(shopGraph({ reverseReads: true }))).toStrictEqual(description)
-    expect(JSON.parse(JSON.stringify(description))).toStrictEqual(description)
-  })
+    const description = describeGraph(shopGraph());
+    expect(describeGraph(shopGraph({ reverseReads: true }))).toStrictEqual(description);
+    expect(JSON.parse(JSON.stringify(description))).toStrictEqual(description);
+  });
 
   it("keeps the declaration order of one node's aliases, which orders their deliveries", () => {
     const aliasesOf = (aliases: readonly string[]) => {
-      const g = createGraph('aliases')
-      const orders = g.occurrences<number>('orders')
+      const g = createGraph('aliases');
+      const orders = g.occurrences<number>('orders');
       g.fold('counted', {
-        reads: Object.fromEntries(aliases.map(alias => [alias, watch(orders)])),
+        reads: Object.fromEntries(aliases.map((alias) => [alias, watch(orders)])),
         initial: 0,
-        applyInput: (state: number) => ({ state })
-      })
-      return describeGraph(g.build()).operators[0]!.reads.map(read => read.alias)
-    }
-    expect(aliasesOf(['first', 'second'])).toStrictEqual(['first', 'second'])
-    expect(aliasesOf(['second', 'first'])).toStrictEqual(['second', 'first'])
-  })
+        applyInput: (state: number) => ({ state }),
+      });
+      return describeGraph(g.build()).operators[0]!.reads.map((read) => read.alias);
+    };
+    expect(aliasesOf(['first', 'second'])).toStrictEqual(['first', 'second']);
+    expect(aliasesOf(['second', 'first'])).toStrictEqual(['second', 'first']);
+  });
 
   it("lists a node's every read before its watch read, as a fold takes them", () => {
     const readsOf = (watchFirst: boolean) => {
-      const g = createGraph('modes')
-      const orders = g.occurrences<number>('orders')
-      const watched = { watched: watch(orders) }
-      const taken = { taken: every(orders) }
+      const g = createGraph('modes');
+      const orders = g.occurrences<number>('orders');
+      const watched = { watched: watch(orders) };
+      const taken = { taken: every(orders) };
       g.fold('counted', {
         reads: watchFirst ? { ...watched, ...taken } : { ...taken, ...watched },
         initial: 0,
-        applyInput: (state: number) => ({ state })
-      })
-      return describeGraph(g.build()).operators[0]!.reads.map(read => read.alias)
-    }
-    expect(readsOf(true)).toStrictEqual(['taken', 'watched'])
-    expect(readsOf(false)).toStrictEqual(['taken', 'watched'])
-  })
+        applyInput: (state: number) => ({ state }),
+      });
+      return describeGraph(g.build()).operators[0]!.reads.map((read) => read.alias);
+    };
+    expect(readsOf(true)).toStrictEqual(['taken', 'watched']);
+    expect(readsOf(false)).toStrictEqual(['taken', 'watched']);
+  });
 
   it('names a lane whose name another lane already took by the first free suffix', () => {
-    const g = createGraph('lanes')
-    const requests = g.occurrences<number>('requests')
+    const g = createGraph('lanes');
+    const requests = g.occurrences<number>('requests');
     const lanes = [
       lane('venue', { concurrency: 1, queue: 1 }),
       lane('venue', { concurrency: 2, queue: 2 }),
-      lane('venue#2', { concurrency: 3, queue: 3 })
-    ]
+      lane('venue#2', { concurrency: 3, queue: 3 }),
+    ];
     for (const [index, effectLane] of lanes.entries())
       g.effect(`e${index}`, {
         requests: { n: every(requests) },
         lane: effectLane,
-        handle: () => {}
-      })
-    const { effects, lanes: described } = describeGraph(g.build())
-    expect(effects.map(effect => effect.lane)).toStrictEqual(['venue', 'venue#2', 'venue#2#2'])
+        handle: () => {},
+      });
+    const { effects, lanes: described } = describeGraph(g.build());
+    expect(effects.map((effect) => effect.lane)).toStrictEqual(['venue', 'venue#2', 'venue#2#2']);
     expect(described.map(({ name, concurrency }) => [name, concurrency])).toStrictEqual([
       ['venue', 1],
       ['venue#2', 2],
-      ['venue#2#2', 3]
-    ])
-  })
-})
+      ['venue#2#2', 3],
+    ]);
+  });
+});

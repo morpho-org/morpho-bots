@@ -1,28 +1,28 @@
-import type { Logger } from '@repo/kit'
-import type { FetchPage } from '@repo/utils'
-import type { Address, Hex } from 'viem'
+import type { Logger } from '@repo/kit';
+import type { FetchPage } from '@repo/utils';
+import type { Address, Hex } from 'viem';
 
-import { morphoApiClientOptions } from '@repo/kit'
-import { collectPages, delay, fetchWithRetry, tryCatch } from '@repo/utils'
-import createClient from 'openapi-fetch'
-import { isAddress, isHex } from 'viem'
+import { morphoApiClientOptions } from '@repo/kit';
+import { collectPages, delay, fetchWithRetry, tryCatch } from '@repo/utils';
+import createClient from 'openapi-fetch';
+import { isAddress, isHex } from 'viem';
 
-import type { components, paths } from '../generated/midnight-api'
+import type { components, paths } from '../generated/midnight-api';
 
-import { InvalidConfigError } from '../errors'
+import { InvalidConfigError } from '../errors';
 
 // The whitelist validates only response fields it consumes as viem IDs and addresses.
 // Other generated fields pass through untouched; the seed script shares these types.
-type ApiMarketRow = components['schemas']['MarketsResponse']['data'][number]
+type ApiMarketRow = components['schemas']['MarketsResponse']['data'][number];
 export type ApiCollateral = Omit<ApiMarketRow['collaterals'][number], 'token' | 'oracle'> & {
-  token: Address
-  oracle: Address
-}
+  token: Address;
+  oracle: Address;
+};
 export type ApiMarket = Omit<ApiMarketRow, 'market_id' | 'loan_token' | 'collaterals'> & {
-  market_id: Hex
-  loan_token: Address
-  collaterals: ApiCollateral[]
-}
+  market_id: Hex;
+  loan_token: Address;
+  collaterals: ApiCollateral[];
+};
 
 /**
  * ONE source's view of the market whitelist: `GET /v0/midnight/markets?listed=true` defines the set of
@@ -35,17 +35,17 @@ export type ApiMarket = Omit<ApiMarketRow, 'market_id' | 'loan_token' | 'collate
  * sources; {@link createUnionListedMarketFilter} composes them and applies that staleness rule.
  */
 type ListedMarketFilter = {
-  isListed: (marketId: Hex) => boolean
+  isListed: (marketId: Hex) => boolean;
   /** This source's listed ids (lowercased), so the union can size the combined whitelist. */
-  ids: () => ReadonlySet<string>
-  refresh: () => Promise<void>
-  snapshot: () => { source: string; markets: number; updatedAt: number | null }
-}
+  ids: () => ReadonlySet<string>;
+  refresh: () => Promise<void>;
+  snapshot: () => { source: string; markets: number; updatedAt: number | null };
+};
 
 /** The `fetch` shape `openapi-fetch` calls — a single `Request`. The global `fetch` satisfies it. */
-type FetchLike = (request: Request) => Promise<Response>
+type FetchLike = (request: Request) => Promise<Response>;
 
-const REQUEST_TIMEOUT_MS = 5_000
+const REQUEST_TIMEOUT_MS = 5_000;
 
 /**
  * Page size requested from the markets endpoint. Sent explicitly rather than relying on the server's
@@ -53,21 +53,21 @@ const REQUEST_TIMEOUT_MS = 5_000
  * says only "Maximum number of items to return"). Verified accepted by the live endpoint. The walk
  * follows the cursor either way — this only trades round-trips.
  */
-const PAGE_LIMIT = 100
+const PAGE_LIMIT = 100;
 
 /**
  * Runaway-cursor backstop for the whitelist walk, NOT an expected limit — the listed set is a handful
  * of markets. Reaching it means the whitelist was truncated, which is fail-closed under-inclusion
  * (listed markets silently dropped out of scope), so it logs loud via `markets.max_pages`.
  */
-const MAX_MARKET_PAGES = 50
+const MAX_MARKET_PAGES = 50;
 
 /**
  * The markets-list operation path — a literal key of the generated {@link paths}, so `client.GET(PATH)`
  * is type-checked against the spec. The runtime base URL is derived by stripping this suffix from the
  * configured endpoint URL.
  */
-const PATH = '/v0/midnight/markets'
+const PATH = '/v0/midnight/markets';
 
 /**
  * Builds the {@link ListedMarketFilter}, via a typed `openapi-fetch` client generated from the
@@ -79,67 +79,69 @@ const PATH = '/v0/midnight/markets'
  * `fetchImpl`/`sleep`/`now` are injectable for tests.
  */
 export function createListedMarketFilter(deps: {
-  apiUrl: string
-  apiKey: string | undefined
-  chainId: number
-  logger: Logger
-  fetchImpl?: FetchLike
-  sleep?: (ms: number) => Promise<void>
-  now?: () => number
+  apiUrl: string;
+  apiKey: string | undefined;
+  chainId: number;
+  logger: Logger;
+  fetchImpl?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }): ListedMarketFilter {
-  const sleep = deps.sleep ?? delay
-  const now = deps.now ?? (() => Date.now())
-  const url = new URL(deps.apiUrl)
-  const baseUrl = deps.apiUrl.endsWith(PATH) ? deps.apiUrl.slice(0, -PATH.length) : url.origin
+  const sleep = deps.sleep ?? delay;
+  const now = deps.now ?? (() => Date.now());
+  const url = new URL(deps.apiUrl);
+  const baseUrl = deps.apiUrl.endsWith(PATH) ? deps.apiUrl.slice(0, -PATH.length) : url.origin;
   const client = createClient<paths>({
     fetch: deps.fetchImpl ?? fetch,
-    ...morphoApiClientOptions(baseUrl, deps.apiKey)
-  })
+    ...morphoApiClientOptions(baseUrl, deps.apiKey),
+  });
   // Log/snapshot label for this source. Host + path, so two sources sharing a host but differing by
   // path prefix stay distinguishable in `markets.refresh_failed` / `markets.source_expired`; the query
   // string is excluded so no credential can ride along.
-  const source = `${url.host}${url.pathname}`
+  const source = `${url.host}${url.pathname}`;
 
   // Last-known-good: only replaced by a fully-successful refresh, so a transient failure keeps serving
   // the prior set rather than emptying the whitelist.
-  let listed = new Set<string>()
-  let updatedAt: number | null = null
+  let listed = new Set<string>();
+  let updatedAt: number | null = null;
 
   // Rows are branded to {@link ApiMarket} here, at the parse boundary, rather than after the walk:
   // this is where the response shape is actually known. `refresh` still validates every field it
   // consumes (`isHex` / `isAddress`) before trusting it.
-  const fetchPage: FetchPage<ApiMarket> = async cursor => {
+  const fetchPage: FetchPage<ApiMarket> = async (cursor) => {
     const body = await fetchWithRetry(
       () =>
         client.GET(PATH, {
           params: {
-            query: { listed: 'true', limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }
+            query: { listed: 'true', limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
           },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         }),
-      { label: 'markets', sleep, maxWaitMs: REQUEST_TIMEOUT_MS }
-    )
+      { label: 'markets', sleep, maxWaitMs: REQUEST_TIMEOUT_MS },
+    );
     const nextCursor =
-      typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null
-    return { cursor: nextCursor, data: Array.isArray(body.data) ? (body.data as ApiMarket[]) : [] }
-  }
+      typeof body.cursor === 'string' && body.cursor.length > 0 ? body.cursor : null;
+    return { cursor: nextCursor, data: Array.isArray(body.data) ? (body.data as ApiMarket[]) : [] };
+  };
 
   const fetchListed = async (): Promise<ApiMarket[]> => {
-    const { rows, pages, truncated } = await collectPages(fetchPage, { maxPages: MAX_MARKET_PAGES })
+    const { rows, pages, truncated } = await collectPages(fetchPage, {
+      maxPages: MAX_MARKET_PAGES,
+    });
     if (truncated) {
-      deps.logger.warn('markets.max_pages', { pages, cap: MAX_MARKET_PAGES, rows: rows.length })
+      deps.logger.warn('markets.max_pages', { pages, cap: MAX_MARKET_PAGES, rows: rows.length });
     }
-    return rows
-  }
+    return rows;
+  };
 
   async function refresh(): Promise<void> {
-    const rows = await fetchListed()
-    const next = new Set<string>()
+    const rows = await fetchListed();
+    const next = new Set<string>();
     for (const market of rows) {
-      if (market.chain_id !== deps.chainId) continue
-      if (!isHex(market.market_id)) continue
-      if (!isAddress(market.loan_token, { strict: false })) continue
-      next.add(market.market_id.toLowerCase())
+      if (market.chain_id !== deps.chainId) continue;
+      if (!isHex(market.market_id)) continue;
+      if (!isAddress(market.loan_token, { strict: false })) continue;
+      next.add(market.market_id.toLowerCase());
     }
     // A successful empty result replaces last-known-good. Report a formerly nonempty source
     // explicitly: a healthy peer can hide lost coverage in the union.
@@ -148,28 +150,28 @@ export function createListedMarketFilter(deps: {
         chainId: deps.chainId,
         source,
         previous: listed.size,
-        detail: 'markets source returned zero listed markets where it previously returned some'
-      })
+        detail: 'markets source returned zero listed markets where it previously returned some',
+      });
     }
-    listed = next
-    updatedAt = now()
-    deps.logger.info('markets.listed', { chainId: deps.chainId, source, markets: listed.size })
+    listed = next;
+    updatedAt = now();
+    deps.logger.info('markets.listed', { chainId: deps.chainId, source, markets: listed.size });
   }
 
   return {
-    isListed: marketId => listed.has(marketId.toLowerCase()),
+    isListed: (marketId) => listed.has(marketId.toLowerCase()),
     ids: () => listed,
     refresh,
-    snapshot: () => ({ source, markets: listed.size, updatedAt })
-  }
+    snapshot: () => ({ source, markets: listed.size, updatedAt }),
+  };
 }
 
 /** One markets source as last refreshed: the ids it lists, lowercased, and when it last landed. */
 export type WhitelistSource = Readonly<{
-  source: string
-  ids: readonly string[]
-  updatedAt: number | null
-}>
+  source: string;
+  ids: readonly string[];
+  updatedAt: number | null;
+}>;
 
 /**
  * The whitelist at `now`: the union over sources no older than `maxAgeMs`, how many sources that is,
@@ -178,28 +180,28 @@ export type WhitelistSource = Readonly<{
  */
 export const listedAt = (sources: readonly WhitelistSource[], now: number, maxAgeMs: number) => {
   const fresh = sources.filter(
-    source => source.updatedAt !== null && now - source.updatedAt <= maxAgeMs
-  )
-  const expiries: Record<string, number> = {}
+    (source) => source.updatedAt !== null && now - source.updatedAt <= maxAgeMs,
+  );
+  const expiries: Record<string, number> = {};
   for (const source of fresh)
     for (const id of source.ids)
-      expiries[id] = Math.max(expiries[id] ?? 0, source.updatedAt! + maxAgeMs)
+      expiries[id] = Math.max(expiries[id] ?? 0, source.updatedAt! + maxAgeMs);
   return {
     isListed: (marketId: Hex) => Object.hasOwn(expiries, marketId.toLowerCase()),
     expiries,
-    fresh: fresh.length
-  }
-}
+    fresh: fresh.length,
+  };
+};
 
 /** One source's contribution to the union, as reported by {@link UnionListedMarketFilter.snapshot}. */
 type UnionSourceSnapshot = {
   /** Host + path label of the endpoint this source reads (see the single-source `source` label). */
-  source: string
-  markets: number
-  updatedAt: number | null
+  source: string;
+  markets: number;
+  updatedAt: number | null;
   /** `true` when this source is past `maxAgeMs` and therefore contributes nothing to the union. */
-  expired: boolean
-}
+  expired: boolean;
+};
 
 /**
  * The composed whitelist across every configured markets source: the UNION over sources that are still
@@ -212,12 +214,12 @@ type UnionListedMarketFilter = {
    * judged against ONE staleness reading. Re-deriving freshness per candidate would let a source cross
    * the max-age boundary mid-pass, splitting a single pass across two different whitelists.
    */
-  current: () => ReturnType<typeof listedAt>
+  current: () => ReturnType<typeof listedAt>;
   /** Every source as last refreshed, for {@link listedAt} to judge at a later time. */
-  sources: () => WhitelistSource[]
-  refresh: () => Promise<void>
-  snapshot: () => { sources: UnionSourceSnapshot[]; fresh: number }
-}
+  sources: () => WhitelistSource[];
+  refresh: () => Promise<void>;
+  snapshot: () => { sources: UnionSourceSnapshot[]; fresh: number };
+};
 
 /**
  * Composes single-source {@link ListedMarketFilter}s into one union filter.
@@ -249,78 +251,78 @@ type UnionListedMarketFilter = {
  * `now` is injectable for tests.
  */
 export function createUnionListedMarketFilter(deps: {
-  filters: ListedMarketFilter[]
-  chainId: number
-  maxAgeMs: number
-  logger: Logger
-  now?: () => number
+  filters: ListedMarketFilter[];
+  chainId: number;
+  maxAgeMs: number;
+  logger: Logger;
+  now?: () => number;
 }): UnionListedMarketFilter {
   if (deps.filters.length === 0) {
     throw new InvalidConfigError(
-      'createUnionListedMarketFilter requires at least one markets source'
-    )
+      'createUnionListedMarketFilter requires at least one markets source',
+    );
   }
-  const now = deps.now ?? (() => Date.now())
+  const now = deps.now ?? (() => Date.now());
   const ageOf = (filter: ListedMarketFilter) => {
-    const { updatedAt } = filter.snapshot()
-    return updatedAt === null ? Infinity : now() - updatedAt
-  }
-  const isFresh = (filter: ListedMarketFilter) => ageOf(filter) <= deps.maxAgeMs
-  const freshFilters = () => deps.filters.filter(isFresh)
+    const { updatedAt } = filter.snapshot();
+    return updatedAt === null ? Infinity : now() - updatedAt;
+  };
+  const isFresh = (filter: ListedMarketFilter) => ageOf(filter) <= deps.maxAgeMs;
+  const freshFilters = () => deps.filters.filter(isFresh);
   const snapshot = () => {
-    const sources = deps.filters.map(filter => ({
+    const sources = deps.filters.map((filter) => ({
       ...filter.snapshot(),
-      expired: !isFresh(filter)
-    }))
-    return { sources, fresh: sources.filter(source => !source.expired).length }
-  }
+      expired: !isFresh(filter),
+    }));
+    return { sources, fresh: sources.filter((source) => !source.expired).length };
+  };
   // Size of the combined whitelist. Derived from the id sets rather than the per-source counts, which
   // overlap — summing them double-counts a market both sources list, and taking the max understates a
   // union of two partially-overlapping sets.
   const sources = () =>
-    deps.filters.map(filter => {
-      const { source, updatedAt } = filter.snapshot()
-      return { source, ids: [...filter.ids()].toSorted(), updatedAt }
-    })
-  const unionSize = () => new Set(freshFilters().flatMap(filter => [...filter.ids()])).size
+    deps.filters.map((filter) => {
+      const { source, updatedAt } = filter.snapshot();
+      return { source, ids: [...filter.ids()].toSorted(), updatedAt };
+    });
+  const unionSize = () => new Set(freshFilters().flatMap((filter) => [...filter.ids()])).size;
   const warnExpiry = () => {
-    const { sources, fresh } = snapshot()
-    const expired = sources.filter(source => source.expired).map(source => source.source)
+    const { sources, fresh } = snapshot();
+    const expired = sources.filter((source) => source.expired).map((source) => source.source);
     // fresh === 0 is the caller's per-tick signal, not ours — see this factory's JSDoc.
-    if (expired.length === 0 || fresh === 0) return
+    if (expired.length === 0 || fresh === 0) return;
     deps.logger.warn('markets.source_expired', {
       chainId: deps.chainId,
       expired,
       maxAgeMs: deps.maxAgeMs,
       detail:
-        'markets source older than max age — excluded from the whitelist until a refresh lands'
-    })
-  }
+        'markets source older than max age — excluded from the whitelist until a refresh lands',
+    });
+  };
 
   return {
     current: () => listedAt(sources(), now(), deps.maxAgeMs),
     sources,
     refresh: async () => {
       await Promise.all(
-        deps.filters.map(async filter => {
-          const { error } = await tryCatch(filter.refresh())
+        deps.filters.map(async (filter) => {
+          const { error } = await tryCatch(filter.refresh());
           if (error) {
             deps.logger.warn('markets.refresh_failed', {
               chainId: deps.chainId,
-              source: filter.snapshot().source
-            })
+              source: filter.snapshot().source,
+            });
           }
-        })
-      )
-      const { sources, fresh } = snapshot()
+        }),
+      );
+      const { sources, fresh } = snapshot();
       deps.logger.info('markets.whitelist', {
         chainId: deps.chainId,
         markets: unionSize(),
         sources: sources.length,
-        fresh
-      })
-      warnExpiry()
+        fresh,
+      });
+      warnExpiry();
     },
-    snapshot
-  }
+    snapshot,
+  };
 }

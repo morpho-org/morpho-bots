@@ -1,9 +1,9 @@
-import type { KernelConfig, TxBid, TxPayload, Validator } from '@repo/kernel'
-import type { Hex, LocalAccount } from 'viem'
+import type { KernelConfig, TxBid, TxPayload, Validator } from '@repo/kernel';
+import type { Hex, LocalAccount } from 'viem';
 
-import { waitsAtCeiling } from '@repo/kernel'
-import { FakeChain, MemoryStore, startKernel } from '@repo/kernel/testing'
-import { mulDivDown } from '@repo/utils'
+import { waitsAtCeiling } from '@repo/kernel';
+import { FakeChain, MemoryStore, startKernel } from '@repo/kernel/testing';
+import { mulDivDown } from '@repo/utils';
 import {
   createPublicClient,
   custom,
@@ -13,16 +13,16 @@ import {
   keccak256,
   parseGwei,
   RpcError,
-  serializeTransaction
-} from 'viem'
-import { base } from 'viem/chains'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+  serializeTransaction,
+} from 'viem';
+import { base } from 'viem/chains';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import type { Signer } from '../src/signer'
+import type { Signer } from '../src/signer';
 
-import { blockTimeMs } from '../src/block-time'
-import { createKernelEffects, firstBid, gasLimitFor } from '../src/kernel-effects'
-import { NONCE_FILL_MAX_GAS } from '../src/policy'
+import { blockTimeMs } from '../src/block-time';
+import { createKernelEffects, firstBid, gasLimitFor } from '../src/kernel-effects';
+import { NONCE_FILL_MAX_GAS } from '../src/policy';
 
 const raw: Hex = serializeTransaction(
   {
@@ -34,42 +34,42 @@ const raw: Hex = serializeTransaction(
     value: 0n,
     gas: 21_000n,
     maxFeePerGas: 2n,
-    maxPriorityFeePerGas: 1n
+    maxPriorityFeePerGas: 1n,
   },
-  { r: '0x01', s: '0x01', yParity: 0 }
-)
+  { r: '0x01', s: '0x01', yParity: 0 },
+);
 
 const effectsBroadcasting = (failure: unknown) =>
   createKernelEffects({
     client: createPublicClient({ transport: http('http://127.0.0.1:1') }),
     signer: {
       account: { address: '0x0000000000000000000000000000000000000001' },
-      broadcastRaw: () => Promise.reject(failure)
+      broadcastRaw: () => Promise.reject(failure),
     } as unknown as Signer,
     maxFeePerGasWei: 1n,
     maxGasLimit: 1n,
-    materialize: () => Promise.reject(new Error('none'))
-  })
+    materialize: () => Promise.reject(new Error('none')),
+  });
 
-const guard = { signal: new AbortController().signal, mayAct: () => true }
+const guard = { signal: new AbortController().signal, mayAct: () => true };
 
 /** A JSON-RPC error as viem raises it from a node's answer. */
 const answer = (code: number, message: string) =>
   new RpcError(Object.assign(new Error(message), { details: message }), {
     code,
-    shortMessage: message
-  })
+    shortMessage: message,
+  });
 
 describe('kernel broadcasts', () => {
   it('reads only a node refusing to pool these bytes as rejected, whatever the error code says', async () => {
     for (const refusal of [
       'replacement transaction underpriced',
       'insufficient funds for gas * price + value',
-      'max fee per gas less than block base fee'
+      'max fee per gas less than block base fee',
     ])
       expect(await effectsBroadcasting(answer(-32000, refusal)).broadcast(raw, guard)).toBe(
-        'rejected'
-      )
+        'rejected',
+      );
     for (const ambiguous of [
       answer(-32000, 'nonce too low'),
       answer(-32000, 'AlreadyKnown'),
@@ -77,59 +77,59 @@ describe('kernel broadcasts', () => {
       answer(-32003, 'transaction rejected'),
       new InternalRpcError(new Error('upstream')),
       new HttpRequestError({ url: 'http://127.0.0.1:1', status: 502 }),
-      new TypeError('socket hang up')
+      new TypeError('socket hang up'),
     ])
-      expect(await effectsBroadcasting(ambiguous).broadcast(raw, guard)).toBe('unknown')
-  })
+      expect(await effectsBroadcasting(ambiguous).broadcast(raw, guard)).toBe('unknown');
+  });
 
   it('reads only the whole "already known" answer as accepted', async () => {
     expect(await effectsBroadcasting(answer(-32000, 'already known')).broadcast(raw, guard)).toBe(
-      'accepted'
-    )
+      'accepted',
+    );
     for (const misleading of [
       'nonce already known',
       'already known in a failed cache',
       'transaction already imported into failed cache',
-      `already known: ${'0x'.padEnd(66, '0')}`
+      `already known: ${'0x'.padEnd(66, '0')}`,
     ])
       expect(await effectsBroadcasting(answer(-32000, misleading)).broadcast(raw, guard)).toBe(
-        'unknown'
-      )
-  })
-})
+        'unknown',
+      );
+  });
+});
 
 describe('kernel signing', () => {
   it('asks the guard just before signing, and signs nothing it refuses', async () => {
-    const signTypedData = vi.fn(() => Promise.resolve('0x01'))
+    const signTypedData = vi.fn(() => Promise.resolve('0x01'));
     const effects = createKernelEffects({
       client: createPublicClient({ transport: http('http://127.0.0.1:1') }),
       signer: {
-        account: { address: '0x0000000000000000000000000000000000000001' }
+        account: { address: '0x0000000000000000000000000000000000000001' },
       } as unknown as Signer,
       typedSigner: { signTypedData } as unknown as LocalAccount,
       maxFeePerGasWei: 1n,
       maxGasLimit: 1n,
-      materialize: () => Promise.reject(new Error('none'))
-    })
+      materialize: () => Promise.reject(new Error('none')),
+    });
     const typed = {
       kind: 'typed' as const,
       domain: {},
       types: {},
       primaryType: 'Root',
-      message: {}
-    }
+      message: {},
+    };
     await expect(effects.signTyped(typed, { ...guard, mayAct: () => false })).rejects.toThrow(
-      'withdrawn'
-    )
-    expect(signTypedData).not.toHaveBeenCalled()
-    expect(await effects.signTyped(typed, guard)).toBe('0x01')
-  })
-})
+      'withdrawn',
+    );
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(await effects.signTyped(typed, guard)).toBe('0x01');
+  });
+});
 
 describe('kernel transaction signing', () => {
-  const GAS = 100n
-  const FROM = '0x0000000000000000000000000000000000000001'
-  const TO = '0x0000000000000000000000000000000000000002'
+  const GAS = 100n;
+  const FROM = '0x0000000000000000000000000000000000000001';
+  const TO = '0x0000000000000000000000000000000000000002';
 
   const signing = (
     maxFeePerGasWei = 1_000n,
@@ -137,29 +137,29 @@ describe('kernel transaction signing', () => {
     {
       maxGasLimit = 1_000n,
       baseFees = [10n],
-      rewards
+      rewards,
     }: {
-      maxGasLimit?: bigint
-      baseFees?: readonly bigint[]
-      rewards?: readonly bigint[] | 'fails' | 'stalls'
-    } = {}
+      maxGasLimit?: bigint;
+      baseFees?: readonly bigint[];
+      rewards?: readonly bigint[] | 'fails' | 'stalls';
+    } = {},
   ) => {
-    let baseFeeIndex = 0
-    const warnings: string[] = []
-    let historyReads = 0
+    let baseFeeIndex = 0;
+    const warnings: string[] = [];
+    let historyReads = 0;
     const feeHistory = () => {
-      historyReads += 1
-      if (rewards === 'stalls') return new Promise(() => {})
+      historyReads += 1;
+      if (rewards === 'stalls') return new Promise(() => {});
       if (rewards === undefined || rewards === 'fails')
-        return Promise.reject(new Error('eth_feeHistory unavailable'))
+        return Promise.reject(new Error('eth_feeHistory unavailable'));
       return Promise.resolve({
         oldestBlock: '0x1',
         baseFeePerGas: [...rewards, 0n].map(() => '0xa'),
         gasUsedRatio: rewards.map(() => 0.5),
-        reward: rewards.map(tip => [`0x${tip.toString(16)}`])
-      })
-    }
-    const sign = vi.fn<Signer['sign']>(async request => {
+        reward: rewards.map((tip) => [`0x${tip.toString(16)}`]),
+      });
+    };
+    const sign = vi.fn<Signer['sign']>(async (request) => {
       const signedRaw = serializeTransaction(
         {
           type: 'eip1559',
@@ -170,18 +170,18 @@ describe('kernel transaction signing', () => {
           value: request.value,
           gas: request.gas,
           maxFeePerGas: request.maxFeePerGas,
-          maxPriorityFeePerGas: request.maxPriorityFeePerGas
+          maxPriorityFeePerGas: request.maxPriorityFeePerGas,
         },
-        { r: '0x01', s: '0x01', yParity: 0 }
-      )
+        { r: '0x01', s: '0x01', yParity: 0 },
+      );
       return {
         nonce: request.nonce,
         txHash: '0xaa',
         raw: signedRaw,
-        gas: request.gas!
-      }
-    })
-    const broadcastRaw = vi.fn(() => Promise.resolve({}))
+        gas: request.gas!,
+      };
+    });
+    const broadcastRaw = vi.fn(() => Promise.resolve({}));
     const effects = createKernelEffects({
       client: createPublicClient({
         chain: base,
@@ -191,14 +191,14 @@ describe('kernel transaction signing', () => {
               ? Promise.resolve(`0x${estimatedGas.toString(16)}`)
               : method === 'eth_feeHistory'
                 ? feeHistory()
-                : Promise.reject(new Error(`unexpected ${method}`))
-        })
+                : Promise.reject(new Error(`unexpected ${method}`)),
+        }),
       }),
       signer: {
         account: { address: FROM },
         getBaseFee: () => Promise.resolve(baseFees[Math.min(baseFeeIndex++, baseFees.length - 1)]!),
         sign,
-        broadcastRaw
+        broadcastRaw,
       } as unknown as Signer,
       maxFeePerGasWei,
       maxGasLimit,
@@ -206,14 +206,14 @@ describe('kernel transaction signing', () => {
       logger: {
         debug: () => {},
         info: () => {},
-        warn: event => warnings.push(event),
-        error: () => {}
-      }
-    })
-    return { effects, sign, broadcastRaw, warnings, historyReads: () => historyReads }
-  }
+        warn: (event) => warnings.push(event),
+        error: () => {},
+      },
+    });
+    return { effects, sign, broadcastRaw, warnings, historyReads: () => historyReads };
+  };
 
-  const payload = { kind: 'tx' as const, to: TO, data: '0x', value: 0n }
+  const payload = { kind: 'tx' as const, to: TO, data: '0x', value: 0n };
   /** A step under a fee ceiling of 1,000 wei per gas, whose step cap is 889. */
   const bid = (overrides: Partial<TxBid> = {}): TxBid => ({
     nonce: 7,
@@ -221,42 +221,43 @@ describe('kernel transaction signing', () => {
     kind: 'step',
     fee: 500n * GAS,
     recoveryFee: 1_000n * NONCE_FILL_MAX_GAS,
-    ...overrides
-  })
-  const fill = (overrides: Partial<TxBid>) => bid({ kind: 'fill', fee: 1_000n * GAS, ...overrides })
+    ...overrides,
+  });
+  const fill = (overrides: Partial<TxBid>) =>
+    bid({ kind: 'fill', fee: 1_000n * GAS, ...overrides });
   const outbid = (maxFeePerGas: bigint, maxPriorityFeePerGas: bigint) => ({
     outbid: { maxFeePerGas, maxPriorityFeePerGas },
-    level: 2
-  })
+    level: 2,
+  });
 
   it("leaves the kernel's guard to the signer, which asks it only once it is about to sign", async () => {
-    const { effects, sign } = signing()
-    const mayAct = vi.fn(() => false)
-    let askedBeforeSigner = -1
-    sign.mockImplementation(request => {
-      askedBeforeSigner = mayAct.mock.calls.length
+    const { effects, sign } = signing();
+    const mayAct = vi.fn(() => false);
+    let askedBeforeSigner = -1;
+    sign.mockImplementation((request) => {
+      askedBeforeSigner = mayAct.mock.calls.length;
       return request.mayAct?.()
         ? Promise.resolve({ nonce: request.nonce, txHash: '0xaa', raw: '0xbb', gas: GAS })
-        : Promise.reject(new Error('withdrawn'))
-    })
-    await expect(effects.signTx(payload, bid(), { ...guard, mayAct })).rejects.toThrow('withdrawn')
-    expect(askedBeforeSigner).toBe(0)
-    expect(mayAct).toHaveBeenCalledOnce()
-  })
+        : Promise.reject(new Error('withdrawn'));
+    });
+    await expect(effects.signTx(payload, bid(), { ...guard, mayAct })).rejects.toThrow('withdrawn');
+    expect(askedBeforeSigner).toBe(0);
+    expect(mayAct).toHaveBeenCalledOnce();
+  });
 
   it('refuses to sign a payload carrying value', async () => {
-    const { effects, sign } = signing()
+    const { effects, sign } = signing();
     await expect(effects.signTx({ ...payload, value: 1n }, bid(), guard)).rejects.toThrow(
-      'the kernel signer sends no value'
-    )
-    expect(sign).not.toHaveBeenCalled()
-  })
+      'the kernel signer sends no value',
+    );
+    expect(sign).not.toHaveBeenCalled();
+  });
 
   it('bids a first candidate from the base fee and reports what it signed', async () => {
-    const { effects, sign } = signing()
+    const { effects, sign } = signing();
     expect(await effects.signTx(payload, bid(), guard)).toMatchObject({
-      bid: { maxFeePerGas: 145n, maxPriorityFeePerGas: 125n, gas: 120n }
-    })
+      bid: { maxFeePerGas: 145n, maxPriorityFeePerGas: 125n, gas: 120n },
+    });
     expect(sign.mock.calls.map(([request]) => request)).toStrictEqual([
       {
         to: TO,
@@ -266,181 +267,181 @@ describe('kernel transaction signing', () => {
         maxPriorityFeePerGas: 125n,
         nonce: 7,
         gas: 120n,
-        mayAct: expect.any(Function)
-      }
-    ])
-  })
+        mayAct: expect.any(Function),
+      },
+    ]);
+  });
 
   it('outbids the highest fees recorded at the nonce', async () => {
-    const { effects, sign } = signing()
-    await effects.signTx(payload, bid(outbid(22n, 2n)), guard)
+    const { effects, sign } = signing();
+    await effects.signTx(payload, bid(outbid(22n, 2n)), guard);
     expect(sign).toHaveBeenCalledWith(
-      expect.objectContaining({ maxFeePerGas: 24n, maxPriorityFeePerGas: 3n, nonce: 7 })
-    )
-  })
+      expect.objectContaining({ maxFeePerGas: 24n, maxPriorityFeePerGas: 3n, nonce: 7 }),
+    );
+  });
 
   it('stops a step one bump below the fee ceiling, where a fill can still outbid it', async () => {
-    const { effects, sign } = signing()
-    expect(await effects.signTx(payload, bid(outbid(889n, 2n)), guard)).toBe('capped')
-    expect(sign).not.toHaveBeenCalled()
-    await effects.signTx(payload, fill(outbid(889n, 2n)), guard)
-    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ maxFeePerGas: 1_000n }))
-  })
+    const { effects, sign } = signing();
+    expect(await effects.signTx(payload, bid(outbid(889n, 2n)), guard)).toBe('capped');
+    expect(sign).not.toHaveBeenCalled();
+    await effects.signTx(payload, fill(outbid(889n, 2n)), guard);
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ maxFeePerGas: 1_000n }));
+  });
 
   it('funds a replacement fill at the fee ceiling even when its estimate reaches the fill gas bound', async () => {
-    const { effects, sign } = signing(1_000n, NONCE_FILL_MAX_GAS)
-    const fillPayload = { ...payload, to: FROM }
+    const { effects, sign } = signing(1_000n, NONCE_FILL_MAX_GAS);
+    const fillPayload = { ...payload, to: FROM };
     await effects.signTx(
       fillPayload,
       fill({ ...outbid(889n, 2n), fee: 1_000n * NONCE_FILL_MAX_GAS }),
-      guard
-    )
+      guard,
+    );
     expect(sign).toHaveBeenCalledWith(
-      expect.objectContaining({ maxFeePerGas: 1_000n, gas: NONCE_FILL_MAX_GAS })
-    )
-  })
+      expect.objectContaining({ maxFeePerGas: 1_000n, gas: NONCE_FILL_MAX_GAS }),
+    );
+  });
 
   it('caps a fill at the fee ceiling', async () => {
-    const { effects, sign } = signing()
-    expect(await effects.signTx(payload, fill(outbid(1_000n, 2n)), guard)).toBe('capped')
-    expect(sign).not.toHaveBeenCalled()
-  })
+    const { effects, sign } = signing();
+    expect(await effects.signTx(payload, fill(outbid(1_000n, 2n)), guard)).toBe('capped');
+    expect(sign).not.toHaveBeenCalled();
+  });
 
   it('caps a replacement at its own spend bound', async () => {
-    const { effects, sign } = signing()
+    const { effects, sign } = signing();
     expect(await effects.signTx(payload, bid({ ...outbid(22n, 2n), fee: 22n * GAS }), guard)).toBe(
-      'capped'
-    )
-    expect(sign).not.toHaveBeenCalled()
-  })
+      'capped',
+    );
+    expect(sign).not.toHaveBeenCalled();
+  });
 
   it('clamps a first step bid under a high base fee to the step cap the recovery bound sets', async () => {
-    const { effects, sign } = signing(1_000n, GAS, { maxGasLimit: 1_000n, baseFees: [60n] })
-    await effects.signTx(payload, bid({ recoveryFee: 50n * NONCE_FILL_MAX_GAS }), guard)
+    const { effects, sign } = signing(1_000n, GAS, { maxGasLimit: 1_000n, baseFees: [60n] });
+    await effects.signTx(payload, bid({ recoveryFee: 50n * NONCE_FILL_MAX_GAS }), guard);
     expect(sign).toHaveBeenCalledWith(
-      expect.objectContaining({ maxFeePerGas: 45n, maxPriorityFeePerGas: 12n })
-    )
-  })
+      expect.objectContaining({ maxFeePerGas: 45n, maxPriorityFeePerGas: 12n }),
+    );
+  });
 
   it('caps optional headroom at the step cap when the base fee rises', async () => {
-    const { effects, sign } = signing(100n, GAS, { maxGasLimit: 1_000n, baseFees: [60n] })
-    await effects.signTx(payload, bid(outbid(22n, 2n)), guard)
+    const { effects, sign } = signing(100n, GAS, { maxGasLimit: 1_000n, baseFees: [60n] });
+    await effects.signTx(payload, bid(outbid(22n, 2n)), guard);
     expect(sign).toHaveBeenCalledWith(
-      expect.objectContaining({ maxFeePerGas: 89n, maxPriorityFeePerGas: 3n })
-    )
-  })
+      expect.objectContaining({ maxFeePerGas: 89n, maxPriorityFeePerGas: 3n }),
+    );
+  });
 
   it('pads estimated gas by 20% and caps that headroom at the candidate spend ceiling', async () => {
-    const { effects, sign } = signing()
-    await effects.signTx(payload, bid({ fee: 2_300n }), guard)
-    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: 100n, maxFeePerGas: 23n }))
-  })
+    const { effects, sign } = signing();
+    await effects.signTx(payload, bid({ fee: 2_300n }), guard);
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: 100n, maxFeePerGas: 23n }));
+  });
 
   it('signs the first bid firstBid prices, so a gate on its gas holds at the signer', async () => {
-    const estimatedGas = 100_000n
+    const estimatedGas = 100_000n;
     for (const { fee, maxGasLimit, gas } of [
       { fee: 2_520_000n, maxGasLimit: 1_000_000n, gas: 120_000n },
       { fee: 1_285_714n, maxGasLimit: 1_000_000n, gas: 107_142n },
-      { fee: 2_310_000n, maxGasLimit: 110_000n, gas: 110_000n }
+      { fee: 2_310_000n, maxGasLimit: 110_000n, gas: 110_000n },
     ]) {
       const expected = firstBid({
         fee,
         estimatedGas,
         baseFee: 7n,
         maxFeePerGas: 1_000n,
-        gasLimit: gasLimitFor(estimatedGas, maxGasLimit)
-      })
-      expect(expected.gas).toBe(gas)
-      const { effects } = signing(1_000n, estimatedGas, { maxGasLimit, baseFees: [7n] })
-      expect(await effects.signTx(payload, bid({ fee }), guard)).toMatchObject({ bid: expected })
+        gasLimit: gasLimitFor(estimatedGas, maxGasLimit),
+      });
+      expect(expected.gas).toBe(gas);
+      const { effects } = signing(1_000n, estimatedGas, { maxGasLimit, baseFees: [7n] });
+      expect(await effects.signTx(payload, bid({ fee }), guard)).toMatchObject({ bid: expected });
     }
-  })
+  });
 
   describe('the first tip', () => {
     const tipOf = async (rewards?: readonly bigint[] | 'fails') => {
-      const harness = signing(1_000n, GAS, { maxGasLimit: 1_000n, baseFees: [10n], rewards })
-      const signed = await harness.effects.signTx(payload, bid(), guard)
-      if (typeof signed === 'string') throw new Error(signed)
-      return { tip: signed.bid.maxPriorityFeePerGas, ...harness }
-    }
+      const harness = signing(1_000n, GAS, { maxGasLimit: 1_000n, baseFees: [10n], rewards });
+      const signed = await harness.effects.signTx(payload, bid(), guard);
+      if (typeof signed === 'string') throw new Error(signed);
+      return { tip: signed.bid.maxPriorityFeePerGas, ...harness };
+    };
 
     it("is the median of recent blocks' high-percentile tips, under the quarter of its cap", async () => {
-      expect((await tipOf([9n, 3n, 300n, 5n, 7n])).tip).toBe(7n)
-      expect((await tipOf([1_000n, 900n, 800n])).tip).toBe(125n)
-      expect((await tipOf([0n, 0n, 20n, 20n])).tip).toBe(10n)
-    })
+      expect((await tipOf([9n, 3n, 300n, 5n, 7n])).tip).toBe(7n);
+      expect((await tipOf([1_000n, 900n, 800n])).tip).toBe(125n);
+      expect((await tipOf([0n, 0n, 20n, 20n])).tip).toBe(10n);
+    });
 
     it('is at least 1 wei when recent blocks tipped nothing', async () => {
-      expect((await tipOf([0n, 0n, 0n])).tip).toBe(1n)
-    })
+      expect((await tipOf([0n, 0n, 0n])).tip).toBe(1n);
+    });
 
     it('falls back to a quarter of its cap, warning once, when the node serves no tips', async () => {
       for (const rewards of ['fails', []] as const) {
-        vi.spyOn(Date, 'now').mockReturnValue(0)
-        const { tip, effects, warnings, historyReads } = await tipOf(rewards)
-        expect(tip).toBe(125n)
-        const firstReads = historyReads()
-        vi.spyOn(Date, 'now').mockReturnValue(blockTimeMs(base.id))
-        await effects.signTx(payload, bid({ nonce: 8 }), guard)
-        expect(historyReads()).toBeGreaterThan(firstReads)
-        expect(warnings).toHaveLength(1)
-        vi.restoreAllMocks()
+        vi.spyOn(Date, 'now').mockReturnValue(0);
+        const { tip, effects, warnings, historyReads } = await tipOf(rewards);
+        expect(tip).toBe(125n);
+        const firstReads = historyReads();
+        vi.spyOn(Date, 'now').mockReturnValue(blockTimeMs(base.id));
+        await effects.signTx(payload, bid({ nonce: 8 }), guard);
+        expect(historyReads()).toBeGreaterThan(firstReads);
+        expect(warnings).toHaveLength(1);
+        vi.restoreAllMocks();
       }
-    })
+    });
 
     it('falls back to a quarter of its cap well before a bid deadline when fee history stalls', async () => {
-      vi.useFakeTimers()
+      vi.useFakeTimers();
       const { effects } = signing(1_000n, GAS, {
         maxGasLimit: 1_000n,
         baseFees: [10n],
-        rewards: 'stalls'
-      })
-      const signed = effects.signTx(payload, bid(), guard)
-      await vi.advanceTimersByTimeAsync(2_000)
-      expect(await signed).toMatchObject({ bid: { maxPriorityFeePerGas: 125n } })
-      vi.useRealTimers()
-    })
+        rewards: 'stalls',
+      });
+      const signed = effects.signTx(payload, bid(), guard);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await signed).toMatchObject({ bid: { maxPriorityFeePerGas: 125n } });
+      vi.useRealTimers();
+    });
 
     it('shares one read among first bids that wait on it together', async () => {
-      let clock = 0
-      vi.spyOn(Date, 'now').mockImplementation(() => (clock += blockTimeMs(base.id)))
+      let clock = 0;
+      vi.spyOn(Date, 'now').mockImplementation(() => (clock += blockTimeMs(base.id)));
       const { effects, historyReads } = signing(1_000n, GAS, {
         maxGasLimit: 1_000n,
         baseFees: [10n],
-        rewards: [5n]
-      })
-      await Promise.all([7, 8, 9].map(nonce => effects.signTx(payload, bid({ nonce }), guard)))
-      expect(historyReads()).toBe(1)
-      vi.restoreAllMocks()
-    })
+        rewards: [5n],
+      });
+      await Promise.all([7, 8, 9].map((nonce) => effects.signTx(payload, bid({ nonce }), guard)));
+      expect(historyReads()).toBe(1);
+      vi.restoreAllMocks();
+    });
 
     it('reads fee history at most once per block time', async () => {
-      vi.spyOn(Date, 'now').mockReturnValue(0)
-      const { effects, historyReads } = await tipOf([5n])
-      await effects.signTx(payload, bid({ nonce: 8 }), guard)
-      expect(historyReads()).toBe(1)
-      vi.spyOn(Date, 'now').mockReturnValue(blockTimeMs(base.id))
-      await effects.signTx(payload, bid({ nonce: 9 }), guard)
-      expect(historyReads()).toBe(2)
-      vi.restoreAllMocks()
-    })
-  })
+      vi.spyOn(Date, 'now').mockReturnValue(0);
+      const { effects, historyReads } = await tipOf([5n]);
+      await effects.signTx(payload, bid({ nonce: 8 }), guard);
+      expect(historyReads()).toBe(1);
+      vi.spyOn(Date, 'now').mockReturnValue(blockTimeMs(base.id));
+      await effects.signTx(payload, bid({ nonce: 9 }), guard);
+      expect(historyReads()).toBe(2);
+      vi.restoreAllMocks();
+    });
+  });
 
   it('re-bids a stuck first step under a 0.5 gwei ceiling', async () => {
-    const ceiling = parseGwei('0.5')
-    const { effects } = signing(ceiling)
-    const step = bid({ fee: ceiling * GAS, recoveryFee: ceiling * NONCE_FILL_MAX_GAS })
-    const first = await effects.signTx(payload, step, guard)
-    if (typeof first === 'string') throw new Error(`first bid ${first}`)
+    const ceiling = parseGwei('0.5');
+    const { effects } = signing(ceiling);
+    const step = bid({ fee: ceiling * GAS, recoveryFee: ceiling * NONCE_FILL_MAX_GAS });
+    const first = await effects.signTx(payload, step, guard);
+    if (typeof first === 'string') throw new Error(`first bid ${first}`);
     const rebid = await effects.signTx(
       payload,
       { ...step, ...outbid(first.bid.maxFeePerGas, first.bid.maxPriorityFeePerGas) },
-      guard
-    )
+      guard,
+    );
     expect(rebid).toMatchObject({
-      bid: { maxPriorityFeePerGas: mulDivDown(first.bid.maxPriorityFeePerGas, 1125n, 1000n) }
-    })
-  })
+      bid: { maxPriorityFeePerGas: mulDivDown(first.bid.maxPriorityFeePerGas, 1125n, 1000n) },
+    });
+  });
 
   it.each([
     { name: 'the signer policy', to: TO, estimatedGas: GAS, maxGasLimit: 110n, expected: 110n },
@@ -449,57 +450,57 @@ describe('kernel transaction signing', () => {
       to: FROM,
       estimatedGas: 90_000n,
       maxGasLimit: 1n,
-      expected: 100_000n
-    }
+      expected: 100_000n,
+    },
   ])('caps gas padding at $name limit', async ({ to, estimatedGas, maxGasLimit, expected }) => {
-    const { effects, sign } = signing(1_000n, estimatedGas, { maxGasLimit })
-    await effects.signTx({ ...payload, to }, bid({ fee: 500n * estimatedGas }), guard)
-    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: expected }))
-  })
+    const { effects, sign } = signing(1_000n, estimatedGas, { maxGasLimit });
+    await effects.signTx({ ...payload, to }, bid({ fee: 500n * estimatedGas }), guard);
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: expected }));
+  });
 
   it('keeps an estimate exactly at the signer policy gas limit', async () => {
-    const { effects, sign } = signing(1_000n, GAS, { maxGasLimit: GAS })
-    await effects.signTx(payload, bid(), guard)
-    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: GAS }))
-  })
+    const { effects, sign } = signing(1_000n, GAS, { maxGasLimit: GAS });
+    await effects.signTx(payload, bid(), guard);
+    expect(sign).toHaveBeenCalledWith(expect.objectContaining({ gas: GAS }));
+  });
 
   it.each([
     {
       name: 'the candidate fee rounds below one wei per gas',
       maxFeePerGasWei: 1_000n,
-      fee: GAS - 1n
+      fee: GAS - 1n,
     },
-    { name: 'the configured per-gas ceiling is zero', maxFeePerGasWei: 0n, fee: 1_000n * GAS }
+    { name: 'the configured per-gas ceiling is zero', maxFeePerGasWei: 0n, fee: 1_000n * GAS },
   ])('refuses to sign when $name', async ({ maxFeePerGasWei, fee }) => {
-    const { effects, sign } = signing(maxFeePerGasWei)
+    const { effects, sign } = signing(maxFeePerGasWei);
     await expect(effects.signTx(payload, bid({ fee }), guard)).rejects.toThrow(
-      'cannot fund a positive per-gas bid'
-    )
-    expect(sign).not.toHaveBeenCalled()
-  })
-})
+      'cannot fund a positive per-gas bid',
+    );
+    expect(sign).not.toHaveBeenCalled();
+  });
+});
 
 describe('kernel recovery under a base-fee spike', () => {
-  const GAS = 100n
-  const CEILING = 1_000n
-  const ACCOUNT = '0x0000000000000000000000000000000000000001'
-  const BOOK = '0x000000000000000000000000000000000000b00c'
-  const QUOTE = 'quote:1'
+  const GAS = 100n;
+  const CEILING = 1_000n;
+  const ACCOUNT = '0x0000000000000000000000000000000000000001';
+  const BOOK = '0x000000000000000000000000000000000000b00c';
+  const QUOTE = 'quote:1';
   const book = (op: 'publish' | 'cancel'): TxPayload => ({
     kind: 'tx',
     to: BOOK,
     data: op === 'publish' ? '0x01' : '0x02',
-    value: 0n
-  })
+    value: 0n,
+  });
   /** A book whose publish creates one quote at inclusion and whose cancel retires it. */
   const bookValidator: Validator = {
     id: 'book',
     version: 1,
-    claims: payload => payload.kind === 'tx' && payload.to === BOOK,
-    read: payload => {
-      const none = { ok: true as const, creates: [], exposes: [], carries: [], consumes: {} }
-      if (payload.kind !== 'tx') return { ok: false, reason: 'not a call' }
-      if (payload.data === '0x02') return { ...none, retires: [QUOTE] }
+    claims: (payload) => payload.kind === 'tx' && payload.to === BOOK,
+    read: (payload) => {
+      const none = { ok: true as const, creates: [], exposes: [], carries: [], consumes: {} };
+      if (payload.kind !== 'tx') return { ok: false, reason: 'not a call' };
+      if (payload.data === '0x02') return { ...none, retires: [QUOTE] };
       return {
         ...none,
         retires: [],
@@ -510,13 +511,13 @@ describe('kernel recovery under a base-fee spike', () => {
             resources: {},
             expiry: 1n << 60n,
             cap: 1n,
-            neutralizer: book('cancel')
-          }
-        ]
-      }
+            neutralizer: book('cancel'),
+          },
+        ],
+      };
     },
-    confirm: () => true
-  }
+    confirm: () => true,
+  };
   const config: KernelConfig = {
     chainId: 1,
     account: ACCOUNT,
@@ -534,20 +535,20 @@ describe('kernel recovery under a base-fee spike', () => {
     recoveryBoundMs: 60_000,
     revokeAfterStaleMs: 3_600_000,
     maxRecoveryAttempts: 3,
-    maxDispatchLagMs: 5_000
-  }
+    maxDispatchLagMs: 5_000,
+  };
   const until = async (done: () => boolean, what: string) => {
-    const deadline = Date.now() + 10_000
+    const deadline = Date.now() + 10_000;
     while (!done()) {
-      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-      await new Promise(resolve => setTimeout(resolve, 5))
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
     }
-  }
+  };
 
   it('spends no recovery attempt on a neutralizer a base-fee spike above the ceiling keeps from landing', async () => {
-    const chain = new FakeChain()
-    let baseFee = 1n
-    const refused: string[] = []
+    const chain = new FakeChain();
+    let baseFee = 1n;
+    const refused: string[] = [];
     const kit = createKernelEffects({
       client: createPublicClient({
         chain: base,
@@ -556,16 +557,16 @@ describe('kernel recovery under a base-fee spike', () => {
             request: ({ method }) =>
               method === 'eth_estimateGas'
                 ? Promise.resolve(`0x${GAS.toString(16)}`)
-                : Promise.reject(new Error(`unexpected ${method}`))
+                : Promise.reject(new Error(`unexpected ${method}`)),
           },
-          { retryCount: 0 }
-        )
+          { retryCount: 0 },
+        ),
       }),
       signer: {
         account: { address: ACCOUNT },
         getBaseFee: () => Promise.resolve(baseFee),
         sign: async (request: Parameters<Signer['sign']>[0]) => {
-          if (!request.mayAct()) throw new Error('withdrawn')
+          if (!request.mayAct()) throw new Error('withdrawn');
           const signedRaw = serializeTransaction(
             {
               type: 'eip1559',
@@ -576,22 +577,22 @@ describe('kernel recovery under a base-fee spike', () => {
               value: request.value,
               gas: request.gas,
               maxFeePerGas: request.maxFeePerGas,
-              maxPriorityFeePerGas: request.maxPriorityFeePerGas
+              maxPriorityFeePerGas: request.maxPriorityFeePerGas,
             },
-            { r: '0x01', s: '0x01', yParity: 0 }
-          )
-          return { nonce: request.nonce, txHash: keccak256(signedRaw), raw: signedRaw, gas: GAS }
+            { r: '0x01', s: '0x01', yParity: 0 },
+          );
+          return { nonce: request.nonce, txHash: keccak256(signedRaw), raw: signedRaw, gas: GAS };
         },
         broadcastRaw: (signedRaw: Hex) => {
-          refused.push(signedRaw)
-          return Promise.reject(answer(-32000, 'max fee per gas less than block base fee'))
-        }
+          refused.push(signedRaw);
+          return Promise.reject(answer(-32000, 'max fee per gas less than block base fee'));
+        },
       } as unknown as Signer,
       maxFeePerGasWei: CEILING,
       maxGasLimit: 1_000n,
-      materialize: () => Promise.reject(new Error('none'))
-    })
-    const cancels = (payload: TxPayload) => payload.data === '0x02'
+      materialize: () => Promise.reject(new Error('none')),
+    });
+    const cancels = (payload: TxPayload) => payload.data === '0x02';
     const { runner, nodes } = await startKernel({
       config,
       store: new MemoryStore(),
@@ -605,41 +606,41 @@ describe('kernel recovery under a base-fee spike', () => {
         broadcast: (signedRaw, guard) =>
           signedRaw.startsWith('0x02')
             ? kit.broadcast(signedRaw, guard)
-            : chain.effects.broadcast(signedRaw, guard)
+            : chain.effects.broadcast(signedRaw, guard),
       },
       enrollment: 'enrolling',
       pollMs: 5,
       effectTimeoutMs: 1_000,
       reorgDepth: 16,
       onError: () => {},
-      now: () => 0
-    })
+      now: () => 0,
+    });
     onTestFinished(async () => {
-      chain.mining(false)
-      await runner.abandon()
-    })
-    const state = () => runner.read(nodes.state)!
+      chain.mining(false);
+      await runner.abandon();
+    });
+    const state = () => runner.read(nodes.state)!;
     const atCeiling = () =>
-      Object.values(state().nonces).some(record => waitsAtCeiling(state(), record))
-    chain.mining(true, { blockMs: 10 })
-    await until(() => state().lifecycle.kind === 'running', 'running')
+      Object.values(state().nonces).some((record) => waitsAtCeiling(state(), record));
+    chain.mining(true, { blockMs: 10 });
+    await until(() => state().lifecycle.kind === 'running', 'running');
     runner.push(nodes.requests as never, {
       type: 'Submit',
       plan: {
         intentId: 'q',
         steps: [{ kind: 'tx', payload: book('publish') }],
         notAfter: 1_000_000,
-        basisBlock: 0
-      }
-    })
-    await until(() => state().entries[QUOTE]?.state === 'live', 'a live quote')
-    baseFee = 10n * CEILING
-    runner.push(nodes.requests, { type: 'Stop' })
-    await until(atCeiling, 'a wait at the fee ceiling')
-    const waitingFrom = chain.height
-    await until(() => chain.height >= waitingFrom + 4 * config.stuckBlocks, 'more heads')
-    expect(refused.length).toBeGreaterThan(1)
-    expect(state().entries[QUOTE]).toMatchObject({ recoveryAttempts: 1, exhausted: false })
-    expect(atCeiling()).toBe(true)
-  }, 15_000)
-})
+        basisBlock: 0,
+      },
+    });
+    await until(() => state().entries[QUOTE]?.state === 'live', 'a live quote');
+    baseFee = 10n * CEILING;
+    runner.push(nodes.requests, { type: 'Stop' });
+    await until(atCeiling, 'a wait at the fee ceiling');
+    const waitingFrom = chain.height;
+    await until(() => chain.height >= waitingFrom + 4 * config.stuckBlocks, 'more heads');
+    expect(refused.length).toBeGreaterThan(1);
+    expect(state().entries[QUOTE]).toMatchObject({ recoveryAttempts: 1, exhausted: false });
+    expect(atCeiling()).toBe(true);
+  }, 15_000);
+});

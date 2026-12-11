@@ -1,4 +1,4 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
 import {
   bytesToHex,
@@ -13,21 +13,21 @@ import {
   numberToHex,
   size,
   sliceHex,
-  maxUint128
-} from 'viem'
+  maxUint128,
+} from 'viem';
 
-import type { blueBuyCallbackBuild } from '../../config/supported-chains.utils'
-import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap'
+import type { blueBuyCallbackBuild } from '../../config/supported-chains.utils';
+import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap';
 
-import { hasInvalidOwnedBootstrapLadderSpread } from '../../domain/intentional-overlap'
-import { ProviderResponseError } from '../../errors'
+import { hasInvalidOwnedBootstrapLadderSpread } from '../../domain/intentional-overlap';
+import { ProviderResponseError } from '../../errors';
 
-export const PAGE_SIZE = 100
-export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000
+export const PAGE_SIZE = 100;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 // Per-chain ratifier runtime hashes live in config/supported-chains.utils.ts, beside the chain's
 // Midnight addresses, because the ratifier runtime embeds its immutable Midnight target.
 const invalidProviderValue = (message: string) =>
-  new ProviderResponseError('provider', 'decode', message)
+  new ProviderResponseError('provider', 'decode', message);
 /**
  * Validates an unknown provider response as a record.
  * @param value - Provider value to validate.
@@ -37,10 +37,10 @@ const invalidProviderValue = (message: string) =>
  */
 export const objectValue = (value: unknown, label: string): Record<string, unknown> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw invalidProviderValue(`${label} must be an object`)
+    throw invalidProviderValue(`${label} must be an object`);
   }
-  return value as Record<string, unknown>
-}
+  return value as Record<string, unknown>;
+};
 
 /**
  * Validates an unknown provider value as an array.
@@ -50,9 +50,9 @@ export const objectValue = (value: unknown, label: string): Record<string, unkno
  * @throws When the provider value is not an array.
  */
 const arrayValue = (value: unknown, label: string) => {
-  if (!Array.isArray(value)) throw invalidProviderValue(`${label} must be an array`)
-  return value
-}
+  if (!Array.isArray(value)) throw invalidProviderValue(`${label} must be an array`);
+  return value;
+};
 
 /**
  * Validates and checksum-normalizes a provider address with viem.
@@ -63,10 +63,10 @@ const arrayValue = (value: unknown, label: string) => {
  */
 export const addressValue = (value: unknown, label: string) => {
   if (typeof value !== 'string' || !isAddress(value)) {
-    throw invalidProviderValue(`${label} must be an address`)
+    throw invalidProviderValue(`${label} must be an address`);
   }
-  return getAddress(value)
-}
+  return getAddress(value);
+};
 
 /**
  * Validates a strict bytes32 provider value with viem.
@@ -77,17 +77,17 @@ export const addressValue = (value: unknown, label: string) => {
  */
 const bytes32Value = (value: unknown, label: string): Hex => {
   if (typeof value !== 'string' || !isHex(value, { strict: true }) || size(value) !== 32) {
-    throw invalidProviderValue(`${label} must be a 32-byte hex value`)
+    throw invalidProviderValue(`${label} must be a 32-byte hex value`);
   }
-  return bytesToHex(hexToBytes(value))
-}
+  return bytesToHex(hexToBytes(value));
+};
 
 const integerValue = (value: unknown, label: string) => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
-    throw invalidProviderValue(`${label} must be a safe integer`)
+    throw invalidProviderValue(`${label} must be a safe integer`);
   }
-  return value
-}
+  return value;
+};
 
 /**
  * Validates an unknown provider response as bigint.
@@ -97,14 +97,14 @@ const integerValue = (value: unknown, label: string) => {
  * @throws When the provider value is not bigint.
  */
 export const bigintValue = (value: unknown, label: string) => {
-  if (typeof value !== 'bigint') throw invalidProviderValue(`${label} must be a bigint`)
-  return value
-}
+  if (typeof value !== 'bigint') throw invalidProviderValue(`${label} must be a bigint`);
+  return value;
+};
 
 const booleanValue = (value: unknown, label: string) => {
-  if (typeof value !== 'boolean') throw invalidProviderValue(`${label} must be a boolean`)
-  return value
-}
+  if (typeof value !== 'boolean') throw invalidProviderValue(`${label} must be a boolean`);
+  return value;
+};
 
 /**
  * Parses the subset of a Midnight `toMarket` response required by setup checking.
@@ -113,16 +113,16 @@ const booleanValue = (value: unknown, label: string) => {
  * @throws When decoded fields do not match the expected ABI value types.
  */
 export const marketFromContract = (value: unknown) => {
-  const market = objectValue(value, 'Midnight.toMarket response')
+  const market = objectValue(value, 'Midnight.toMarket response');
   // midnight-sdk MarketParams requires non-empty collateral params; V0 setup identity checks do not,
   // so the minimal local projection preserves valid zero-collateral market responses.
   return {
     chainId: bigintValue(market.chainId, 'market.chainId'),
     midnight: addressValue(market.midnight, 'market.midnight'),
     loanToken: addressValue(market.loanToken, 'market.loanToken'),
-    maturity: bigintValue(market.maturity, 'market.maturity')
-  }
-}
+    maturity: bigintValue(market.maturity, 'market.maturity'),
+  };
+};
 
 /**
  * Projects the terms a maker borrows under from a `Midnight.toMarket` response.
@@ -132,27 +132,31 @@ export const marketFromContract = (value: unknown) => {
  * @throws When the response or any collateral entry is malformed.
  */
 export const borrowTermsFromContract = (value: unknown) => {
-  const market = objectValue(value, 'Midnight.toMarket response')
-  const loanToken = addressValue(market.loanToken, 'market.loanToken')
-  const slots = arrayValue(market.collateralParams, 'market.collateralParams').map(item => {
-    const slot = objectValue(item, 'market.collateralParams item')
+  const market = objectValue(value, 'Midnight.toMarket response');
+  const loanToken = addressValue(market.loanToken, 'market.loanToken');
+  const slots = arrayValue(market.collateralParams, 'market.collateralParams').map((item) => {
+    const slot = objectValue(item, 'market.collateralParams item');
     return {
       token: addressValue(slot.token, 'collateral token'),
       lltv: bigintValue(slot.lltv, 'collateral lltv'),
-      oracle: addressValue(slot.oracle, 'collateral oracle')
-    }
-  })
-  const index = slots.findIndex(slot => isAddressEqual(slot.token, loanToken))
+      oracle: addressValue(slot.oracle, 'collateral oracle'),
+    };
+  });
+  const index = slots.findIndex((slot) => isAddressEqual(slot.token, loanToken));
   return {
     ...(index === -1
       ? {}
       : {
-          loanSlot: { index: BigInt(index), lltv: slots[index]!.lltv, oracle: slots[index]!.oracle }
+          loanSlot: {
+            index: BigInt(index),
+            lltv: slots[index]!.lltv,
+            oracle: slots[index]!.oracle,
+          },
         }),
     enterGate: addressValue(market.enterGate, 'market.enterGate'),
-    maturity: bigintValue(market.maturity, 'market.maturity')
-  }
-}
+    maturity: bigintValue(market.maturity, 'market.maturity'),
+  };
+};
 
 /**
  * Extracts canonical market rows from the documented markets endpoint.
@@ -167,38 +171,38 @@ export const borrowTermsFromContract = (value: unknown) => {
  * excludes past maturities even when specific IDs are requested.
  */
 export const apiMarkets = (value: unknown, chainId: number) => {
-  const response = objectValue(value, 'Morpho API markets response')
-  return arrayValue(response.data, 'Morpho API markets data').flatMap(item => {
-    const market = objectValue(item, 'Morpho API market')
-    const rowChainId = integerValue(market.chain_id, 'market chain_id')
-    if (rowChainId !== chainId) return []
+  const response = objectValue(value, 'Morpho API markets response');
+  return arrayValue(response.data, 'Morpho API markets data').flatMap((item) => {
+    const market = objectValue(item, 'Morpho API market');
+    const rowChainId = integerValue(market.chain_id, 'market chain_id');
+    if (rowChainId !== chainId) return [];
     return [
       {
         id: bytes32Value(market.market_id, 'market_id'),
         listed: booleanValue(market.listed, 'market listed flag'),
         loanToken: addressValue(market.loan_token, 'market loan_token'),
-        maturity: BigInt(integerValue(market.maturity, 'market maturity'))
-      }
-    ]
-  })
-}
+        maturity: BigInt(integerValue(market.maturity, 'market maturity')),
+      },
+    ];
+  });
+};
 
 type OverlapOwnership = {
-  bootstrapBuyGroupIds?: ReadonlySet<Hex>
-  ladderSellGroupIds?: ReadonlySet<Hex>
-}
+  bootstrapBuyGroupIds?: ReadonlySet<Hex>;
+  ladderSellGroupIds?: ReadonlySet<Hex>;
+};
 
-type SetupOffer = Readonly<{ marketId: Hex; group: Hex; buy: boolean; tick: bigint }>
+type SetupOffer = Readonly<{ marketId: Hex; group: Hex; buy: boolean; tick: bigint }>;
 
 const ownedOverlapRole = (offer: SetupOffer, ownership: OverlapOwnership) => {
   if (offer.buy && ownership.bootstrapBuyGroupIds?.has(offer.group)) {
-    return 'bootstrap-buy' as const
+    return 'bootstrap-buy' as const;
   }
   if (!offer.buy && ownership.ladderSellGroupIds?.has(offer.group)) {
-    return 'ladder-sell' as const
+    return 'ladder-sell' as const;
   }
-  return undefined
-}
+  return undefined;
+};
 
 /**
  * Detects every active market whose maker buy and sell ticks cross.
@@ -208,25 +212,25 @@ const ownedOverlapRole = (offer: SetupOffer, ownership: OverlapOwnership) => {
  */
 export const invertedMarketIds = (
   offers: readonly SetupOffer[],
-  ownership: OverlapOwnership = {}
+  ownership: OverlapOwnership = {},
 ) => {
-  const offersByMarket = new Map<Hex, OwnedOverlapBookOffer[]>()
+  const offersByMarket = new Map<Hex, OwnedOverlapBookOffer[]>();
   for (const offer of offers) {
-    const overlapOwner = ownedOverlapRole(offer, ownership)
+    const overlapOwner = ownedOverlapRole(offer, ownership);
     const projected = {
       marketId: offer.marketId,
       buy: offer.buy,
       tick: offer.tick,
-      ...(overlapOwner === undefined ? {} : { overlapOwner })
-    }
-    const marketOffers = offersByMarket.get(offer.marketId)
-    if (marketOffers) marketOffers.push(projected)
-    else offersByMarket.set(offer.marketId, [projected])
+      ...(overlapOwner === undefined ? {} : { overlapOwner }),
+    };
+    const marketOffers = offersByMarket.get(offer.marketId);
+    if (marketOffers) marketOffers.push(projected);
+    else offersByMarket.set(offer.marketId, [projected]);
   }
   return [...offersByMarket]
     .filter(([, marketOffers]) => hasInvalidOwnedBootstrapLadderSpread(marketOffers))
-    .map(([marketId]) => marketId)
-}
+    .map(([marketId]) => marketId);
+};
 
 /**
  * Validates a protocol position balance at the setup provider boundary.
@@ -237,13 +241,13 @@ export const invertedMarketIds = (
  */
 export const uint128Value = (value: unknown, operation: string) => {
   if (typeof value !== 'bigint' || value < 0n || value > maxUint128) {
-    throw new ProviderResponseError('rpc', operation, `${operation} response must be a uint128`)
+    throw new ProviderResponseError('rpc', operation, `${operation} response must be a uint128`);
   }
-  return value
-}
+  return value;
+};
 
-const IMMUTABLE_WORD_BYTES = 32
-const ADDRESS_BYTES = 20
+const IMMUTABLE_WORD_BYTES = 32;
+const ADDRESS_BYTES = 20;
 
 /**
  * Reads the immutables a `BlueBuyCallback` embeds in its runtime code.
@@ -255,25 +259,25 @@ const ADDRESS_BYTES = 20
  */
 export const blueBuyCallbackImmutables = (
   code: Hex,
-  build: ReturnType<typeof blueBuyCallbackBuild>
+  build: ReturnType<typeof blueBuyCallbackBuild>,
 ) => {
-  if (size(code) !== build.size) return undefined
-  const masked = hexToBytes(code)
+  if (size(code) !== build.size) return undefined;
+  const masked = hexToBytes(code);
   for (const offset of Object.values(build.immutableOffsets).flat()) {
-    masked.fill(0, offset, offset + IMMUTABLE_WORD_BYTES)
+    masked.fill(0, offset, offset + IMMUTABLE_WORD_BYTES);
   }
-  if (keccak256(masked) !== build.maskedRuntimeHash) return undefined
+  if (keccak256(masked) !== build.maskedRuntimeHash) return undefined;
   const immutable = (offsets: readonly number[]) => {
     const values = new Set(
-      offsets.map(offset => hexToBigInt(sliceHex(code, offset, offset + IMMUTABLE_WORD_BYTES)))
-    )
-    const [value] = values
+      offsets.map((offset) => hexToBigInt(sliceHex(code, offset, offset + IMMUTABLE_WORD_BYTES))),
+    );
+    const [value] = values;
     return values.size === 1 && value !== undefined && value <= maxUint160
       ? getAddress(numberToHex(value, { size: ADDRESS_BYTES }))
-      : undefined
-  }
-  const owner = immutable(build.immutableOffsets.owner)
-  const midnight = immutable(build.immutableOffsets.midnight)
-  const blue = immutable(build.immutableOffsets.blue)
-  return owner && midnight && blue ? { owner, midnight, blue } : undefined
-}
+      : undefined;
+  };
+  const owner = immutable(build.immutableOffsets.owner);
+  const midnight = immutable(build.immutableOffsets.midnight);
+  const blue = immutable(build.immutableOffsets.blue);
+  return owner && midnight && blue ? { owner, midnight, blue } : undefined;
+};

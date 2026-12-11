@@ -1,157 +1,157 @@
-import { execFileSync } from 'node:child_process'
-import { globSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process';
+import { globSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
 
 // ADR-2026-11-14: Bun installs and runs scripts, Node runs the code, dependency scripts are denied.
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
-const read = (file: string) => readFileSync(join(repoRoot, file), 'utf8')
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file: string) => readFileSync(join(repoRoot, file), 'utf8');
 const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: repoRoot, encoding: 'utf8' })
   .split('\0')
-  .filter(Boolean)
+  .filter(Boolean);
 
 interface Manifest {
-  name: string
-  scripts?: Record<string, string>
-  trustedDependencies?: string[]
-  workspaces?: { packages: string[]; catalog: Record<string, string> }
-  [field: string]: unknown
+  name: string;
+  scripts?: Record<string, string>;
+  trustedDependencies?: string[];
+  workspaces?: { packages: string[]; catalog: Record<string, string> };
+  [field: string]: unknown;
 }
-const manifest = (dir: string) => JSON.parse(read(join(dir, 'package.json'))) as Manifest
-const root = manifest('')
-const bunfig = read('bunfig.toml')
+const manifest = (dir: string) => JSON.parse(read(join(dir, 'package.json'))) as Manifest;
+const root = manifest('');
+const bunfig = read('bunfig.toml');
 const lockfilePackages = Object.values(
   (
     JSON.parse(read('bun.lock').replace(/,(\s*[}\]])/g, '$1')) as {
-      packages: Record<string, [string]>
+      packages: Record<string, [string]>;
     }
-  ).packages
-).map(([spec]) => spec)
+  ).packages,
+).map(([spec]) => spec);
 
 /** The value of `key` in `bunfig.toml`'s `[section]`, or `undefined`. */
 const setting = (section: string, key: string) =>
   new RegExp(`^${key} = (.+)$`, 'm').exec(
-    bunfig.split(/^\[/m).find(block => block.startsWith(`${section}]`)) ?? ''
-  )?.[1]
+    bunfig.split(/^\[/m).find((block) => block.startsWith(`${section}]`)) ?? '',
+  )?.[1];
 
-const dockerfiles = tracked.filter(file => /^bots\/[^/]+\/Dockerfile$/.test(file))
+const dockerfiles = tracked.filter((file) => /^bots\/[^/]+\/Dockerfile$/.test(file));
 const finalStage = (file: string) =>
   read(file)
     .split(/^FROM /m)
-    .at(-1) ?? ''
+    .at(-1) ?? '';
 
 describe('dependency lifecycle scripts', () => {
   it('trusts exactly esbuild', () => {
-    expect(root.trustedDependencies).toEqual(['esbuild'])
-  })
-})
+    expect(root.trustedDependencies).toEqual(['esbuild']);
+  });
+});
 
 describe('install hardening', () => {
   it('holds new releases for three days, in seconds', () => {
-    expect(setting('install', 'minimumReleaseAge')).toBe('259200')
-  })
+    expect(setting('install', 'minimumReleaseAge')).toBe('259200');
+  });
 
   it('excludes every first-party package in the lockfile by exact name', () => {
     const firstParty = [
       ...new Set(
         lockfilePackages
-          .filter(spec => spec.startsWith('@morpho-org/') && !spec.includes('@workspace:'))
-          .map(spec => spec.slice(0, spec.lastIndexOf('@')))
-      )
-    ].toSorted()
-    const excludes = /minimumReleaseAgeExcludes = \[([^\]]*)\]/.exec(bunfig)?.[1] ?? ''
+          .filter((spec) => spec.startsWith('@morpho-org/') && !spec.includes('@workspace:'))
+          .map((spec) => spec.slice(0, spec.lastIndexOf('@'))),
+      ),
+    ].toSorted();
+    const excludes = /minimumReleaseAgeExcludes = \[([^\]]*)\]/.exec(bunfig)?.[1] ?? '';
     expect([...excludes.matchAll(/"([^"]+)"/g)].map(([, name]) => name).toSorted()).toEqual(
-      firstParty
-    )
-  })
+      firstParty,
+    );
+  });
 
   it('saves exact versions', () => {
-    expect(setting('install', 'exact')).toBe('true')
-  })
+    expect(setting('install', 'exact')).toBe('true');
+  });
 
   it('installs from a frozen lockfile in CI and images', () => {
     const installers = tracked.filter(
-      file => /^\.github\/.*\.ya?ml$/.test(file) || dockerfiles.includes(file)
-    )
-    const installs = installers.flatMap(file =>
+      (file) => /^\.github\/.*\.ya?ml$/.test(file) || dockerfiles.includes(file),
+    );
+    const installs = installers.flatMap((file) =>
       read(file)
         .split('\n')
-        .filter(line => /\bbun install\b/.test(line) && !line.trimStart().startsWith('#'))
-        .map(line => ({ file, line: line.trim() }))
-    )
-    expect(installs.length).toBeGreaterThan(0)
-    expect(installs.filter(({ line }) => !line.includes('--frozen-lockfile'))).toEqual([])
-  })
+        .filter((line) => /\bbun install\b/.test(line) && !line.trimStart().startsWith('#'))
+        .map((line) => ({ file, line: line.trim() })),
+    );
+    expect(installs.length).toBeGreaterThan(0);
+    expect(installs.filter(({ line }) => !line.includes('--frozen-lockfile'))).toEqual([]);
+  });
 
   it('checks fresh Docker installs before building and skips their cached layers on release', () => {
     for (const file of dockerfiles) {
-      const dockerfile = read(file).replace(/\\\r?\n[ \t]*/g, ' ')
-      const install = /^RUN\b.*\bbun install\b.*$/m.exec(dockerfile)?.[0]
-      expect(dockerfile, file).toContain(' .github/actions/setup/check-install.mjs ')
+      const dockerfile = read(file).replace(/\\\r?\n[ \t]*/g, ' ');
+      const install = /^RUN\b.*\bbun install\b.*$/m.exec(dockerfile)?.[0];
+      expect(dockerfile, file).toContain(' .github/actions/setup/check-install.mjs ');
       expect(install, file).toMatch(
-        /\b(\w+)="\$\(mktemp -d\)"\s+&&\s+BUN_INSTALL_CACHE_DIR="\$\1"\s+bun install\b/
-      )
+        /\b(\w+)="\$\(mktemp -d\)"\s+&&\s+BUN_INSTALL_CACHE_DIR="\$\1"\s+bun install\b/,
+      );
       expect(install, file).toMatch(
-        /\bbun install\b[^&|;]* --ignore-scripts\b[^&|;]*&&\s+node\s+\.github\/actions\/setup\/check-install\.mjs\s*(?:&&|$)/
-      )
-      expect(install, file).not.toMatch(/[|;]/)
+        /\bbun install\b[^&|;]* --ignore-scripts\b[^&|;]*&&\s+node\s+\.github\/actions\/setup\/check-install\.mjs\s*(?:&&|$)/,
+      );
+      expect(install, file).not.toMatch(/[|;]/);
     }
-    expect(read('.dockerignore')).toMatch(/^\*\*\/node_modules$/m)
+    expect(read('.dockerignore')).toMatch(/^\*\*\/node_modules$/m);
     if (tracked.includes('.github/workflows/publish-liquidation-ecr.yml')) {
       expect(read('.github/workflows/publish-liquidation-ecr.yml')).toContain(
-        '--no-cache-filter build'
-      )
+        '--no-cache-filter build',
+      );
     }
-    const dockerhub = tracked.find(file => file.endsWith('/publish-quoter-bot-dockerhub.yml'))
-    if (dockerhub) expect(read(dockerhub)).toContain('no-cache-filters: build')
-  })
+    const dockerhub = tracked.find((file) => file.endsWith('/publish-quoter-bot-dockerhub.yml'));
+    if (dockerhub) expect(read(dockerhub)).toContain('no-cache-filters: build');
+  });
 
   it('leaves no pnpm or npm configuration', () => {
     expect(
-      tracked.filter(file =>
-        ['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'].includes(file.split('/').at(-1) ?? '')
-      )
-    ).toEqual([])
-  })
-})
+      tracked.filter((file) =>
+        ['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'].includes(file.split('/').at(-1) ?? ''),
+      ),
+    ).toEqual([]);
+  });
+});
 
 describe('Bun is never a runtime', () => {
   it('uses no Bun APIs in TypeScript code', () => {
     const uses = tracked
-      .filter(file => /\.(ts|tsx|mts|cts)$/.test(file))
-      .filter(file =>
+      .filter((file) => /\.(ts|tsx|mts|cts)$/.test(file))
+      .filter((file) =>
         read(file)
           .split('\n')
-          .filter(line => !/^\s*(\/\/|\*|\/\*)/.test(line))
-          .some(line => /\bBun\.\w|(from |import\(|require\()['"]bun(:\w+)?['"]/.test(line))
-      )
-    expect(uses).toEqual([])
-  })
+          .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+          .some((line) => /\bBun\.\w|(from |import\(|require\()['"]bun(:\w+)?['"]/.test(line)),
+      );
+    expect(uses).toEqual([]);
+  });
 
   it('never aliases node to bun in scripts and never loads .env files', () => {
-    expect(setting('run', 'bun')).toBe('false')
-    expect(/^env = false$/m.test(bunfig.split(/^\[/m)[0] ?? '')).toBe(true)
-  })
+    expect(setting('run', 'bun')).toBe('false');
+    expect(/^env = false$/m.test(bunfig.split(/^\[/m)[0] ?? '')).toBe(true);
+  });
 
   it('keeps Bun out of every image final stage', () => {
-    expect(dockerfiles.length).toBeGreaterThan(0)
-    expect(dockerfiles.filter(file => /\bbun\b/i.test(finalStage(file)))).toEqual([])
-  })
-})
+    expect(dockerfiles.length).toBeGreaterThan(0);
+    expect(dockerfiles.filter((file) => /\bbun\b/i.test(finalStage(file)))).toEqual([]);
+  });
+});
 
 describe('images', () => {
-  const nvmrc = read('.nvmrc').trim()
+  const nvmrc = read('.nvmrc').trim();
 
   it('run as the unprivileged node user', () => {
-    const rootImages = dockerfiles.filter(file => {
-      const stage = finalStage(file)
-      const user = stage.lastIndexOf('\nUSER node\n')
-      return user === -1 || user > stage.indexOf('\nCMD ')
-    })
-    expect(rootImages).toEqual([])
-  })
+    const rootImages = dockerfiles.filter((file) => {
+      const stage = finalStage(file);
+      const user = stage.lastIndexOf('\nUSER node\n');
+      return user === -1 || user > stage.indexOf('\nCMD ');
+    });
+    expect(rootImages).toEqual([]);
+  });
 
   it('ship without npm, npx or corepack', () => {
     const bundled = [
@@ -159,69 +159,69 @@ describe('images', () => {
       '/usr/local/lib/node_modules/corepack',
       '/usr/local/bin/npm',
       '/usr/local/bin/npx',
-      '/usr/local/bin/corepack'
-    ]
+      '/usr/local/bin/corepack',
+    ];
     for (const file of dockerfiles) {
-      const stage = finalStage(file).replace(/\\\r?\n[ \t]*/g, ' ')
-      const run = /^RUN\b.*\brm -r\b.*$/m.exec(stage)?.[0] ?? ''
+      const stage = finalStage(file).replace(/\\\r?\n[ \t]*/g, ' ');
+      const run = /^RUN\b.*\brm -r\b.*$/m.exec(stage)?.[0] ?? '';
       const removal = run
         .split('&&')
-        .map(command => command.trim())
-        .find(command => /^(\S*\/)?rm -r /.test(command))
-      expect(run, file).not.toMatch(/[|;]/)
-      expect(removal?.split(/\s+/).slice(2), file).toEqual(bundled)
+        .map((command) => command.trim())
+        .find((command) => /^(\S*\/)?rm -r /.test(command));
+      expect(run, file).not.toMatch(/[|;]/);
+      expect(removal?.split(/\s+/).slice(2), file).toEqual(bundled);
     }
-  })
+  });
 
   it('use the Node version in .nvmrc', () => {
-    const tags = dockerfiles.flatMap(file =>
-      [...read(file).matchAll(/^FROM node:(\S+)/gm)].map(([, tag]) => ({ file, tag }))
-    )
-    expect(tags.length).toBeGreaterThan(0)
-    expect(tags.filter(({ tag }) => !tag.startsWith(`${nvmrc}-`) && tag !== nvmrc)).toEqual([])
-  })
-})
+    const tags = dockerfiles.flatMap((file) =>
+      [...read(file).matchAll(/^FROM node:(\S+)/gm)].map(([, tag]) => ({ file, tag })),
+    );
+    expect(tags.length).toBeGreaterThan(0);
+    expect(tags.filter(({ tag }) => !tag.startsWith(`${nvmrc}-`) && tag !== nvmrc)).toEqual([]);
+  });
+});
 
 it('pins solc exactly', () => {
-  expect(root.workspaces?.catalog.solc).toMatch(/^\d+\.\d+\.\d+$/)
-})
+  expect(root.workspaces?.catalog.solc).toMatch(/^\d+\.\d+\.\d+$/);
+});
 
 describe('bot build scripts', () => {
-  const dirs = (root.workspaces?.packages ?? []).flatMap(pattern =>
-    globSync(`${pattern}/package.json`, { cwd: repoRoot }).map(file => dirname(file))
-  )
-  const byName = new Map(dirs.map(dir => [manifest(dir).name, manifest(dir)]))
+  const dirs = (root.workspaces?.packages ?? []).flatMap((pattern) =>
+    globSync(`${pattern}/package.json`, { cwd: repoRoot }).map((file) => dirname(file)),
+  );
+  const byName = new Map(dirs.map((dir) => [manifest(dir).name, manifest(dir)]));
   const workspaceDependencies = (member: Manifest) =>
     ['dependencies', 'devDependencies']
-      .flatMap(field => Object.entries((member[field] ?? {}) as Record<string, string>))
+      .flatMap((field) => Object.entries((member[field] ?? {}) as Record<string, string>))
       .filter(([, specifier]) => specifier.startsWith('workspace:'))
-      .map(([name]) => name)
+      .map(([name]) => name);
   const closure = (name: string, seen = new Set<string>()): Set<string> => {
     for (const dependency of workspaceDependencies(byName.get(name) as Manifest)) {
-      if (!seen.has(dependency)) closure(dependency, seen.add(dependency))
+      if (!seen.has(dependency)) closure(dependency, seen.add(dependency));
     }
-    return seen
-  }
+    return seen;
+  };
 
   // Bun has no "this package and its dependencies" filter and orders a filtered run by direct
   // dependencies only, so each self-build first builds the dependencies that have a build script.
-  it.each(dirs.filter(dir => dir.startsWith('bots/')))(
+  it.each(dirs.filter((dir) => dir.startsWith('bots/')))(
     '%s builds exactly its workspace dependencies that have a build script first',
-    dir => {
-      const { name, scripts = {} } = manifest(dir)
+    (dir) => {
+      const { name, scripts = {} } = manifest(dir);
       const expected = [...closure(name)]
-        .filter(dependency => byName.get(dependency)?.scripts?.build)
-        .toSorted()
-      const selfBuilds = Object.values(scripts).filter(script =>
-        /(^|&& )bun run build\b/.test(script)
-      )
-      expect(selfBuilds.length).toBeGreaterThan(0)
+        .filter((dependency) => byName.get(dependency)?.scripts?.build)
+        .toSorted();
+      const selfBuilds = Object.values(scripts).filter((script) =>
+        /(^|&& )bun run build\b/.test(script),
+      );
+      expect(selfBuilds.length).toBeGreaterThan(0);
       for (const script of selfBuilds) {
-        const before = script.slice(0, script.search(/(^|&& )bun run build\b/))
+        const before = script.slice(0, script.search(/(^|&& )bun run build\b/));
         expect(
-          [...before.matchAll(/bun run --filter (\S+) build\b/g)].map(([, f]) => f).toSorted()
-        ).toEqual(expected)
+          [...before.matchAll(/bun run --filter (\S+) build\b/g)].map(([, f]) => f).toSorted(),
+        ).toEqual(expected);
       }
-    }
-  )
-})
+    },
+  );
+});

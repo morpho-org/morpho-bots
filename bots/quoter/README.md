@@ -562,8 +562,8 @@ those SDKs read themselves. “Raw assets” means the loan token's smallest uni
 | Environment variable                | YAML key                              | Requirement and behavior                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `CHAIN_ID`                          | `chain.id`                            | Required. Must be `1` (Ethereum mainnet) or `8453` (Base); all protocol, token, market, and transaction operations run on the selected chain.                                                                                                                                                                                                                                                                                                          |
-| `RPC_URL`                           | `chain.rpcUrl`                        | Required. Current-state JSON-RPC endpoint for the configured chain, used for blocks, balances, allowances, positions, contract reads, simulation, transaction submission, and receipts.                                                                                                                                                                                                                                                                |
-| `REFERENCE_RPC_URL`                 | `chain.archiveRpcUrl`                 | Required when the selected command has an active `variable_rate_avg` target. Archive-capable JSON-RPC endpoint for the configured chain, used to read the reference Morpho Blue Market at historical blocks. It must retain state for at least `REFERENCE_LOOKBACK_SECONDS`.                                                                                                                                                                           |
+| `RPC_URL`                           | `chain.rpcUrl`                        | Required unless [`RPC_PROVIDERS`](../../packages/kit/RPC-SOURCES.md) selects named sources. Current-state JSON-RPC endpoint for blocks, balances, allowances, positions, contract reads, simulation, transaction submission, and receipts.                                                                                                                                                                                                             |
+| `REFERENCE_RPC_URL`                 | `chain.archiveRpcUrl`                 | Required when an active `variable_rate_avg` target has no [`REFERENCE_RPC_PROVIDERS`](../../packages/kit/RPC-SOURCES.md#named-provider-mode). Archive-capable JSON-RPC endpoint used to read the reference Morpho Blue Market at historical blocks. It must retain state for at least `REFERENCE_LOOKBACK_SECONDS`.                                                                                                                                    |
 | `MAKER_ADDRESS`                     | `identity.makerAddress`               | Required. Funded principal retained as every offer maker and Midnight `onBehalf` value. It must match a local or keystore signer and differ from an AWS signer.                                                                                                                                                                                                                                                                                        |
 | `KEY_STORAGE_METHOD`                | `identity.keyStorageMethod`           | Optional only for backward-compatible `MAKER_PRIVATE_KEY` use; otherwise `private-key`, `keystore`, or `aws`. Exactly one effective source is required in write mode. Read-only mode keeps this method and drops every other signer setting.                                                                                                                                                                                                           |
 | `MAKER_PRIVATE_KEY`                 | `identity.makerPrivateKey`            | Local private-key source. Must be a 0x-prefixed 32-byte secp256k1 key. `--private-key` overrides config. Never include it in committed configuration or logs.                                                                                                                                                                                                                                                                                          |
@@ -652,7 +652,10 @@ rename or removal; adding an optional field is not breaking. Nested `status: "fa
 values, and a `kernel.stopped` whose `outcome` is not `clean`, are emitted at error level.
 Unexpected failures include only a sanitized `errorName`; private keys, RPC/API credentials, signed
 or raw transaction payloads, provider payloads, and untrusted raw error messages are never added to
-observability records.
+observability records. Only `ConfigValidationError` and `NamedRpcSourceConfigError` emit
+`bot.failed` with `reason: "configuration"`. A configuration-file read or parse failure
+(`ConfigFileError`) or a missing ladder at startup (`LadderConfigurationError`) goes through
+`bot.unexpected-error` instead.
 
 The `live.*` lines (`live.graph`, `live.flow`, `live.record`, `live.snapshot`, `live.gap`) are the
 live log (`declareLiveLog` in `@repo/kit`), shipped through the same logger: the graph's nodes and
@@ -1705,11 +1708,11 @@ Before the deploy, update dashboards, alerts and standard-output consumers for w
 - The standard-output records `bootstrap.transaction-submitted`, `ladder.transaction-submitted` and
   `readonly.make` are gone; `cycle.completed` and `kernel.notice` carry what they reported.
 
-### Rolling back past `midnight-offers@5`
+### Rolling back past `midnight-offers@6`
 
-This version records the groups it publishes under validator `midnight-offers@5`, which accepts
-ledgers from `@2`, `@3` and `@4`. An earlier release registers `midnight-offers@4` and accepts only
-`@2` and `@3`, and the kernel refuses at startup a ledger holding a version no validator accepts
+This version records the groups it publishes under validator `midnight-offers@6`, which accepts
+ledgers from `@2` to `@5`. An earlier release registers `midnight-offers@5` or older and does not
+accept `@6`, and the kernel refuses at startup a ledger holding a version no validator accepts
 ([kernel SPEC §9.1](../../framework/kernel/SPEC.md#91-contract), "Versioning"). An earlier release
 cannot start on a ledger that still holds an entry this version wrote. To roll back one chain:
 

@@ -56,7 +56,8 @@ edited by hand.
 ## Configuration
 
 - `CHAIN_ID` — required, currently `8453`.
-- `RPC_URL` — required. `RPC_URL_FALLBACK` is optional.
+- `RPC_URL` — required unless [`RPC_PROVIDERS`](../../packages/kit/RPC-SOURCES.md) selects named sources.
+  `RPC_URL_FALLBACK` is optional in URL-compatible mode.
 - `READONLY` — optional; `true`/`1` enables simulation-only mode, while absent/`false`/`0` selects
   write mode. Other values are rejected.
 - `RESOLVER_ADDRESS` — optional deterministic deployment override. Startup refuses a resolver whose

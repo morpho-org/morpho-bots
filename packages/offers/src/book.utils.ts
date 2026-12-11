@@ -1,16 +1,16 @@
-import type { Hex } from 'viem'
+import type { Hex } from 'viem';
 
 /** One live or prospective maker offer projected onto the shared book model. */
 export type BookOffer = {
   /** Owning offer-group ID when known; prospective offers may omit it. */
-  groupId?: Hex
+  groupId?: Hex;
   /** Canonical bytes32 market ID the offer quotes. */
-  marketId: Hex
+  marketId: Hex;
   /** `true` for a buy offer, `false` for a sell. */
-  buy: boolean
+  buy: boolean;
   /** Exact protocol tick of the offer. */
-  tick: bigint
-}
+  tick: bigint;
+};
 
 /**
  * Batches prospective offers into the retained maker book for one market.
@@ -20,16 +20,16 @@ export type BookOffer = {
  * @remarks Pure projection: retained offers keep their identity and order; no offer is mutated.
  */
 export const batchProspectiveBook = (parameters: {
-  marketId: Hex
-  replacedGroupIds: ReadonlySet<Hex>
-  book: readonly BookOffer[]
-  prospective: readonly BookOffer[]
+  marketId: Hex;
+  replacedGroupIds: ReadonlySet<Hex>;
+  book: readonly BookOffer[];
+  prospective: readonly BookOffer[];
 }) =>
   [...parameters.book, ...parameters.prospective].filter(
-    offer =>
+    (offer) =>
       offer.marketId === parameters.marketId &&
-      (offer.groupId === undefined || !parameters.replacedGroupIds.has(offer.groupId))
-  )
+      (offer.groupId === undefined || !parameters.replacedGroupIds.has(offer.groupId)),
+  );
 
 /**
  * Detects a crossed book: any buy tick at or above the lowest sell tick.
@@ -37,14 +37,14 @@ export const batchProspectiveBook = (parameters: {
  * @returns `true` when the book has a negative or zero spread; `false` when a side is empty.
  */
 export const hasNegativeSpread = (offers: readonly Pick<BookOffer, 'buy' | 'tick'>[]) => {
-  const buys = offers.filter(offer => offer.buy).map(offer => offer.tick)
-  const sells = offers.filter(offer => !offer.buy).map(offer => offer.tick)
-  if (buys.length === 0 || sells.length === 0) return false
+  const buys = offers.filter((offer) => offer.buy).map((offer) => offer.tick);
+  const sells = offers.filter((offer) => !offer.buy).map((offer) => offer.tick);
+  if (buys.length === 0 || sells.length === 0) return false;
 
-  const highestBuy = buys.reduce((highest, tick) => (tick > highest ? tick : highest))
-  const lowestSell = sells.reduce((lowest, tick) => (tick < lowest ? tick : lowest))
-  return highestBuy >= lowestSell
-}
+  const highestBuy = buys.reduce((highest, tick) => (tick > highest ? tick : highest));
+  const lowestSell = sells.reduce((lowest, tick) => (tick < lowest ? tick : lowest));
+  return highestBuy >= lowestSell;
+};
 
 /**
  * Detects every market whose combined maker book is crossed.
@@ -54,29 +54,29 @@ export const hasNegativeSpread = (offers: readonly Pick<BookOffer, 'buy' | 'tick
  * @remarks Single pass over the offers; markets missing a side are never reported.
  */
 export const crossedMarketIds = (
-  offers: readonly Pick<BookOffer, 'marketId' | 'buy' | 'tick'>[]
+  offers: readonly Pick<BookOffer, 'marketId' | 'buy' | 'tick'>[],
 ) => {
-  const extremes = new Map<Hex, { highestBuy?: bigint; lowestSell?: bigint }>()
+  const extremes = new Map<Hex, { highestBuy?: bigint; lowestSell?: bigint }>();
   for (const offer of offers) {
-    const market = extremes.get(offer.marketId) ?? {}
+    const market = extremes.get(offer.marketId) ?? {};
     if (offer.buy) {
       market.highestBuy =
         market.highestBuy === undefined || offer.tick > market.highestBuy
           ? offer.tick
-          : market.highestBuy
+          : market.highestBuy;
     } else {
       market.lowestSell =
         market.lowestSell === undefined || offer.tick < market.lowestSell
           ? offer.tick
-          : market.lowestSell
+          : market.lowestSell;
     }
-    extremes.set(offer.marketId, market)
+    extremes.set(offer.marketId, market);
   }
   return [...extremes].flatMap(([marketId, market]) =>
     market.highestBuy !== undefined &&
     market.lowestSell !== undefined &&
     market.highestBuy >= market.lowestSell
       ? [marketId]
-      : []
-  )
-}
+      : [],
+  );
+};

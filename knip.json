@@ -5,7 +5,8 @@
   "ignore": ["deploy/betterstack/**", "deploy/*/betterstack/**"],
   "workspaces": {
     ".": {
-      "ignoreDependencies": ["tsx", "@morpho-org/lint-config"]
+      "entry": ["oxfmt.config.mts"],
+      "ignoreDependencies": ["tsx"]
     },
     "packages/typescript-config": {},
     "packages/utils": {},

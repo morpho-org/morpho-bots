@@ -1,7 +1,7 @@
 // Match Morpho's upstream deployless-batch reader: dense result realignment and the `declined`
 // contract are pinned there.
 
-import { arrayifiedAbi, omit, policy } from '@morpho-org/viem-dlc'
+import { arrayifiedAbi, omit, policy } from '@morpho-org/viem-dlc';
 import {
   type Abi,
   type AbiFunction,
@@ -16,25 +16,25 @@ import {
   getAbiItem,
   type Hex,
   type GetAbiItemParameters,
-  type Transport
-} from 'viem'
-import { readContract } from 'viem/actions'
-import { formatAbiItem } from 'viem/utils'
+  type Transport,
+} from 'viem';
+import { readContract } from 'viem/actions';
+import { formatAbiItem } from 'viem/utils';
 
-import type { Id } from '../types/index'
+import type { Id } from '../types/index';
 
 export type BatchLensTransportParameters = {
   'viem-dlc-cache': {
-    ttl?: number
-    delta?: number
-  }
+    ttl?: number;
+    delta?: number;
+  };
   'viem-dlc-deployless': {
-    ttl?: undefined
-    delta?: undefined
-  }
-}
+    ttl?: undefined;
+    delta?: undefined;
+  };
+};
 
-export type BatchLensTransportType = Id<keyof BatchLensTransportParameters>
+export type BatchLensTransportType = Id<keyof BatchLensTransportParameters>;
 
 /**
  * Stable per-pair key for a batch-lens result map. `id` widens to {@link Hex} so both a market id
@@ -44,14 +44,14 @@ export type BatchLensTransportType = Id<keyof BatchLensTransportParameters>
  * `docs/CONVENTIONS.md`), which is why both halves are lowercased here rather than at each call site.
  */
 export function lensKey(id: Hex, borrower: Address): string {
-  return `${id.toLowerCase()}:${borrower.toLowerCase()}`
+  return `${id.toLowerCase()}:${borrower.toLowerCase()}`;
 }
 
 export type BatchLensClientParameters<client extends Client<Transport<BatchLensTransportType>>> =
-  BatchLensTransportParameters[client['transport']['type']]
+  BatchLensTransportParameters[client['transport']['type']];
 
-type Batch = NonNullable<Parameters<typeof policy>[0]['batch']>
-type BatchGas = NonNullable<Batch['gas']>
+type Batch = NonNullable<Parameters<typeof policy>[0]['batch']>;
+type BatchGas = NonNullable<Batch['gas']>;
 
 /**
  * Per-lens gas model, optionally overridden per chain. Omit it until real traffic has been
@@ -60,9 +60,9 @@ type BatchGas = NonNullable<Batch['gas']>
  * is ignored silently, in favour of packing by bytes alone. Populate from the viem-dlc wide event's
  * `fixed_gas` / `item_gas_avg` / `item_gas_stddev`, never guess.
  */
-type BatchGasConfig = { default?: BatchGas; overrides?: Record<number, BatchGas> }
+type BatchGasConfig = { default?: BatchGas; overrides?: Record<number, BatchGas> };
 
-type BatchLensFunctionMutability = 'pure' | 'view'
+type BatchLensFunctionMutability = 'pure' | 'view';
 
 /**
  * Names of the `view`/`pure` functions in `abi` that take one parameter and return one value —
@@ -81,20 +81,20 @@ type BatchLensFunctionName<abi extends Abi> = ContractFunctionName<
     : Extract<
         abi[number],
         {
-          type: 'function'
-          stateMutability: BatchLensFunctionMutability
-          inputs: readonly [AbiParameter]
-          outputs: readonly [AbiParameter]
+          type: 'function';
+          stateMutability: BatchLensFunctionMutability;
+          inputs: readonly [AbiParameter];
+          outputs: readonly [AbiParameter];
         }
-      >['name'])
+      >['name']);
 
 /** The lens function's single parameter: one batch element. */
 type BatchLensInputElement<abi extends Abi, functionName extends BatchLensFunctionName<abi>> =
   ContractFunctionArgs<abi, BatchLensFunctionMutability, functionName> extends readonly [
-    infer input
+    infer input,
   ]
     ? input
-    : never
+    : never;
 
 /**
  * The lens function's args as `ContractFunctionArgs` will accept them — the single-element tuple
@@ -104,7 +104,7 @@ type BatchLensInputElement<abi extends Abi, functionName extends BatchLensFuncti
 type BatchLensFunctionArgs<
   abi extends Abi,
   functionName extends BatchLensFunctionName<abi>,
-  inputElement
+  inputElement,
 > =
   readonly [inputElement] extends ContractFunctionArgs<
     abi,
@@ -112,19 +112,19 @@ type BatchLensFunctionArgs<
     functionName
   >
     ? readonly [inputElement]
-    : never
+    : never;
 
 /** The lens function's single return value: one batch element's result. */
 type BatchLensOutputElement<
   abi extends Abi,
   functionName extends BatchLensFunctionName<abi>,
-  inputElement
+  inputElement,
 > = ContractFunctionReturnType<
   abi,
   BatchLensFunctionMutability,
   functionName,
   BatchLensFunctionArgs<abi, functionName, inputElement>
->
+>;
 
 /**
  * What to do with elements the envelope could not serve. `'throw'` keeps the result dense, one
@@ -135,22 +135,22 @@ type BatchLensOutputElement<
  * constraints or a transient outage. If you need affirmation of a revert, use a `try` block +
  * sentinel in Solidity.
  */
-export type DeclinedElementPolicy = 'omit' | 'throw'
+export type DeclinedElementPolicy = 'omit' | 'throw';
 
 /** Like `ReadContractParameters`, but tailored to batch lenses. */
 type ReadDeploylessBatchLensParameters<
   abi extends Abi,
   functionName extends BatchLensFunctionName<abi>,
   inputElement,
-  transportType extends BatchLensTransportType = BatchLensTransportType
+  transportType extends BatchLensTransportType = BatchLensTransportType,
 > = Omit<ContractFunctionParameters<abi, BatchLensFunctionMutability, functionName>, 'args'> &
   Pick<CallParameters, 'blockNumber' | 'blockOverrides' | 'blockTag'> &
   Required<Pick<CallParameters, 'factory' | 'factoryData'>> & {
     /** One entry per element; each becomes its own per-item call inside the envelope. */
-    args: readonly inputElement[]
-    declined?: DeclinedElementPolicy
-    batch?: Omit<Batch, 'gas'> & { gas?: BatchGasConfig }
-  } & BatchLensTransportParameters[transportType]
+    args: readonly inputElement[];
+    declined?: DeclinedElementPolicy;
+    batch?: Omit<Batch, 'gas'> & { gas?: BatchGasConfig };
+  } & BatchLensTransportParameters[transportType];
 
 type ReadDeploylessBatchLensParams<
   abi extends Abi,
@@ -158,13 +158,13 @@ type ReadDeploylessBatchLensParams<
   I extends BatchLensInputElement<abi, functionName>,
   K,
   V,
-  transportType extends BatchLensTransportType
+  transportType extends BatchLensTransportType,
 > = {
-  client: Client<Transport<transportType>>
-  parameters: ReadDeploylessBatchLensParameters<abi, functionName, I, transportType>
-  key: (input: I) => K
-  value: (input: I, output: BatchLensOutputElement<abi, functionName, I>) => V
-}
+  client: Client<Transport<transportType>>;
+  parameters: ReadDeploylessBatchLensParameters<abi, functionName, I, transportType>;
+  key: (input: I) => K;
+  value: (input: I, output: BatchLensOutputElement<abi, functionName, I>) => V;
+};
 
 /**
  * Read a per-item deployless lens across many elements in as few `eth_call`s as viem-dlc can
@@ -186,56 +186,56 @@ export async function readDeploylessBatchLens<
   I extends BatchLensInputElement<abi, functionName>,
   K,
   V,
-  transportType extends BatchLensTransportType = BatchLensTransportType
+  transportType extends BatchLensTransportType = BatchLensTransportType,
 >({
   client,
   parameters,
   key,
-  value
+  value,
 }: ReadDeploylessBatchLensParams<abi, functionName, I, K, V, transportType>): Promise<Map<K, V>> {
-  const { ttl, delta, batch, args, declined = 'throw', ...rest } = parameters
+  const { ttl, delta, batch, args, declined = 'throw', ...rest } = parameters;
 
-  if (args.length === 0) return new Map()
+  if (args.length === 0) return new Map();
 
   const lookup: GetAbiItemParameters = {
     abi: parameters.abi,
     name: parameters.functionName,
-    args: [args[0]]
-  }
-  const abiItem = getAbiItem(lookup) as AbiFunction
-  const humanReadableAbiItem = formatAbiItem(abiItem)
+    args: [args[0]],
+  };
+  const abiItem = getAbiItem(lookup) as AbiFunction;
+  const humanReadableAbiItem = formatAbiItem(abiItem);
 
   if (abiItem.inputs.length !== 1) {
     throw new Error(
-      `readBatchLens requires function that takes a single arg, got ${humanReadableAbiItem}.`
-    )
+      `readBatchLens requires function that takes a single arg, got ${humanReadableAbiItem}.`,
+    );
   }
   if (abiItem.outputs.length !== 1) {
     throw new Error(
-      `readBatchLens requires function that returns a single value, got ${humanReadableAbiItem}.`
-    )
+      `readBatchLens requires function that returns a single value, got ${humanReadableAbiItem}.`,
+    );
   }
 
   // `f(T[]) returns (U[] results, uint256[] skipped)` — the shape the envelope answers in. It is
   // never deployed; the envelope decodes the array and calls `f(T)` per element.
-  const wireAbiItem = arrayifiedAbi(abiItem)
+  const wireAbiItem = arrayifiedAbi(abiItem);
 
-  const gas = resolveBatchGas(batch?.gas, client.chain?.id)
+  const gas = resolveBatchGas(batch?.gas, client.chain?.id);
   // State overrides carry the chunk outside initcode, so request size and gas bound it.
   // If the provider ignores overrides, refetch that range under the chain's initcode limit.
   const lensBatch = {
     compress: false as const,
     envelope: 'override' as const,
     ...omit(batch ?? {}, ['gas']),
-    gas
-  }
+    gas,
+  };
 
   // `wireAbiItem` is derived at runtime, so viem has no literal ABI to infer from and types this
   // call `never`. The annotation restates the outputs `ArrayifiedAbi` declares for it:
   // `(U[] results, uint256[] skipped)`.
   const [outputs, skipped]: [
     outputs: readonly BatchLensOutputElement<abi, functionName, I>[],
-    skipped: readonly bigint[]
+    skipped: readonly bigint[],
   ] = await readContract(client, {
     ...omit(rest, ['abi']),
     abi: [wireAbiItem],
@@ -247,51 +247,51 @@ export async function readDeploylessBatchLens<
             ? {
                 blobKey: `${rest.address}.${humanReadableAbiItem}`,
                 ttl,
-                delta
+                delta,
               }
             : undefined,
         batch: lensBatch,
-        abi: wireAbiItem
-      })
-    ]
-  })
+        abi: wireAbiItem,
+      }),
+    ],
+  });
 
   if (!Array.isArray(outputs) || !Array.isArray(skipped)) {
     throw new Error(
-      `readBatchLens received malformed output from ${rest.address}.${humanReadableAbiItem}`
-    )
+      `readBatchLens received malformed output from ${rest.address}.${humanReadableAbiItem}`,
+    );
   }
   if (declined === 'throw' && skipped.length > 0) {
     throw new Error(
-      `readBatchLens declined ${skipped.length}/${args.length} elements of ${rest.address}.${humanReadableAbiItem}`
-    )
+      `readBatchLens declined ${skipped.length}/${args.length} elements of ${rest.address}.${humanReadableAbiItem}`,
+    );
   }
 
   // `outputs` is dense — one entry per element the envelope did not decline — so it is consumed in
   // order against the elements that survived, not indexed by position in `args`.
-  const declinedIndices = new Set(skipped.map(Number))
+  const declinedIndices = new Set(skipped.map(Number));
   const servedCountMismatch = () =>
     new Error(
-      `readBatchLens received ${outputs.length} results for ${args.length - declinedIndices.size} served elements of ${rest.address}.${humanReadableAbiItem}`
-    )
+      `readBatchLens received ${outputs.length} results for ${args.length - declinedIndices.size} served elements of ${rest.address}.${humanReadableAbiItem}`,
+    );
 
-  const out = new Map<K, V>()
-  let served = 0
+  const out = new Map<K, V>();
+  let served = 0;
   for (const [i, input] of args.entries()) {
-    if (declinedIndices.has(i)) continue
-    const output = outputs[served++]
-    if (output === undefined) throw servedCountMismatch()
-    out.set(key(input), value(input, output))
+    if (declinedIndices.has(i)) continue;
+    const output = outputs[served++];
+    if (output === undefined) throw servedCountMismatch();
+    out.set(key(input), value(input, output));
   }
-  if (served !== outputs.length) throw servedCountMismatch()
-  return out
+  if (served !== outputs.length) throw servedCountMismatch();
+  return out;
 }
 
 function resolveBatchGas(
   gas: BatchGasConfig | undefined,
-  chainId: number | undefined
+  chainId: number | undefined,
 ): BatchGas | undefined {
-  if (gas === undefined) return undefined
-  if (chainId !== undefined && gas.overrides?.[chainId]) return gas.overrides[chainId]
-  return gas.default
+  if (gas === undefined) return undefined;
+  if (chainId !== undefined && gas.overrides?.[chainId]) return gas.overrides[chainId];
+  return gas.default;
 }

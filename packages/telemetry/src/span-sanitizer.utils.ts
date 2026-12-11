@@ -1,20 +1,20 @@
-import type { SpanProcessor } from '@opentelemetry/sdk-trace-node'
+import type { SpanProcessor } from '@opentelemetry/sdk-trace-node';
 
-type EndedSpan = Parameters<SpanProcessor['onEnd']>[0]
+type EndedSpan = Parameters<SpanProcessor['onEnd']>[0];
 
 const sanitizeEndedSpan = (span: EndedSpan) => {
-  const events = span.events as { name: string }[]
+  const events = span.events as { name: string }[];
   for (let index = events.length - 1; index >= 0; index -= 1) {
-    if (events[index]?.name === 'exception') events.splice(index, 1)
+    if (events[index]?.name === 'exception') events.splice(index, 1);
   }
   if (span.status.message !== undefined) {
-    ;(span as { status: EndedSpan['status'] }).status = { code: span.status.code }
+    (span as { status: EndedSpan['status'] }).status = { code: span.status.code };
   }
-  const attributes = span.attributes as Record<string, unknown> | undefined
+  const attributes = span.attributes as Record<string, unknown> | undefined;
   if (attributes?.['http.url'] !== undefined) {
-    attributes['http.url'] = attributes['url.full'] ?? '[redacted]'
+    attributes['http.url'] = attributes['url.full'] ?? '[redacted]';
   }
-}
+};
 
 /**
  * Wraps a span processor so no free-form error text can reach the exporter.
@@ -31,9 +31,9 @@ const sanitizeEndedSpan = (span: EndedSpan) => {
 export const withSpanSanitizer = (processor: SpanProcessor): SpanProcessor => ({
   forceFlush: () => processor.forceFlush(),
   onStart: (span, parentContext) => processor.onStart(span, parentContext),
-  onEnd: span => {
-    sanitizeEndedSpan(span)
-    processor.onEnd(span)
+  onEnd: (span) => {
+    sanitizeEndedSpan(span);
+    processor.onEnd(span);
   },
-  shutdown: () => processor.shutdown()
-})
+  shutdown: () => processor.shutdown(),
+});

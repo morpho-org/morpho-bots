@@ -1,11 +1,11 @@
-import type { BatchLensTransportType } from '@repo/utils'
-import type { Address, Client, Hex, Transport } from 'viem'
+import type { BatchLensTransportType } from '@repo/utils';
+import type { Address, Client, Hex, Transport } from 'viem';
 
-import { blockTagAt } from '@repo/kit'
-import { lensKey, readDeploylessBatchLens } from '@repo/utils'
-import { sol } from 'soltag'
+import { blockTagAt } from '@repo/kit';
+import { lensKey, readDeploylessBatchLens } from '@repo/utils';
+import { sol } from 'soltag';
 
-import type { Market } from '../execution/encode-call'
+import type { Market } from '../execution/encode-call';
 
 // A caller-supplied block hash pins all chunks. `toMarket(id)` returns the committed Market,
 // so sizing and the eventual call don't have to trust an offchain struct.
@@ -173,12 +173,12 @@ contract MidnightLiquidationLens {
     }
   }
 }
-`
+`;
 
 /** What the lens reads for one (id, borrower) pair. The lens fetches the Market onchain from
  * `id`; `caller` is the Executor (the liquidate `msg.sender`), whose `canLiquidate` is checked —
  * not the EOA. */
-export type LensInput = { id: Hex; borrower: Address; caller: Address }
+export type LensInput = { id: Hex; borrower: Address; caller: Address };
 
 /**
  * One activated collateral slot as the lens read it, all at the same block. `index` is the
@@ -186,33 +186,33 @@ export type LensInput = { id: Hex; borrower: Address; caller: Address }
  * position in {@link LensOut.collaterals}.
  */
 export type LensCollateral = {
-  index: number
-  amt: bigint
-  price: bigint
-  maxLif: bigint
-  lltv: bigint
-}
+  index: number;
+  amt: bigint;
+  price: bigint;
+  maxLif: bigint;
+  lltv: bigint;
+};
 
 /** Decoded `LensOut` (uint8 → number, uint64/128/256 → bigint, per viem). */
 export type LensOut = {
-  valid: boolean
-  hasDebt: boolean
-  healthy: boolean
-  locked: boolean
-  gateAllows: boolean
-  blockTimestamp: bigint
-  debt: bigint
-  maxDebt: bigint
-  badDebt: bigint
-  activatedBitmap: bigint
+  valid: boolean;
+  hasDebt: boolean;
+  healthy: boolean;
+  locked: boolean;
+  gateAllows: boolean;
+  blockTimestamp: bigint;
+  debt: bigint;
+  maxDebt: bigint;
+  badDebt: bigint;
+  activatedBitmap: bigint;
   /**
    * Every activated slot, in descending market index — **not** ranked, and empty for a position whose
    * collateral has all been seized. Ranking is `planCandidates`' job.
    */
-  collaterals: readonly LensCollateral[]
+  collaterals: readonly LensCollateral[];
   /** Full Market read onchain via `toMarket(id)`; pass straight into `liquidate`. */
-  market: Market
-}
+  market: Market;
+};
 
 /**
  * Reads the liquidation lens for every pair in one deployless, chunked `eth_call` (no signer, no
@@ -223,7 +223,7 @@ export type LensOut = {
 export async function readMidnightLiquidationLens(
   client: Client<Transport<BatchLensTransportType>>,
   midnight: Address,
-  { pairs, blockHash }: { pairs: readonly LensInput[]; blockHash?: Hex }
+  { pairs, blockHash }: { pairs: readonly LensInput[]; blockHash?: Hex },
 ): Promise<Map<string, LensOut>> {
   // No `batch.gas`: see the note in blue-liquidation's fetcher. Populate from the wide event's
   // `fixed_gas` / `item_gas_avg` / `item_gas_stddev` once real traffic has been observed.
@@ -233,9 +233,9 @@ export async function readMidnightLiquidationLens(
       ...MidnightLiquidationLens.with(midnight),
       functionName: 'computeOne',
       args: pairs,
-      ...(blockHash === undefined ? {} : { blockTag: blockTagAt(blockHash) })
+      ...(blockHash === undefined ? {} : { blockTag: blockTagAt(blockHash) }),
     },
     key: ({ id, borrower }) => lensKey(id, borrower),
-    value: (_input, out): LensOut => out
-  })
+    value: (_input, out): LensOut => out,
+  });
 }

@@ -1,11 +1,11 @@
-import type { Address, Hex } from 'viem'
+import type { Address, Hex } from 'viem';
 
-import { isAddressEqual } from 'viem'
+import { isAddressEqual } from 'viem';
 
-import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap'
+import type { OwnedOverlapBookOffer } from '../../domain/intentional-overlap';
 
-import { hasInvalidOwnedBootstrapLadderSpread } from '../../domain/intentional-overlap'
-import { LadderAdapterError } from '../../errors'
+import { hasInvalidOwnedBootstrapLadderSpread } from '../../domain/intentional-overlap';
+import { LadderAdapterError } from '../../errors';
 
 /**
  * Rejects a prospective ladder that crosses itself or an opposing retained offer the maker owns.
@@ -19,26 +19,30 @@ import { LadderAdapterError } from '../../errors'
  * pricing concern the clearance handles best-effort, never a reason to reject a publication.
  */
 export const assertLadderProspectiveSpread = (parameters: {
-  marketId: Hex
-  maker: Address
-  replacedGroupIds: ReadonlySet<Hex>
-  book: readonly OwnedOverlapBookOffer[]
-  prospective: readonly OwnedOverlapBookOffer[]
+  marketId: Hex;
+  maker: Address;
+  replacedGroupIds: ReadonlySet<Hex>;
+  book: readonly OwnedOverlapBookOffer[];
+  prospective: readonly OwnedOverlapBookOffer[];
 }) => {
   const retained = parameters.book.filter(
-    offer =>
+    (offer) =>
       offer.marketId === parameters.marketId &&
       (offer.groupId === undefined || !parameters.replacedGroupIds.has(offer.groupId)) &&
-      (offer.maker === undefined || isAddressEqual(offer.maker, parameters.maker))
-  )
-  const prospective = parameters.prospective.filter(offer => offer.marketId === parameters.marketId)
+      (offer.maker === undefined || isAddressEqual(offer.maker, parameters.maker)),
+  );
+  const prospective = parameters.prospective.filter(
+    (offer) => offer.marketId === parameters.marketId,
+  );
   if (hasInvalidOwnedBootstrapLadderSpread(prospective)) {
-    throw new LadderAdapterError('negative-spread')
+    throw new LadderAdapterError('negative-spread');
   }
   for (const offer of prospective) {
-    const opposingRetainedOffers = retained.filter(retainedOffer => retainedOffer.buy !== offer.buy)
+    const opposingRetainedOffers = retained.filter(
+      (retainedOffer) => retainedOffer.buy !== offer.buy,
+    );
     if (hasInvalidOwnedBootstrapLadderSpread([...opposingRetainedOffers, offer])) {
-      throw new LadderAdapterError('negative-spread')
+      throw new LadderAdapterError('negative-spread');
     }
   }
-}
+};

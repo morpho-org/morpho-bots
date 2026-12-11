@@ -1,16 +1,16 @@
 /** Raised when an operator-provided runtime value cannot be used safely. */
 export class InvalidConfigurationError extends Error {
   constructor(message: string) {
-    super(message)
-    this.name = 'InvalidConfigurationError'
+    super(message);
+    this.name = 'InvalidConfigurationError';
   }
 }
 
 /** Raised when the configured resolver is not built for the configured Midnight. */
 export class ResolverMismatchError extends Error {
   constructor() {
-    super('RESOLVER_ADDRESS does not resolve against the configured Midnight')
-    this.name = 'ResolverMismatchError'
+    super('RESOLVER_ADDRESS does not resolve against the configured Midnight');
+    this.name = 'ResolverMismatchError';
   }
 }
 
@@ -22,46 +22,46 @@ export class ResolverMismatchError extends Error {
  * list would skip real crossings with no signal, so this fails the fetch instead.
  */
 export class TruncatedMarketListError extends Error {
-  readonly code = 'truncated_market_list'
-  readonly pages: number
+  readonly code = 'truncated_market_list';
+  readonly pages: number;
 
   constructor(pages: number) {
-    super(`Listed-markets pagination stopped at ${pages} pages with a cursor still outstanding`)
-    this.name = 'TruncatedMarketListError'
-    this.pages = pages
+    super(`Listed-markets pagination stopped at ${pages} pages with a cursor still outstanding`);
+    this.name = 'TruncatedMarketListError';
+    this.pages = pages;
   }
 }
 
 interface UpstreamApiErrorParameters {
-  endpoint: string
-  status?: number
-  cause?: unknown
+  endpoint: string;
+  status?: number;
+  cause?: unknown;
 }
 
 class UpstreamApiError extends Error {
-  readonly endpoint: string
-  readonly status: number | undefined
+  readonly endpoint: string;
+  readonly status: number | undefined;
 
   constructor(
     name: string,
     message: string,
-    { endpoint, status, cause }: UpstreamApiErrorParameters
+    { endpoint, status, cause }: UpstreamApiErrorParameters,
   ) {
-    super(message, { cause })
-    this.name = name
-    this.endpoint = endpoint
-    this.status = status
+    super(message, { cause });
+    this.name = name;
+    this.endpoint = endpoint;
+    this.status = status;
   }
 }
 
 export class MorphoApiError extends UpstreamApiError {
   constructor(parameters: UpstreamApiErrorParameters) {
-    super('MorphoApiError', `Morpho API request failed: ${parameters.endpoint}`, parameters)
+    super('MorphoApiError', `Morpho API request failed: ${parameters.endpoint}`, parameters);
   }
 }
 
 export class RouterApiError extends UpstreamApiError {
   constructor(parameters: UpstreamApiErrorParameters) {
-    super('RouterApiError', `Router API request failed: ${parameters.endpoint}`, parameters)
+    super('RouterApiError', `Router API request failed: ${parameters.endpoint}`, parameters);
   }
 }

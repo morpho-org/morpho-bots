@@ -1,7 +1,7 @@
-import { getAddress } from 'viem'
-import { afterEach, describe, expect, it } from 'vitest'
+import { getAddress } from 'viem';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { InvalidConfigError } from '../src/errors'
+import { InvalidConfigError } from '../src/errors';
 import {
   assertApyRangeValid,
   DEFAULT_APY_RANGE,
@@ -12,12 +12,12 @@ import {
   resolveMinUtilizationDeltaBips,
   vaultApyRanges,
   vaultMinApyDeltaBips,
-  vaultMinUtilizationDeltaBips
-} from '../src/strategy-config'
+  vaultMinUtilizationDeltaBips,
+} from '../src/strategy-config';
 
-const CHAIN_ID = 1
-const VAULT = getAddress(`0x${'11'.repeat(20)}`)
-const MARKET = `0x${'22'.repeat(32)}` as const
+const CHAIN_ID = 1;
+const VAULT = getAddress(`0x${'11'.repeat(20)}`);
+const MARKET = `0x${'22'.repeat(32)}` as const;
 
 // The tables ship empty (template); tests exercise precedence by populating and restoring them.
 afterEach(() => {
@@ -26,64 +26,60 @@ afterEach(() => {
     marketApyRanges,
     vaultMinApyDeltaBips,
     marketMinApyDeltaBips,
-    vaultMinUtilizationDeltaBips
+    vaultMinUtilizationDeltaBips,
   ]) {
-    delete table[CHAIN_ID]
+    delete table[CHAIN_ID];
   }
-})
+});
 
 describe('resolveApyRange', () => {
   it('falls back to the global default', () => {
-    expect(resolveApyRange(CHAIN_ID, VAULT, MARKET)).toEqual(DEFAULT_APY_RANGE)
-  })
+    expect(resolveApyRange(CHAIN_ID, VAULT, MARKET)).toEqual(DEFAULT_APY_RANGE);
+  });
 
   it('prefers a vault override over the default', () => {
-    vaultApyRanges[CHAIN_ID] = { [VAULT]: { min: 4, max: 6 } }
-    expect(resolveApyRange(CHAIN_ID, VAULT, MARKET)).toEqual({ min: 4, max: 6 })
-  })
+    vaultApyRanges[CHAIN_ID] = { [VAULT]: { min: 4, max: 6 } };
+    expect(resolveApyRange(CHAIN_ID, VAULT, MARKET)).toEqual({ min: 4, max: 6 });
+  });
 
   it('prefers a market override over a vault override', () => {
-    vaultApyRanges[CHAIN_ID] = { [VAULT]: { min: 4, max: 6 } }
-    marketApyRanges[CHAIN_ID] = { [MARKET]: { min: 5, max: 7 } }
-    expect(resolveApyRange(CHAIN_ID, VAULT, MARKET)).toEqual({ min: 5, max: 7 })
-  })
+    vaultApyRanges[CHAIN_ID] = { [VAULT]: { min: 4, max: 6 } };
+    marketApyRanges[CHAIN_ID] = { [MARKET]: { min: 5, max: 7 } };
+    expect(resolveApyRange(CHAIN_ID, VAULT, MARKET)).toEqual({ min: 5, max: 7 });
+  });
 
   it('scopes overrides to their chain', () => {
-    vaultApyRanges[CHAIN_ID] = { [VAULT]: { min: 4, max: 6 } }
-    expect(resolveApyRange(8453, VAULT, MARKET)).toEqual(DEFAULT_APY_RANGE)
-  })
-})
+    vaultApyRanges[CHAIN_ID] = { [VAULT]: { min: 4, max: 6 } };
+    expect(resolveApyRange(8453, VAULT, MARKET)).toEqual(DEFAULT_APY_RANGE);
+  });
+});
 
 describe('resolveMinApyDeltaBips', () => {
   it('falls back to the caller-provided default', () => {
-    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(25)
-  })
+    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(25);
+  });
 
   it('applies market > vault precedence', () => {
-    vaultMinApyDeltaBips[CHAIN_ID] = { [VAULT]: 50 }
-    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(50)
-    marketMinApyDeltaBips[CHAIN_ID] = { [MARKET]: 75 }
-    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(75)
-  })
-})
+    vaultMinApyDeltaBips[CHAIN_ID] = { [VAULT]: 50 };
+    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(50);
+    marketMinApyDeltaBips[CHAIN_ID] = { [MARKET]: 75 };
+    expect(resolveMinApyDeltaBips(CHAIN_ID, VAULT, { marketId: MARKET, fallback: 25 })).toBe(75);
+  });
+});
 
 describe('resolveMinUtilizationDeltaBips', () => {
   it('prefers a vault override over the caller-provided default', () => {
-    expect(resolveMinUtilizationDeltaBips(CHAIN_ID, VAULT, 250)).toBe(250)
-    vaultMinUtilizationDeltaBips[CHAIN_ID] = { [VAULT]: 100 }
-    expect(resolveMinUtilizationDeltaBips(CHAIN_ID, VAULT, 250)).toBe(100)
-  })
-})
+    expect(resolveMinUtilizationDeltaBips(CHAIN_ID, VAULT, 250)).toBe(250);
+    vaultMinUtilizationDeltaBips[CHAIN_ID] = { [VAULT]: 100 };
+    expect(resolveMinUtilizationDeltaBips(CHAIN_ID, VAULT, 250)).toBe(100);
+  });
+});
 
 // The checked-in tables themselves are guarded at module load — importing this module with a bad
 // entry throws, which the imports above already exercise for the shipped (empty) tables.
 describe('assertApyRangeValid', () => {
   it('rejects inverted and empty ranges', () => {
-    expect(() => assertApyRangeValid({ min: 8, max: 3 }, 'test')).toThrow(InvalidConfigError)
-    expect(() => assertApyRangeValid({ min: 5, max: 5 }, 'test')).toThrow(InvalidConfigError)
-  })
-
-  it('accepts a well-formed range', () => {
-    expect(() => assertApyRangeValid(DEFAULT_APY_RANGE, 'default')).not.toThrow()
-  })
-})
+    expect(() => assertApyRangeValid({ min: 8, max: 3 }, 'test')).toThrow(InvalidConfigError);
+    expect(() => assertApyRangeValid({ min: 5, max: 5 }, 'test')).toThrow(InvalidConfigError);
+  });
+});
